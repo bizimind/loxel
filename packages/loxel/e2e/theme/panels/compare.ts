@@ -1,4 +1,5 @@
 import type { PanelShot } from "../lib";
+import { clickPanelToggle } from "../lib";
 import { widenLeftDock } from "./_dock";
 
 /** Compare Files: src/catalog.ts against src/search.ts, started from the Project Files menu. */
@@ -8,7 +9,7 @@ const shot: PanelShot = {
   run: async (ctx) => {
     const { page } = ctx;
     await ctx.open("src/catalog.ts");
-    await page.locator('[title="Project Files"]').first().click();
+    await clickPanelToggle(page, "Project Files");
     const tree = page.locator(".dv-groupview:visible", { hasText: "package.json" }).first();
     await tree.waitFor({ state: "visible" });
     await widenLeftDock(page, 320);

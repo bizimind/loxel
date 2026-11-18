@@ -11,9 +11,9 @@ import {
   useSettingsStore,
 } from "@/store/settings-store";
 
+/** The side zones; the bottom zone's panels (Git, Logs) are not configurable. */
 const ZONES: { zone: SidebarZone; label: string; sizeLabel: string; sizePlaceholder: string }[] = [
   { zone: "left", label: "Left Panel", sizeLabel: "W", sizePlaceholder: "250" },
-  { zone: "bottom", label: "Bottom Panel", sizeLabel: "H", sizePlaceholder: "300" },
   { zone: "right", label: "Right Panel", sizeLabel: "W", sizePlaceholder: "320" },
 ];
 
@@ -52,8 +52,9 @@ export function LayoutSection() {
       <div>
         <h3 className="text-foreground text-sm font-medium">Layout</h3>
         <p className="text-muted-foreground mt-1 text-xs">
-          Drag panels to reorder or move between zones. The top panel in each zone opens by default.
-          Set size to 0 to keep a zone closed. Settings affect new worktree layouts only.
+          Drag panels to reorder them or move them between the left and right side. The top panel on
+          each side opens by default. Set size to 0 to keep a side closed. Settings affect new
+          worktree layouts only.
         </p>
       </div>
 

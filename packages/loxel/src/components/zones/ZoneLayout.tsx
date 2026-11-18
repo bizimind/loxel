@@ -8,11 +8,17 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { zonePanels } from "@/components/dockview/panels";
+import { WindowCap } from "@/components/panels/WindowCap";
 import { droppedPanel, isPanelDrag } from "@/components/tools-bar/ToolbarZone";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
-import type { LayoutKey } from "@/store/active-worktree";
-import { ZONE_INITIAL_SIZES, ZONE_MIN_SIZES } from "@/store/panel-config";
+import { type LayoutKey, layoutWorktree } from "@/store/active-worktree";
+import {
+  isDropZone,
+  isSidebarPanel,
+  ZONE_INITIAL_SIZES,
+  ZONE_MIN_SIZES,
+} from "@/store/panel-config";
 import type { SidebarZone } from "@/store/settings-store";
 import {
   ACTIVE_PANEL_KEY,
@@ -21,7 +27,11 @@ import {
   showPanelsQueuedForRestore,
   ZONE_PANEL_ATTR,
 } from "@/store/tools-bar";
-import { getCurrentWorktreeToolsBar, useWorktreeToolsBar } from "@/store/worktree-tools-bar";
+import {
+  getCurrentWorktreeToolsBar,
+  getWorktreeToolsBar,
+  useWorktreeToolsBar,
+} from "@/store/worktree-tools-bar";
 
 import { useZonePersistence } from "./zone-persistence";
 
@@ -42,19 +52,24 @@ export function ZoneLayout({ layoutKey, children }: { layoutKey: LayoutKey; chil
       {/* The editor area keeps its minimum as the window shrinks; the zones give way first, down to
           theirs (they are only clamped to the window's size when resized) */}
       <div className="flex flex-1 overflow-hidden" style={{ minHeight: CENTER_MIN_PX }}>
-        {hydrated && <Zone zone="left" />}
+        {hydrated && <Zone zone="left" layoutKey={layoutKey} />}
         <div className="h-full flex-1 overflow-hidden" style={{ minWidth: CENTER_MIN_PX }}>
           {children}
         </div>
-        {hydrated && <Zone zone="right" />}
+        {hydrated && <Zone zone="right" layoutKey={layoutKey} />}
       </div>
-      {hydrated && <Zone zone="bottom" />}
+      {hydrated && <Zone zone="bottom" layoutKey={layoutKey} />}
     </div>
   );
 }
 
-/** One zone: its panels, the handle resizing it from the editor area's side, and its drop target. */
-function Zone({ zone }: { zone: SidebarZone }) {
+/**
+ * One zone: its panels, the handle resizing it from the editor area's side, and, for a zone panels
+ * can be moved into, its drop target. Opening and closing it slides it in and out from the window's
+ * edge (index.css): its size runs between 0 and its own, while its content keeps at least the
+ * zone's minimum size and is clipped meanwhile.
+ */
+function Zone({ zone, layoutKey }: { zone: SidebarZone; layoutKey: LayoutKey }) {
   const entries = useWorktreeToolsBar((s) => s[ENTRIES_KEY[zone]]);
   const active = useWorktreeToolsBar((s) => s[ACTIVE_PANEL_KEY[zone]]);
   const savedSize = useWorktreeToolsBar((s) => s.sidebarSizes[zone]);
@@ -66,10 +81,15 @@ function Zone({ zone }: { zone: SidebarZone }) {
   const open = active !== null;
   const side = zone !== "bottom";
   const size = clampZoneSize(zone, dragSize ?? savedSize, ref.current);
+  const min = ZONE_MIN_SIZES[zone];
+  const acceptsDrops = open && isDropZone(zone);
 
   const saveSize = (next: number) => {
     setDragSize(null);
-    const scoped = getCurrentWorktreeToolsBar();
+    // The layout's own worktree: a drag cut short by a worktree switch ends as this unmounts, when
+    // the current worktree is already the next one
+    const worktree = layoutWorktree(layoutKey);
+    const scoped = worktree ? getWorktreeToolsBar(worktree) : getCurrentWorktreeToolsBar();
     const sizes = scoped.getState().sidebarSizes;
     scoped.setState({ sidebarSizes: { ...sizes, [zone]: clampZoneSize(zone, next, ref.current) } });
   };
@@ -78,60 +98,81 @@ function Zone({ zone }: { zone: SidebarZone }) {
     <div
       ref={ref}
       data-zone={zone}
-      hidden={!open}
-      className={cn(
-        // Tool windows sit on the chrome grey beside the white editor area in light, as in
-        // JetBrains New UI Light, and on the panel surface in dark
-        // Not clipped itself: its resize handle straddles the edge
-        "bg-card relative shrink border-(--surface-3) dark:bg-(--surface-1)",
-        zone === "left" && "border-r",
-        zone === "right" && "border-l",
-        zone === "bottom" && "border-t",
-      )}
+      data-open={open || undefined}
+      // The edge follows the pointer while the handle is dragged, rather than sliding after it
+      data-resizing={dragSize !== null || undefined}
+      // On the chrome, holding a card like the editor area's (dockview-theme.css). Not clipped
+      // itself: its resize handle straddles the edge.
+      className="bg-card relative shrink"
       style={
         side
-          ? { width: size, minWidth: ZONE_MIN_SIZES[zone] }
-          : { height: size, minHeight: ZONE_MIN_SIZES[zone] }
+          ? { width: open ? size : 0, minWidth: open ? min : 0 }
+          : { height: open ? size : 0, minHeight: open ? min : 0 }
       }
-      onDragOver={(e) => {
-        if (!isPanelDrag(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = "move";
-        setDropTarget(true);
-      }}
+      onDragOver={
+        acceptsDrops
+          ? (e) => {
+              if (!isPanelDrag(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              setDropTarget(true);
+            }
+          : undefined
+      }
       onDragLeave={(e) => {
         // Leaving for one of the zone's own elements is not leaving the zone.
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(false);
       }}
-      onDrop={(e) => {
-        setDropTarget(false);
-        const panelId = droppedPanel(e);
-        if (!panelId) return;
-        e.preventDefault();
-        movePanelToZone(panelId, zone);
-      }}
+      onDrop={
+        acceptsDrops
+          ? (e) => {
+              setDropTarget(false);
+              const panelId = droppedPanel(e);
+              if (!panelId) return;
+              e.preventDefault();
+              movePanelToZone(panelId, zone);
+            }
+          : undefined
+      }
     >
-      <div className="relative h-full w-full overflow-hidden">
-        {entries.map(({ panelId }) => {
-          const panel = zonePanels[panelId];
-          if (!panel) return null;
-          const shown = panelId === active;
-          const { Component, mountOnlyWhenShown } = panel;
-          return (
-            <div
-              key={panelId}
-              {...{ [ZONE_PANEL_ATTR]: panelId }}
-              hidden={!shown}
-              // Focusable from script and by clicks, so a click on nothing focusable in the panel
-              // (its header, empty space) still puts focus in it: focus is where the user is.
-              tabIndex={-1}
-              className="h-full w-full outline-none"
-            >
-              {(shown || !mountOnlyWhenShown) && <Component />}
-            </div>
-          );
-        })}
-        {dropTarget && <div className="bg-primary/15 pointer-events-none absolute inset-0" />}
+      <div className="zone-clip absolute inset-0 overflow-hidden">
+        {/* Anchored to the window's edge, so it slides in from there */}
+        <div
+          className={cn(
+            "absolute flex flex-col",
+            zone === "left" && "inset-y-0 left-0",
+            zone === "right" && "inset-y-0 right-0",
+            zone === "bottom" && "inset-x-0 bottom-0",
+          )}
+          style={side ? { width: "100%", minWidth: min } : { height: "100%", minHeight: min }}
+        >
+          {/* A side zone starts below the title row the tab rows make, which drags the window above it */}
+          {side && <WindowCap />}
+          <div data-zone-card className="relative min-h-0 flex-1 overflow-hidden">
+            {entries.map(({ panelId }) => {
+              // A toolbar's app-wide buttons have no panel in the zone: theirs open in the app
+              // panel column
+              const panel = isSidebarPanel(panelId) ? zonePanels[panelId] : undefined;
+              if (!panel) return null;
+              const shown = panelId === active;
+              const { Component, mountOnlyWhenShown } = panel;
+              return (
+                <div
+                  key={panelId}
+                  {...{ [ZONE_PANEL_ATTR]: panelId }}
+                  hidden={!shown}
+                  // Focusable from script and by clicks, so a click on nothing focusable in the panel
+                  // (its header, empty space) still puts focus in it: focus is where the user is.
+                  tabIndex={-1}
+                  className="h-full w-full outline-none"
+                >
+                  {(shown || !mountOnlyWhenShown) && <Component />}
+                </div>
+              );
+            })}
+            {dropTarget && <div className="bg-primary/15 pointer-events-none absolute inset-0" />}
+          </div>
+        </div>
       </div>
       {open && (
         <ResizeHandle

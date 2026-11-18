@@ -20,12 +20,14 @@ import {
 } from "@/components/dockview/layout-storage";
 import { isRecord } from "@/lib/is-record";
 import { type LayoutKey, layoutWorktree } from "@/store/active-worktree";
-import type { PanelId } from "@/store/panel-config";
 import {
-  ALLOWED_ZONES,
+  isToolbarItem,
   isSidebarPanel,
+  TOOLBAR_APP_ITEMS,
+  type ToolbarItemId,
+  toolbarItemZones,
+  type PanelId,
   SIDEBAR_PANELS,
-  SIDEBAR_ZONES,
   ZONE_INITIAL_SIZES,
   ZONE_MIN_SIZES,
 } from "@/store/panel-config";
@@ -44,7 +46,8 @@ const OUTER_LAYOUT_PREFIX = "outer";
 
 /** One zone: its panels in toggle order, the open one (null while collapsed), and its size. */
 export interface ZoneSlot {
-  entries: PanelId[];
+  /** Its toolbar's items, in order: the panels it holds, and app-wide buttons in a side toolbar. */
+  entries: ToolbarItemId[];
   active: PanelId | null;
   /** Width of a side zone, height of the bottom zone, in CSS px: its size while open. */
   size: number;
@@ -80,28 +83,25 @@ export function createDefaultZoneState(): ZoneState {
   return parseZoneState(state) ?? state;
 }
 
-function isSidebarPanelId(value: unknown): value is PanelId {
-  return typeof value === "string" && isSidebarPanel(value);
-}
-
 /**
  * A usable zones' state from stored or migrated data, or null when it isn't one at all. Unknown
- * panels and panels in a zone they aren't allowed in are dropped, a panel listed twice keeps its
- * first place, and every panel missing from all zones is added to its default zone, so each
- * panel is in exactly one zone. An open panel must be in its zone; a size below the zone's
- * minimum grows to it, and a missing one takes the zone's initial size.
+ * items (panels and app-wide buttons) and items in a zone they aren't allowed in are dropped, a
+ * panel listed twice keeps its first place, and every panel missing from all zones is added to its
+ * default zone, so each panel is in exactly one zone; the app-wide buttons missing end the right
+ * toolbar. An open panel must be in its zone; a size below the zone's minimum grows to it, and a
+ * missing one takes the zone's initial size.
  */
 export function parseZoneState(value: unknown): ZoneState | null {
   if (!isRecord(value)) return null;
-  if (!SIDEBAR_ZONES.every((zone) => isRecord(value[zone]))) return null;
+  const { left, bottom, right } = value;
+  if (!isRecord(left) || !isRecord(bottom) || !isRecord(right)) return null;
 
-  const placed = new Set<PanelId>();
-  const state = {} as ZoneState;
-  for (const zone of SIDEBAR_ZONES) {
-    const raw = value[zone] as Record<string, unknown>;
-    const entries: PanelId[] = [];
+  const placed = new Set<ToolbarItemId>();
+  const slot = (zone: SidebarZone, raw: Record<string, unknown>): ZoneSlot => {
+    const entries: ToolbarItemId[] = [];
     for (const id of Array.isArray(raw.entries) ? raw.entries : []) {
-      if (!isSidebarPanelId(id) || placed.has(id) || !ALLOWED_ZONES[id].includes(zone)) continue;
+      if (typeof id !== "string" || !isToolbarItem(id) || placed.has(id)) continue;
+      if (!toolbarItemZones(id).includes(zone)) continue;
       placed.add(id);
       entries.push(id);
     }
@@ -109,13 +109,24 @@ export function parseZoneState(value: unknown): ZoneState | null {
       typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size > 0
         ? Math.max(raw.size, ZONE_MIN_SIZES[zone])
         : ZONE_INITIAL_SIZES[zone];
-    state[zone] = { entries, active: null, size };
-    if (isSidebarPanelId(raw.active) && entries.includes(raw.active)) {
-      state[zone].active = raw.active;
-    }
-  }
+    const active =
+      typeof raw.active === "string" && isSidebarPanel(raw.active) && entries.includes(raw.active)
+        ? raw.active
+        : null;
+    return { entries, active, size };
+  };
+  // Left, bottom, right: the order decides where a panel listed twice stays
+  const state: ZoneState = {
+    left: slot("left", left),
+    bottom: slot("bottom", bottom),
+    right: slot("right", right),
+  };
   for (const def of SIDEBAR_PANELS) {
     if (!placed.has(def.id)) state[def.defaultZone].entries.push(def.id);
+  }
+  // The app-wide buttons, in zones stored before they were items there, end the right toolbar.
+  for (const id of TOOLBAR_APP_ITEMS) {
+    if (!placed.has(id)) state.right.entries.push(id);
   }
   return state;
 }

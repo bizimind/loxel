@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test";
 
 import { createContentAnchor } from "../../../src/lib/content-anchor";
 import type { PanelShot, ShotContext } from "../lib";
+import { clickPanelToggle } from "../lib";
 
 const REVIEW_NAME = "Theme shot: uncommitted changes";
 const FILE = "src/server.ts";
@@ -85,7 +86,7 @@ const shot: PanelShot = {
     const { page } = ctx;
     await ensureReview(ctx);
     // Open the diff of the commented file.
-    await page.locator('[title="Changes"]').first().click();
+    await clickPanelToggle(page, "Changes");
     const row = page.locator(`[data-tree-path="${FILE}"]`).first();
     await row.waitFor({ state: "visible" });
     await widenLeft(page, row);

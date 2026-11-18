@@ -50,6 +50,7 @@ import type { SchemaFileMatch } from "@/lib/schema-glob";
 import type { ParsedTheme } from "@/lib/theme-file";
 import { parseThemePreference, type ThemePreference } from "@/lib/theme-preference";
 
+import { opensAsPanel, useAppPanelsStore } from "./app-panels";
 import type { PanelId } from "./panel-config";
 import { ALLOWED_ZONES, SIDEBAR_PANELS, SIDEBAR_ZONES } from "./panel-config";
 import { serverSettingsStorage } from "./server-storage";
@@ -656,6 +657,7 @@ export interface SettingsState {
   browser: BrowserSettings;
 
   // Transient UI state (not persisted)
+  /** Whether the Settings dialog is open (in its panel mode Settings opens in the app panel column). */
   isOpen: boolean;
   activeSection: SettingsSection;
 
@@ -1203,7 +1205,12 @@ export const useSettingsStore = create<SettingsState>()(
 
       // -- UI --
 
-      openSettings: (section) => set({ isOpen: true, ...(section && { activeSection: section }) }),
+      // In its panel mode Settings opens in the app panel column instead of the dialog.
+      openSettings: (section) => {
+        if (section) set({ activeSection: section });
+        if (opensAsPanel("settings")) useAppPanelsStore.getState().setOpen("settings");
+        else set({ isOpen: true });
+      },
       closeSettings: () => set({ isOpen: false }),
     }),
     {
@@ -1406,9 +1413,13 @@ export interface EffectiveLayoutConfig {
 
 export function getEffectiveLayoutConfig(): EffectiveLayoutConfig {
   const { layout } = useSettingsStore.getState();
-  const { zonePanelOrder } = layout;
+  const zonePanelOrder = fixedBottomZone(layout.zonePanelOrder);
 
-  const zoneDefaults = { ...layout.zoneDefaults };
+  // The bottom zone is not configurable: its panels, closed.
+  const zoneDefaults: Record<SidebarZone, ZoneDefault | false> = {
+    ...layout.zoneDefaults,
+    bottom: false,
+  };
   for (const zone of SIDEBAR_ZONES) {
     const zd = zoneDefaults[zone];
     if (!zd) continue;
@@ -1419,6 +1430,27 @@ export function getEffectiveLayoutConfig(): EffectiveLayoutConfig {
   }
 
   return { zoneDefaults, zonePanelOrder };
+}
+
+/**
+ * The panel order with the bottom zone as it always is (its own panels, in their default order),
+ * and the side zones holding only panels allowed in them, every side panel in one of them (a panel
+ * missing from both, as in settings saved before it could be moved, goes to its default zone).
+ */
+function fixedBottomZone(
+  order: Record<SidebarZone, SidebarPanelId[]>,
+): Record<SidebarZone, SidebarPanelId[]> {
+  const defaults = buildDefaultZonePanelOrder();
+  const side = (zone: "left" | "right") =>
+    order[zone].filter((id) => ALLOWED_ZONES[id as PanelId].includes(zone));
+  const left = side("left");
+  const right = side("right");
+  for (const zone of ["left", "right"] as const) {
+    for (const id of defaults[zone]) {
+      if (!left.includes(id) && !right.includes(id)) (zone === "left" ? left : right).push(id);
+    }
+  }
+  return { left, bottom: defaults.bottom, right };
 }
 
 /** Build toolbar entries from a zonePanelOrder config. Single source for this derivation. */

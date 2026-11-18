@@ -20,6 +20,42 @@
   --wt-border: 1.5px;
 }
 
+/* ── Keyboard focus ──
+   While an entry of the sidebar (a project, a worktree, Home) holds focus, the others step back a
+   little and it grows a little, so the cursor is easy to follow: from its left edge in the expanded
+   list, about its icon on the rail. Entries other than worktree rows carry their own color
+   transitions, so this adds to them. */
+[data-focus-area="worktrees"] {
+  --wt-focus-ease: 150ms ease-out;
+}
+[data-focus-area="worktrees"]:has([data-sidebar-entry]:focus) [data-sidebar-entry]:not(:focus) {
+  opacity: 0.55;
+}
+[data-focus-area="worktrees"] [data-sidebar-entry]:focus {
+  scale: 1.08;
+  transform-origin: center;
+}
+[data-focus-area="worktrees"][data-expanded] [data-sidebar-entry]:focus {
+  --wt-focus-scale: 1.03;
+  scale: var(--wt-focus-scale);
+  transform-origin: left center;
+}
+/* Narrowed by as much as it grows, so its highlight still ends where the others' do. A worktree row
+   spans the list; the other entries are inset by 0.25rem on each side. */
+[data-focus-area="worktrees"][data-expanded] .wt-row:focus {
+  width: calc(100% / var(--wt-focus-scale));
+}
+[data-focus-area="worktrees"][data-expanded] [data-sidebar-entry]:not(.wt-row):focus {
+  width: calc((100% - 0.5rem) / var(--wt-focus-scale));
+}
+[data-focus-area="worktrees"] [data-sidebar-entry]:not(.wt-row) {
+  transition:
+    opacity var(--wt-focus-ease),
+    scale var(--wt-focus-ease),
+    color 150ms,
+    background-color 150ms;
+}
+
 /* ── Rows ── */
 
 .wt-row {
@@ -33,7 +69,9 @@
   cursor: pointer;
   transition:
     height var(--wt-ease),
-    padding-left var(--wt-ease);
+    padding-left var(--wt-ease),
+    opacity var(--wt-focus-ease),
+    scale var(--wt-focus-ease);
 }
 .wt-tree-expanded .wt-row {
   height: var(--wt-row-expanded-height);
@@ -48,7 +86,8 @@
   bottom: 1px;
   left: calc(var(--wt-pad) - 4px);
   right: 4px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: superellipse(1.75);
   pointer-events: none;
   transition:
     background-color 100ms,
@@ -185,23 +224,26 @@
 }
 
 /*
- * On the rail, a bracket runs down from the knob and turns along the bottom of the group, fading
- * out to the right.
+ * On the rail, an open group's line runs down from the knob and curves into the side of its last
+ * row's icon, ending at the icon's edge. A folded group draws none: its knob's count says it all.
  */
 .wt-group::before {
   content: "";
   position: absolute;
   left: calc(var(--wt-line-x) - var(--wt-border) / 2);
   top: calc(var(--wt-row-gap) + var(--wt-icon-size) - var(--wt-knob-inset));
-  right: 0;
-  bottom: 1px;
+  width: calc(var(--wt-child-x) - var(--wt-line-x) + var(--wt-border) / 2 - 1px);
+  /* Level with the middle of the last row's icon, above the group's bottom padding */
+  bottom: calc(3px + var(--wt-row-gap) + var(--wt-icon-size) / 2 - var(--wt-border) / 2);
   border-left: var(--wt-border) solid var(--wt-group-stroke);
   border-bottom: var(--wt-border) solid var(--wt-group-stroke);
-  border-bottom-left-radius: 12px;
+  border-bottom-left-radius: 10px;
   corner-bottom-left-shape: squircle;
-  mask: linear-gradient(90deg, #000, rgb(0 0 0 / 0.47) 16px, transparent 30px);
   pointer-events: none;
   transition: opacity var(--wt-ease);
+}
+.wt-group:not([data-open])::before {
+  display: none;
 }
 
 /* Expanded, a tree line runs down from the knob instead; it slides there from the bracket's line. */
@@ -227,4 +269,7 @@
   left: calc(var(--wt-line-x-expanded) - 0.5px);
   top: calc((var(--wt-row-expanded-height) + var(--wt-icon-size)) / 2 - var(--wt-knob-inset));
   opacity: 1;
+}
+.wt-group:not([data-open])::after {
+  display: none;
 }

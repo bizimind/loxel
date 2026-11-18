@@ -82,11 +82,27 @@ describe("ZoneLayout", () => {
     expect(screen.getByText("editor area")).toBeTruthy();
   });
 
-  test("a zone with no open panel is collapsed", () => {
+  test("a zone with no open panel is collapsed to nothing", () => {
     renderZones();
 
-    expect(zone("right").hidden).toBe(true);
-    expect(zone("bottom").hidden).toBe(true);
+    expect(zone("right").hasAttribute("data-open")).toBe(false);
+    expect(zone("right").style.width).toBe("0px");
+    expect(zone("bottom").hasAttribute("data-open")).toBe(false);
+    expect(zone("bottom").style.height).toBe("0px");
+  });
+
+  test("the bottom zone takes no dropped panel", () => {
+    getCurrentWorktreeToolsBar().setState({ activeBottomPanel: "git" });
+    renderZones();
+    const data = new DataTransfer();
+    data.setData("application/x-loxel-panel", "changes");
+    fireEvent.drop(zone("bottom"), { dataTransfer: data });
+
+    expect(
+      getCurrentWorktreeToolsBar()
+        .getState()
+        .bottomEntries.map((e) => e.panelId),
+    ).not.toContain("changes");
   });
 
   test("Logs is mounted only while shown", () => {

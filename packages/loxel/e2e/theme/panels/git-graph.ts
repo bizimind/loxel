@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { PanelShot } from "../lib";
+import { clickPanelToggle } from "../lib";
 
 async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
   await page.mouse.move(...from);
@@ -28,7 +29,7 @@ const shot: PanelShot = {
     await page.getByText("feat(search): substring product search").first().click();
     await ctx.settle();
     // Show the selected commit's files and open one of them.
-    await page.locator('[title="Changes"]').first().click();
+    await clickPanelToggle(page, "Changes");
     const file = page.locator('[data-tree-path="src/search.ts"]').first();
     await file.waitFor({ state: "visible" });
     const left = await page.locator(".dv-groupview", { has: file }).first().boundingBox();

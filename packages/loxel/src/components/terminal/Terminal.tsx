@@ -702,12 +702,15 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
 
   return (
     <div ref={rootRef} className="relative h-full w-full overflow-hidden">
+      {/* The padding is on a wrapper: the fit addon measures the element xterm opens in, padding
+          included, so padding there would cut off the last row. */}
       <div
-        ref={containerRef}
-        className="h-full w-full overflow-hidden p-2"
+        className="h-full w-full overflow-hidden p-3"
         style={{ backgroundColor: colors.theme.background }}
         onMouseDown={handleClick}
-      />
+      >
+        <div ref={containerRef} className="h-full w-full overflow-hidden" />
+      </div>
       {findBarProps && <FindBar label="Find in terminal" {...findBarProps} />}
       <FrozenTerminalBanner terminalId={terminalId} />
     </div>

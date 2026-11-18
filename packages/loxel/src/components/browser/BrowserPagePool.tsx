@@ -33,8 +33,9 @@ const log = frontendLog.child("ui");
 export function BrowserPagePool() {
   const pages = useBrowserPages((s) => s.pages);
 
-  // While something is dragged in the window (a tab, a file from the tree), let it pass through the
-  // pages to their slots, where dockview's drop targets see it, as over its own panel content.
+  // While something is dragged in the window (a tab, a file from the tree), flag the root: the pages
+  // let it pass through to their slots, where dockview's drop targets see it, as over its own panel
+  // content, and the title row's drag regions take drops again (index.css).
   useEffect(() => {
     const root = document.documentElement;
     const start = () => root.toggleAttribute(DRAG_ATTR, true);
@@ -64,7 +65,7 @@ export function BrowserPagePool() {
 }
 
 /** Set on the document element while a drag started in the window is in progress. */
-const DRAG_ATTR = "data-browser-page-drag";
+const DRAG_ATTR = "data-dragging";
 
 const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserPage }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -109,7 +110,8 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
   return (
     <div
       ref={hostRef}
-      className="fixed overflow-hidden [[data-browser-page-drag]_&]:pointer-events-none"
+      // Over its slot, the whole of a group's card, so it takes the card's rounded corners.
+      className="corner-superellipse fixed overflow-hidden rounded-(--card-radius) [[data-dragging]_&]:pointer-events-none"
       {...focusAreaProps("center")}
       // Laid over its panel's slot, so focus in it is the panel's though outside its content
       {...{ [PANEL_OWNER_ATTR]: page.id }}

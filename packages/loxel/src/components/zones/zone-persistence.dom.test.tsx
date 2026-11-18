@@ -56,7 +56,11 @@ describe("useZonePersistence", () => {
     const zones = {
       left: { entries: ["comments"], active: "comments", size: 333 },
       bottom: { entries: ["git", "logs"], active: null, size: 222 },
-      right: { entries: ["projectFiles", "changes"], active: "changes", size: 444 },
+      right: {
+        entries: ["notifications", "projectFiles", "changes", "settings", "resourceMonitor"],
+        active: "changes",
+        size: 444,
+      },
     };
     stored.set(
       layoutSessionRow(ZONE_STATE_PREFIX, key),
@@ -66,7 +70,13 @@ describe("useZonePersistence", () => {
     await waitFor(() => expect(result.current).toBe(true));
 
     const store = getWorktreeToolsBar(worktree).getState();
-    expect(store.rightEntries.map((e) => e.panelId)).toEqual(["projectFiles", "changes"]);
+    expect(store.rightEntries.map((e) => e.panelId)).toEqual([
+      "notifications",
+      "projectFiles",
+      "changes",
+      "settings",
+      "resourceMonitor",
+    ]);
     expect(store.activeLeftPanel).toBe("comments");
     expect(store.activeBottomPanel).toBeNull();
     expect(store.sidebarSizes).toEqual({ left: 333, bottom: 222, right: 444 });
@@ -91,12 +101,13 @@ describe("useZonePersistence", () => {
               type: "branch",
               size: 700,
               data: [
-                leaf("l", ["git"], 260),
+                // Git was in the left zone, which it no longer may be
+                leaf("l", ["changes", "git"], 260),
                 leaf("c", ["centerHost"], 1000),
                 leaf("r", ["comments"], 0),
               ],
             },
-            leaf("b", ["logs", "projectFiles", "changes"], 0),
+            leaf("b", ["logs", "projectFiles"], 0),
           ],
         },
       },
@@ -110,12 +121,19 @@ describe("useZonePersistence", () => {
     await waitFor(() => expect(result.current).toBe(true));
 
     const store = getWorktreeToolsBar(worktree).getState();
-    expect(store.leftEntries).toEqual([{ panelId: "git" }]);
-    expect(store.activeLeftPanel).toBe("git");
+    // Project Files, out of the bottom zone it may no longer be in, and Comments, off the right,
+    // join their default zone; Git goes back to the bottom.
+    expect(store.leftEntries).toEqual([
+      { panelId: "changes" },
+      { panelId: "projectFiles" },
+      { panelId: "comments" },
+    ]);
+    expect(store.bottomEntries).toEqual([{ panelId: "logs" }, { panelId: "git" }]);
+    expect(store.activeLeftPanel).toBe("changes");
     expect(store.activeBottomPanel).toBeNull();
     expect(store.sidebarSizes.left).toBe(260);
     expect(storedZones(key)?.data).toMatchObject({
-      left: { entries: ["git"], active: "git", size: 260 },
+      left: { entries: ["changes", "projectFiles", "comments"], active: "changes", size: 260 },
     });
     // The outer row stays as it was.
     expect(stored.has(layoutSessionRow("outer", key))).toBe(true);

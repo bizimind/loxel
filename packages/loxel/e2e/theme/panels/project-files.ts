@@ -1,4 +1,5 @@
 import type { PanelShot } from "../lib";
+import { clickPanelToggle } from "../lib";
 
 /** Project Files tree with expanded folders, git status colors, a selected row and an open file. */
 const shot: PanelShot = {
@@ -8,7 +9,7 @@ const shot: PanelShot = {
     const { page, fixture } = ctx;
     // Tree rows carry absolute paths.
     const row = (rel: string) => page.locator(`[data-tree-path="${fixture}/${rel}"]`).first();
-    await page.locator('[title="Project Files"]').first().click();
+    await clickPanelToggle(page, "Project Files");
     await row("src").waitFor({ state: "visible" });
     // The left zone opens narrow; widen it by dragging the sash between it and the center.
     const panel = page.locator(".dv-groupview", { has: row("src") }).first();

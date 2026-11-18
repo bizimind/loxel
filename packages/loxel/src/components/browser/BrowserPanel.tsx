@@ -617,8 +617,8 @@ export function BrowserPanel({
       {/* Navigation toolbar, tinted in an incognito tab */}
       <div
         className={cn(
-          "border-border flex h-8 shrink-0 items-center gap-1 border-b px-1.5",
-          incognito && "bg-incognito/25 border-incognito/60",
+          "flex h-8 shrink-0 items-center gap-1 px-1.5",
+          incognito && "bg-incognito/25 border-incognito/60 border-b",
         )}
       >
         {incognito && (

@@ -15,9 +15,11 @@ import {
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 
+import { AppPanelModeToggle } from "@/components/app-panels/AppPanelModeToggle";
 import { Button } from "@/components/ui/button";
 import { ModalErrorBoundary } from "@/components/ui/modal-error-boundary";
 import { syncSchemas } from "@/lib/schema-sync";
+import { cn } from "@/lib/utils";
 import type { SettingsState } from "@/store/settings-store";
 import { useSettingsStore } from "@/store/settings-store";
 
@@ -183,73 +185,19 @@ export function SettingsModal() {
           {/* Full-width header */}
           <div className="border-border flex shrink-0 items-center justify-between border-b px-5 py-2">
             <span className="text-foreground text-sm font-semibold">Settings</span>
-            <button
-              className="text-muted-foreground hover:text-foreground rounded-md p-1 transition-colors hover:bg-[var(--surface-2)]"
-              onClick={handleCancel}
-            >
-              <XIcon className="size-4" />
-            </button>
-          </div>
-
-          {/* Body: left nav + right content */}
-          <div className="flex min-h-0 flex-1">
-            {/* Left nav — CSS scrollspy via scroll-target-group */}
-            <nav className="settings-scrollspy border-border not-dark:bg-card flex w-[180px] shrink-0 flex-col gap-0.5 border-r p-3">
-              {SECTIONS.map((section) => (
-                <a
-                  key={section.key}
-                  href={`#settings-${section.key}`}
-                  className="settings-nav-link text-muted-foreground hover:bg-muted hover:text-foreground flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs no-underline transition-colors"
-                >
-                  <section.icon className="size-3.5" />
-                  {section.label}
-                </a>
-              ))}
-            </nav>
-
-            {/* Right content — all sections in one scroll container */}
-            <div className="flex-1 overflow-y-auto scroll-smooth p-5">
-              <div id="settings-general">
-                <GeneralSection />
-              </div>
-
-              <div id="settings-appearance" className={SECTION_CLASS}>
-                <AppearanceSection />
-              </div>
-
-              <div id="settings-keybindings" className={SECTION_CLASS}>
-                <KeybindingsSection />
-              </div>
-
-              <div id="settings-layout" className={SECTION_CLASS}>
-                <LayoutSection />
-              </div>
-
-              <div id="settings-terminal" className={SECTION_CLASS}>
-                <TerminalSection />
-              </div>
-
-              <div id="settings-browser" className={SECTION_CLASS}>
-                <BrowserSection />
-              </div>
-
-              <div id="settings-editor" className={SECTION_CLASS}>
-                <EditorSection />
-              </div>
-
-              <div id="settings-schemas" className={SECTION_CLASS}>
-                <SchemasSection />
-              </div>
-
-              <div id="settings-fileAssociations" className={SECTION_CLASS}>
-                <FileAssociationsSection />
-              </div>
-
-              <div id="settings-security" className={SECTION_CLASS}>
-                <SecuritySection />
-              </div>
+            <div className="flex items-center gap-1.5">
+              <AppPanelModeToggle id="settings" className="p-1" />
+              <button
+                aria-label="Close"
+                className="text-muted-foreground hover:text-foreground rounded-md p-1 transition-colors hover:bg-[var(--surface-2)]"
+                onClick={handleCancel}
+              >
+                <XIcon className="size-4" />
+              </button>
             </div>
           </div>
+
+          <SettingsSections />
 
           {/* Footer */}
           <div className="border-border flex shrink-0 items-center justify-end gap-2 border-t px-5 py-2.5">
@@ -264,5 +212,82 @@ export function SettingsModal() {
       </div>
     </ModalErrorBoundary>,
     document.body,
+  );
+}
+
+/**
+ * Settings' sections: a nav of them beside one scroll container holding them all, shown by the
+ * dialog and, `compact` (its nav as icons only, for the narrower column), by the app panel.
+ */
+export function SettingsSections({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className="flex min-h-0 flex-1">
+      {/* Left nav — CSS scrollspy via scroll-target-group */}
+      <nav
+        className={cn(
+          "settings-scrollspy border-border not-dark:bg-card flex shrink-0 flex-col gap-0.5 border-r",
+          compact ? "w-11 items-center p-1.5" : "w-[180px] p-3",
+        )}
+      >
+        {SECTIONS.map((section) => (
+          <a
+            key={section.key}
+            href={`#settings-${section.key}`}
+            title={compact ? section.label : undefined}
+            aria-label={compact ? section.label : undefined}
+            className={cn(
+              "settings-nav-link text-muted-foreground hover:bg-muted hover:text-foreground flex items-center gap-2 rounded-md text-left text-xs no-underline transition-colors",
+              compact ? "p-2" : "px-2.5 py-1.5",
+            )}
+          >
+            <section.icon className="size-3.5" />
+            {!compact && section.label}
+          </a>
+        ))}
+      </nav>
+
+      {/* Right content — all sections in one scroll container */}
+      <div className={cn("flex-1 overflow-y-auto scroll-smooth", compact ? "p-4" : "p-5")}>
+        <div id="settings-general">
+          <GeneralSection />
+        </div>
+
+        <div id="settings-appearance" className={SECTION_CLASS}>
+          <AppearanceSection />
+        </div>
+
+        <div id="settings-keybindings" className={SECTION_CLASS}>
+          <KeybindingsSection />
+        </div>
+
+        <div id="settings-layout" className={SECTION_CLASS}>
+          <LayoutSection />
+        </div>
+
+        <div id="settings-terminal" className={SECTION_CLASS}>
+          <TerminalSection />
+        </div>
+
+        <div id="settings-browser" className={SECTION_CLASS}>
+          <BrowserSection />
+        </div>
+
+        <div id="settings-editor" className={SECTION_CLASS}>
+          <EditorSection />
+        </div>
+
+        <div id="settings-schemas" className={SECTION_CLASS}>
+          <SchemasSection />
+        </div>
+
+        <div id="settings-fileAssociations" className={SECTION_CLASS}>
+          <FileAssociationsSection />
+        </div>
+
+        <div id="settings-security" className={SECTION_CLASS}>
+          <SecuritySection />
+        </div>
+      </div>
+    </div>
   );
 }

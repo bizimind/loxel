@@ -1,4 +1,4 @@
-import { describe, expect, jest, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 
 import { fireEvent, render, screen } from "@testing-library/react";
 
@@ -6,7 +6,7 @@ import { DraggablePanelHeader } from "@/components/panels/DraggablePanelHeader";
 
 function renderHeader() {
   render(
-    <DraggablePanelHeader panelId="logs">
+    <DraggablePanelHeader panelId="changes">
       <span>Logs</span>
       <button title="Clear logs">
         <svg data-testid="clear-icon" />
@@ -28,6 +28,12 @@ function dragHeader(header: HTMLElement) {
   return { proceeded, setData };
 }
 
+// A drag started here never ends on its own: end it, which takes its drag image tile away too.
+afterEach(() => {
+  window.dispatchEvent(new Event("dragend"));
+  for (const tile of document.querySelectorAll(".toolbar-drag-tile")) tile.remove();
+});
+
 describe("DraggablePanelHeader", () => {
   test("a drag from the header itself drags the panel", () => {
     const header = renderHeader();
@@ -38,7 +44,7 @@ describe("DraggablePanelHeader", () => {
     expect(header.getAttribute("draggable")).toBe("true");
     const { proceeded, setData } = dragHeader(header);
     expect(proceeded).toBe(true);
-    expect(setData).toHaveBeenCalledWith("application/x-loxel-panel", "logs");
+    expect(setData).toHaveBeenCalledWith("application/x-loxel-panel", "changes");
   });
 
   // The header's dragging is suspended rather than its dragstart cancelled: a cancelled dragstart
@@ -76,6 +82,17 @@ describe("DraggablePanelHeader", () => {
     fireEvent.pointerDown(screen.getByText("Logs"));
 
     expect(header.getAttribute("draggable")).toBe("true");
-    expect(dragHeader(header).setData).toHaveBeenCalledWith("application/x-loxel-panel", "logs");
+    expect(dragHeader(header).setData).toHaveBeenCalledWith("application/x-loxel-panel", "changes");
+  });
+});
+
+describe("a bottom zone panel's header", () => {
+  test("is not draggable: the bottom zone's panels stay in it", () => {
+    render(
+      <DraggablePanelHeader panelId="logs">
+        <span>Logs</span>
+      </DraggablePanelHeader>,
+    );
+    expect(screen.getByText("Logs").parentElement?.getAttribute("draggable")).toBe("false");
   });
 });

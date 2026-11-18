@@ -1,4 +1,5 @@
 import type { PanelShot } from "../lib";
+import { clickPanelToggle } from "../lib";
 
 /** Changes panel listing the fixture's uncommitted changes, with the modified file's diff open. */
 const shot: PanelShot = {
@@ -6,7 +7,7 @@ const shot: PanelShot = {
     "Changes panel (left) listing uncommitted changes (modified src/server.ts, untracked src/cart.ts, deleted scripts/report.py) with +/- counts, src/server.ts selected and its diff open in the center diff viewer",
   run: async (ctx) => {
     const { page } = ctx;
-    await page.locator('[title="Changes"]').first().click();
+    await clickPanelToggle(page, "Changes");
     const row = page.locator('[data-tree-path="src/server.ts"]').first();
     await row.waitFor({ state: "visible" });
     await page

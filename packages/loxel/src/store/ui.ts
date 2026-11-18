@@ -27,6 +27,14 @@ interface UIState {
   diffViewMode: DiffViewMode;
   setDiffViewMode: (mode: DiffViewMode) => void;
 
+  // Notification center
+  /**
+   * Counts requests to open or close the bell's popover (switching from the panel opens it, its
+   * shortcut and ⌃⇧Space toggle it); not persisted.
+   */
+  notificationsPopoverToggles: number;
+  toggleNotificationsPopover: () => void;
+
   // Graph settings
   showAllBranches: boolean;
   setShowAllBranches: (show: boolean) => void;
@@ -101,6 +109,10 @@ export const useUIStore = create<UIState>()(
 
       diffViewMode: "split",
       setDiffViewMode: (mode) => set({ diffViewMode: mode }),
+
+      notificationsPopoverToggles: 0,
+      toggleNotificationsPopover: () =>
+        set((s) => ({ notificationsPopoverToggles: s.notificationsPopoverToggles + 1 })),
 
       showAllBranches: true,
       setShowAllBranches: (show) => set({ showAllBranches: show }),

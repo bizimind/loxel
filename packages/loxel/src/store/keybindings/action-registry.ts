@@ -12,6 +12,7 @@ import { activeGroupMaximizeLabel, canToggleActiveGroupMaximized } from "@/lib/c
 import type { EditorCodeActionId } from "@/lib/editor-code-actions";
 import { canRunEditorCodeAction } from "@/lib/editor-code-actions";
 import { getFocusedFindTarget } from "@/lib/find-targets";
+import { isInCenterArea } from "@/lib/focus-navigation";
 import { isFocusInCenter } from "@/lib/focus-targets";
 import { getActiveEditorFile } from "@/lib/reveal-in-explorer";
 import { canRenameActiveTab } from "@/lib/tab-rename";
@@ -270,7 +271,8 @@ export const ACTIONS: readonly ActionDef[] = [
     label: "Maximize / Restore Group",
     contextLabel: activeGroupMaximizeLabel,
     category: "panel",
-    isEnabled: canToggleActiveGroupMaximized,
+    // Only from the center: elsewhere the key is left to what has focus (⌃⇧↩ as ↩ in a side panel).
+    isEnabled: () => isInCenterArea() && canToggleActiveGroupMaximized(),
   },
 
   // Reload the focused browser panel's page, bypassing the cache.
@@ -318,10 +320,10 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: "panel.focus.9", label: "Focus Panel 9", category: "panel" },
 
   // Panel movement — to existing adjacent group
-  { id: "panel.move.groupRight", label: "Move to Group Right", category: "panel" },
-  { id: "panel.move.groupLeft", label: "Move to Group Left", category: "panel" },
-  { id: "panel.move.groupUp", label: "Move to Group Above", category: "panel" },
-  { id: "panel.move.groupDown", label: "Move to Group Below", category: "panel" },
+  { id: "panel.move.groupRight", label: "Move Right", category: "panel" },
+  { id: "panel.move.groupLeft", label: "Move Left", category: "panel" },
+  { id: "panel.move.groupUp", label: "Move Up", category: "panel" },
+  { id: "panel.move.groupDown", label: "Move Down", category: "panel" },
 
   // Panel movement — always create new split
   { id: "panel.move.newRight", label: "Move to New Split Right", category: "panel" },

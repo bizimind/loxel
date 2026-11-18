@@ -5,7 +5,7 @@ import { fileDiffPath } from "@/api/diff-model";
 import { worktreeRef } from "@/api/worktree-ref";
 import { ChangesFileMenu } from "@/components/menus/ChangesFileMenu";
 import { BranchCommitDropdown } from "@/components/panels/BranchCommitDropdown";
-import { DraggablePanelHeader } from "@/components/panels/DraggablePanelHeader";
+import { ToolPanelHeader } from "@/components/panels/ToolPanelHeader";
 import { type TreeNode, FilesTree } from "@/components/tree";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { showToast } from "@/components/ui/toast";
@@ -185,13 +185,9 @@ export function FileTreePanel() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <DraggablePanelHeader panelId="changes" className="flex items-center gap-1.5">
-        <h2 className="text-foreground shrink-0 text-sm font-medium">
-          Changes{files.length > 0 ? ` (${files.length})` : ""}
-        </h2>
-        <div className="min-w-0 flex-1" />
+      <ToolPanelHeader panelId="changes" count={files.length}>
         <BranchCommitDropdown />
-      </DraggablePanelHeader>
+      </ToolPanelHeader>
 
       {files.length === 0 ? (
         <div className="text-muted-foreground flex flex-1 items-center justify-center text-xs">

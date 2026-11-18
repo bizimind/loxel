@@ -405,7 +405,8 @@ async function createWindow(): Promise<BrowserWindow> {
     title: "Loxel",
     titleBarStyle: "hiddenInset",
     tabbingIdentifier: "loxel",
-    trafficLightPosition: { x: 12, y: 9 },
+    // Centered in the 36px row the center's tabs and the side columns' caps (WindowCap) share.
+    trafficLightPosition: { x: 12, y: 11 },
     // A click on a backgrounded window also reaches the renderer, so the clicked panel takes
     // focus on the same click that activates the window.
     acceptFirstMouse: true,

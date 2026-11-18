@@ -3,7 +3,7 @@ import { useCallback, useRef } from "react";
 
 import { startPanelDrag } from "@/components/tools-bar/ToolbarZone";
 import { cn } from "@/lib/utils";
-import type { PanelId } from "@/store/panel-config";
+import { type PanelId, isMovablePanel } from "@/store/panel-config";
 
 /** Controls a header holds whose own press-and-drag must not start a panel drag. */
 const HEADER_CONTROLS = "input, textarea, button, select";
@@ -16,12 +16,14 @@ export function DraggablePanelHeader({
   panelId,
   children,
   className,
-}: {
-  panelId: PanelId;
-  children: ReactNode;
-  className?: string;
-}) {
+  ...rest
+}: { panelId: PanelId; children: ReactNode; className?: string } & Omit<
+  React.HTMLAttributes<HTMLDivElement>,
+  "className" | "children" | "draggable" | "onPointerDown" | "onDragStart"
+>) {
   const dragImageRef = useRef<HTMLDivElement>(null);
+  // Only the side panels move between zones; the bottom zone's header is a plain header.
+  const movable = isMovablePanel(panelId);
 
   // A press on a control the header holds (a button, a text field) is that control's: suspend the
   // header's dragging for that press, so the gesture never becomes a panel drag. Suspending rather
@@ -45,14 +47,12 @@ export function DraggablePanelHeader({
 
   return (
     <div
+      {...rest}
       ref={dragImageRef}
-      className={cn(
-        "border-border shrink-0 cursor-grab border-b px-3 py-2 active:cursor-grabbing",
-        className,
-      )}
-      draggable
-      onPointerDown={handlePointerDown}
-      onDragStart={handleDragStart}
+      className={cn("shrink-0", movable && "cursor-grab active:cursor-grabbing", className)}
+      draggable={movable}
+      onPointerDown={movable ? handlePointerDown : undefined}
+      onDragStart={movable ? handleDragStart : undefined}
     >
       {children}
     </div>

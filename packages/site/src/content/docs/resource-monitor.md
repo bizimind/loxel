@@ -5,7 +5,7 @@ section: "Agents"
 order: 3
 ---
 
-With many agents at work, each starting builds, tests and dev servers of its own, a slow computer doesn't tell you which of them is to blame. The Resource Monitor does. Press `Cmd+Alt+U`, or run **Open Resource Monitor** from the command palette (`Cmd+Shift+P`).
+With many agents at work, each starting builds, tests and dev servers of its own, a slow computer doesn't tell you which of them is to blame. The Resource Monitor does. Press `Cmd+Alt+U`, click its button in the bar at the window's right edge, or run **Open Resource Monitor** from the command palette (`Cmd+Shift+P`). To keep it open while you work, click the panel icon at its top right: it becomes a [panel at the edge of the window](/docs/panel-layout#app-panels) that stays open as you switch worktrees.
 
 It covers everything Loxel runs, in every project and window. Other apps aren't listed, but the bars at the bottom show your computer's total use and Loxel's share of it.
 
@@ -79,7 +79,7 @@ Incognito tabs are listed as **Incognito**, without their title or address, and 
 
 Right-click a row, or press `Shift+F10` on it, for its actions. Every row has the same menu, and what doesn't apply to a row is grayed out:
 
-- **Reveal** closes the monitor and takes you to where the row is: its tab, or its worktree if it isn't in a tab.
+- **Reveal** takes you to where the row is: its tab, or its worktree if it isn't in a tab. The monitor closes on the way, unless it is open as a panel.
 - **Freeze** pauses a terminal with everything running in it, and **Resume** lets it continue where it was.
 - **Copy Name** and **Copy Stats** copy the row's name, or its name with the numbers of the columns you see. **Copy Process ID** and **Copy Command** are for rows that are a single process.
 - **Close** on a tab takes you to it and asks before closing it, so you can see what you're about to close. If a file has unsaved changes, you can save or discard them. Closing a terminal ends its shell with everything running in it. On a process, **Close** ends it and everything it started. A process is asked to exit first, and stopped if it's still running 3 seconds later.

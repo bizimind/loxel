@@ -2,8 +2,8 @@ import type { DockviewApi } from "dockview-react";
 
 import type { LayoutKey } from "./active-worktree";
 import { usePanelBadgeStore } from "./panel-badges";
-import type { PanelId } from "./panel-config";
-import { ALLOWED_ZONES } from "./panel-config";
+import type { PanelId, ToolbarItemId } from "./panel-config";
+import { toolbarItemZones } from "./panel-config";
 import type { SidebarZone } from "./settings-store";
 import type { ToolsBarEntry } from "./worktree-tools-bar";
 import { getCurrentWorktreeToolsBar, useWorktreeToolsBar } from "./worktree-tools-bar";
@@ -24,7 +24,7 @@ export const ENTRIES_KEY = {
 
 /** Find which zone a panel is in, or null if not present. */
 function findPanelZone(
-  panelId: PanelId,
+  panelId: ToolbarItemId,
   leftEntries: ToolsBarEntry[],
   bottomEntries: ToolsBarEntry[],
   rightEntries: ToolsBarEntry[],
@@ -49,6 +49,12 @@ export function useSidebarPanelShown(panelId: PanelId): boolean {
       s.activeBottomPanel === panelId ||
       s.activeRightPanel === panelId,
   );
+}
+
+/** The zone whose toolbar holds an item (a panel or an app-wide button), or null if none does. */
+export function getToolbarItemZone(id: ToolbarItemId): SidebarZone | null {
+  const { leftEntries, bottomEntries, rightEntries } = getCurrentWorktreeToolsBar().getState();
+  return findPanelZone(id, leftEntries, bottomEntries, rightEntries);
 }
 
 /** The visible panel of a sidebar zone, or null when the zone is collapsed. */
@@ -164,10 +170,15 @@ export function showPanel(panelId: PanelId): void {
 }
 
 /**
- * Move a panel to another zone (a toolbar icon or a panel header dropped on it), at the end of its
- * toggles. An open panel stays open in its new zone, which then shows it.
+ * Move a panel to a zone (a toolbar icon or a panel header dropped on it), before the panel at
+ * `beforePanel` in it, or at the end of its toggles. Within its own zone this reorders it. An open
+ * panel stays open in its new zone, which then shows it.
  */
-export function movePanelToZone(panelId: PanelId, toZone: SidebarZone): void {
+export function movePanelToZone(
+  panelId: ToolbarItemId,
+  toZone: SidebarZone,
+  beforePanel: ToolbarItemId | null = null,
+): void {
   const scoped = getCurrentWorktreeToolsBar();
   const state = scoped.getState();
   const fromZone = findPanelZone(
@@ -176,17 +187,22 @@ export function movePanelToZone(panelId: PanelId, toZone: SidebarZone): void {
     state.bottomEntries,
     state.rightEntries,
   );
-  if (!fromZone || fromZone === toZone) return;
-
-  const allowed = ALLOWED_ZONES[panelId];
-  if (allowed && !allowed.includes(toZone)) return;
+  if (!fromZone || panelId === beforePanel) return;
+  if (!toolbarItemZones(panelId).includes(toZone)) return;
 
   const fromKey = ENTRIES_KEY[fromZone];
   const toKey = ENTRIES_KEY[toZone];
+  const without = (key: (typeof ENTRIES_KEY)[SidebarZone]) =>
+    state[key].filter((e) => e.panelId !== panelId);
+  const target = fromZone === toZone ? without(toKey) : [...state[toKey]];
+  const at = beforePanel ? target.findIndex((e) => e.panelId === beforePanel) : -1;
+  target.splice(at === -1 ? target.length : at, 0, { panelId });
+
   const wasActive = state[ACTIVE_PANEL_KEY[fromZone]] === panelId;
   scoped.setState({
-    [fromKey]: state[fromKey].filter((e) => e.panelId !== panelId),
-    [toKey]: [...state[toKey], { panelId }],
-    ...(wasActive && { [ACTIVE_PANEL_KEY[fromZone]]: null, [ACTIVE_PANEL_KEY[toZone]]: panelId }),
+    ...(fromZone !== toZone && { [fromKey]: without(fromKey) }),
+    [toKey]: target,
+    ...(fromZone !== toZone &&
+      wasActive && { [ACTIVE_PANEL_KEY[fromZone]]: null, [ACTIVE_PANEL_KEY[toZone]]: panelId }),
   });
 }

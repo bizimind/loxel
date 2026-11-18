@@ -194,7 +194,8 @@ export function VirtualDocumentPanel({
           actions={[{ label: "Retry", onClick: () => setAttempt((n) => n + 1) }]}
         />
       )}
-      <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
+      {/* The margin keeps the scrollbar clear of the card's rounded corners, as the editor's does */}
+      <div ref={containerRef} className="my-1 mr-1 min-h-0 min-w-0 flex-1 overflow-hidden" />
     </div>
   );
 }

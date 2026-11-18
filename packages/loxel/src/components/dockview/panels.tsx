@@ -31,7 +31,7 @@ import { LogsPanel } from "@/components/panels/LogsPanel";
 import { ProjectFilesPanel } from "@/components/panels/ProjectFilesPanel";
 import { Terminal } from "@/components/terminal/Terminal";
 import type { PatchDiffParams } from "@/lib/panel-creators";
-import { CENTER_PANELS, type PanelId, SIDEBAR_PANELS } from "@/store/panel-config";
+import { CENTER_PANELS, SIDEBAR_PANELS, type PanelId } from "@/store/panel-config";
 
 import { BrowserTab } from "./browser-tab";
 import { CodeEditorTab } from "./code-editor-tab";

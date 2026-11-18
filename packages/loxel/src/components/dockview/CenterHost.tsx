@@ -3,8 +3,8 @@
  * persistence and tab management, between the tool zones (ZoneLayout). Home, shown with no
  * worktree active, renders the same center layout on its own, without zones.
  */
-import type { DockviewApi, IDockviewPanel } from "dockview-react";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import type { DockviewApi, IDockviewHeaderActionsProps, IDockviewPanel } from "dockview-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { preserveDrawingCacheThroughTeardown } from "@/components/excalidraw-editor/ExcalidrawEditor";
 import { restoreLayoutWhenAnotherGroupActivates } from "@/lib/center-maximize";
@@ -14,12 +14,15 @@ import { requestPanelFocus } from "@/lib/panel-focus";
 import { activeLayoutKey, HOME_LAYOUT_KEY, type LayoutKey } from "@/store/active-worktree";
 import { clearCenterApi, setCenterApi } from "@/store/tools-bar";
 
+import { ActiveTabIndicator } from "./active-tab-indicator";
 import { CenterWatermark } from "./center-watermark";
 import { releaseClosedPanels } from "./closed-panels";
 import { newGroupId } from "./group-ids";
 import { MaximizedGroupActions } from "./maximized-group-actions";
+import { NewTabMenu } from "./new-tab-menu";
 import { centerComponents, centerTabComponents, homeComponents, homeTabComponents } from "./panels";
 import { PersistedLayoutComponent, type PersistedLayoutProps } from "./PersistedLayout";
+import { useWindowDragHeaders } from "./window-drag-headers";
 
 /**
  * The active worktree's editor area, keyed by the worktree it mounted for. App remounts it on a
@@ -59,21 +62,27 @@ function CenterLayout({
 }) {
   // The layout this instance belongs to: the one shown at mount.
   const layoutKeyRef = useRef(layoutKey);
-  const centerApiRef = useRef<DockviewApi | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [api, setApi] = useState<DockviewApi | null>(null);
+  useWindowDragHeaders(api, containerRef);
 
-  // Clear the center API on unmount so no callers operate on a disposed one, unless the next
-  // layout's has replaced it already.
+  // The center API is this layout's for as long as it is mounted: registered again whenever its
+  // effects re-run (React's StrictMode, a hot reload in development, which runs this cleanup without
+  // dockview reporting the layout ready again), and cleared on unmount so no callers operate on a
+  // disposed one, unless the next layout's has replaced it already. `handleApiReady` registers it
+  // at once too, for what it queues for the layout.
   useEffect(() => {
-    return () => {
-      if (centerApiRef.current) clearCenterApi(centerApiRef.current);
-    };
-  }, []);
+    if (!api) return;
+    setCenterApi(api, layoutKeyRef.current);
+    return () => clearCenterApi(api);
+  }, [api]);
 
   // A layout effect's cleanup runs as the unmount begins, before the drawings in it are torn down.
   useLayoutEffect(() => preserveDrawingCacheThroughTeardown, []);
 
   const handleApiReady = useCallback((api: DockviewApi) => {
     setCenterApi(api, layoutKeyRef.current);
+    setApi(api);
 
     // Activating a panel (a tab click, a new panel, closing the active tab, moving it) asks for
     // keyboard focus in it. The restore before this ran asked for none.
@@ -96,9 +105,9 @@ function CenterLayout({
   }, []);
 
   return (
-    <div className="h-full" {...focusAreaProps("center")}>
+    <div ref={containerRef} className="h-full" {...focusAreaProps("center")}>
       <PersistedLayoutComponent
-        className="dockview-theme-abyss h-full"
+        className="dockview-theme-abyss card-dockview h-full"
         storagePrefix={CENTER_LAYOUT_SCOPE}
         layoutKey={layoutKey}
         layoutVersion={CENTER_LAYOUT_VERSION}
@@ -108,11 +117,21 @@ function CenterLayout({
         components={components}
         tabComponents={tabComponents}
         watermarkComponent={CenterWatermark}
+        leftHeaderActionsComponent={GroupLeftActions}
         rightHeaderActionsComponent={MaximizedGroupActions}
         scrollbars="native"
-        apiRef={centerApiRef}
       />
     </div>
+  );
+}
+
+/** Right after a group's tabs: its active-tab underline, and the + that opens a new tab. */
+function GroupLeftActions(props: IDockviewHeaderActionsProps) {
+  return (
+    <>
+      <ActiveTabIndicator {...props} />
+      <NewTabMenu group={props.group} />
+    </>
   );
 }
 

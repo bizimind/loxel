@@ -5,12 +5,21 @@
 
 import type { PanelId } from "@/store/panel-config";
 
-/** Marks a focus area container: the worktree sidebar, a side tool bar, or the center. */
+/**
+ * Marks a focus area container: the worktree sidebar, a side tool bar (the left zone's notch, the
+ * right bar), the bottom zone's toggles in the status bar, or the center.
+ */
 export const FOCUS_AREA_ATTR = "data-focus-area";
-export type FocusAreaName = "worktrees" | "left-bar" | "right-bar" | "center";
+export type FocusAreaName = "worktrees" | "left-bar" | "right-bar" | "bottom-bar" | "center";
 
 /** Marks a tool bar icon button; the value is its PanelId. */
 export const TOOLBAR_PANEL_ATTR = "data-toolbar-panel";
+
+/**
+ * Marks every button of a tool bar keyboard navigation walks and moves (⌃⌘ arrows): panel toggles
+ * and the app-wide buttons; the value is the item's id (a PanelId, `notifications`, `settings`).
+ */
+export const TOOLBAR_ITEM_ATTR = "data-toolbar-item";
 
 /** Marks a keyboard-navigable worktree sidebar entry; the value is its path. */
 export const SIDEBAR_ENTRY_ATTR = "data-sidebar-entry";
@@ -24,6 +33,17 @@ export const PANEL_OWNER_ATTR = "data-panel-owner";
 /** Marks the element inside a panel that should receive focus when the panel is navigated to. */
 export const PANEL_AUTOFOCUS_ATTR = "data-panel-autofocus";
 
+/**
+ * Marks a panel's header (PanelHeader.tsx). A panel landed on takes focus in its content, never on a
+ * header control (`lib/panel-focus.ts`).
+ */
+export const PANEL_HEADER_ATTR = "data-panel-header";
+
+/** Props for a panel's header. */
+export function panelHeaderProps() {
+  return { [PANEL_HEADER_ATTR]: "" };
+}
+
 /** Props for a focus area container element. */
 export function focusAreaProps(name: FocusAreaName) {
   return { [FOCUS_AREA_ATTR]: name };
@@ -31,13 +51,18 @@ export function focusAreaProps(name: FocusAreaName) {
 
 /** Props for a tool bar icon button. */
 export function toolbarPanelProps(panelId: PanelId) {
-  return { [TOOLBAR_PANEL_ATTR]: panelId };
+  return { [TOOLBAR_PANEL_ATTR]: panelId, [TOOLBAR_ITEM_ATTR]: panelId };
+}
+
+/** Props for another button of a tool bar (notifications, settings), so navigation walks it too. */
+export function toolbarItemProps(id: string) {
+  return { [TOOLBAR_ITEM_ATTR]: id };
 }
 
 /**
  * Props for the element that should take focus when keyboard navigation lands on a panel that
  * registered no focus handler (see `lib/panel-focus.ts`); otherwise its first tabbable element
- * is focused.
+ * outside its header is focused, or the panel itself.
  */
 export function panelAutofocusProps() {
   return { [PANEL_AUTOFOCUS_ATTR]: "" };

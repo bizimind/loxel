@@ -820,8 +820,9 @@ export function CodeEditorPanel({
       )}
       {/* min-h-0/min-w-0 let the flex child shrink below Monaco's intrinsic content size;
           without this, the container reports a stale height and Monaco can't re-layout
-          when the Dockview panel or window is resized smaller. */}
-      <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
+          when the Dockview panel or window is resized smaller. The margin keeps the scrollbar and
+          overview ruler clear of the card's rounded corners. */}
+      <div ref={containerRef} className="my-1 mr-1 min-h-0 min-w-0 flex-1 overflow-hidden" />
     </div>
   );
 }

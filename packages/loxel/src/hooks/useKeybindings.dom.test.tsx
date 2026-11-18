@@ -110,3 +110,57 @@ describe("macOS window tiling shortcuts", () => {
     );
   });
 });
+
+describe("⌃⇧↩ outside the center", () => {
+  /** Press ⌃⇧↩ on a button inside `area`; returns its clicks and the Enter keys it saw. */
+  function pressOnButton(
+    area: Record<string, string>,
+    modifiers: KeyboardEventInit = { ctrlKey: true, shiftKey: true },
+  ) {
+    render(<Harness />);
+    const container = document.createElement("div");
+    for (const [name, value] of Object.entries(area)) container.setAttribute(name, value);
+    const button = document.createElement("button");
+    container.append(button);
+    document.body.append(container);
+    const onClick = mock();
+    const keys: string[] = [];
+    button.addEventListener("click", (e) => {
+      onClick();
+      e.stopPropagation();
+    });
+    // Its keys and clicks are consumed, as a widget would, to keep them from Monaco's document
+    // listeners (see above)
+    button.addEventListener("keydown", (e) => {
+      keys.push(`${e.ctrlKey ? "⌃" : ""}${e.key}`);
+      e.stopPropagation();
+    });
+    button.focus();
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        ...modifiers,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    container.remove();
+    return { clicks: onClick.mock.calls.length, keys };
+  }
+
+  test("acts as a plain Enter in a side panel, modifiers held over from ⌃⇧+arrow", () => {
+    expect(pressOnButton({ "data-zone-panel": "changes" })).toEqual({ clicks: 1, keys: ["Enter"] });
+  });
+
+  test("a plain Enter in a side panel is left to the button", () => {
+    expect(pressOnButton({ "data-zone-panel": "changes" }, {})).toEqual({
+      clicks: 0,
+      keys: ["Enter"],
+    });
+  });
+
+  test("is left as pressed in the center", () => {
+    expect(pressOnButton({ "data-focus-area": "center" })).toEqual({ clicks: 0, keys: ["⌃Enter"] });
+  });
+});
