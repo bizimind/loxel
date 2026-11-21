@@ -1,5 +1,4 @@
-import type { DockviewPanelApi } from "dockview-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { FileDiff } from "@/api/diff-model";
 import { fileDiffPath } from "@/api/diff-model";
@@ -11,7 +10,6 @@ import { type TreeNode, FilesTree } from "@/components/tree";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { showToast } from "@/components/ui/toast";
 import { useDiffFileSelection } from "@/hooks/useDiffFileSelection";
-import { usePanelActive } from "@/hooks/usePanelActive";
 import { buildDiffFileTree } from "@/lib/diff-file-tree";
 import { dispatchOpenFile } from "@/lib/open-file";
 import { isWithin, pathName } from "@/lib/project-file-helpers";
@@ -20,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { useRevertToHeadMutation } from "@/queries/use-git-mutations";
 import { useDiffQuery } from "@/queries/use-repo-queries";
 import { getQueryScope } from "@/queries/use-scope";
+import { useSidebarPanelShown } from "@/store/tools-bar";
 import { useRepositoryStore } from "@/store/worktree-repository";
 import { getWorktreeUI } from "@/store/worktree-ui";
 import { useWorktreeStore } from "@/store/worktrees";
@@ -61,10 +60,10 @@ function discardDescription(target: DiscardTarget, activeWorktreePath: string | 
 
 // --- Component ---
 
-export function FileTreePanel({ panelApi }: { panelApi?: DockviewPanelApi }) {
+export function FileTreePanel() {
   const diffSource = useRepositoryStore((s) => s.diffSource);
   const { data: diff } = useDiffQuery(diffSource);
-  const isPanelActive = usePanelActive(panelApi);
+  const isPanelActive = useSidebarPanelShown("changes");
 
   const files = useMemo(() => diff?.files ?? [], [diff?.files]);
   const { selectedFile, setSelectedFile } = useDiffFileSelection(files);
@@ -76,11 +75,6 @@ export function FileTreePanel({ panelApi }: { panelApi?: DockviewPanelApi }) {
     for (const f of files) map.set(fileDiffPath(f), f);
     return map;
   }, [files]);
-
-  // Update tab title with file count
-  useEffect(() => {
-    panelApi?.setTitle(`Files (${files.length})`);
-  }, [panelApi, files.length]);
 
   const openDiffPanel = useCallback(() => {
     window.dispatchEvent(new CustomEvent("loxel-open-diff"));

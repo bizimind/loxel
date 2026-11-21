@@ -41,6 +41,7 @@ import { releasePanelFocus } from "@/lib/focus-hold";
 import { frontendLog } from "@/lib/frontend-logger";
 import { filePanelType } from "@/lib/open-file";
 import type { FilePanelType } from "@/lib/open-file";
+import { requestPanelFocus } from "@/lib/panel-focus";
 import { parseUnifiedDiff } from "@/lib/parse-unified-diff";
 import { isWithin } from "@/lib/project-file-helpers";
 import { saveEditorContent } from "@/lib/save-editor-content";
@@ -141,6 +142,15 @@ function placementReference(
     );
   }
   return api.activePanel ?? api.panels[0];
+}
+
+/**
+ * Show an open panel and move keyboard focus into it. Activating it asks for focus by itself
+ * (CenterHost), but activating the panel that is already active changes nothing, so this asks too.
+ */
+function activatePanel(panel: IDockviewPanel): void {
+  panel.api.setActive();
+  requestPanelFocus(panel.id, panel.view.content.element);
 }
 
 /**
@@ -273,7 +283,7 @@ function movePlacedPanel(
     }
   });
   if (!joined) rememberBatch(placement, panel.group);
-  if (focus) panel.api.setActive();
+  if (focus) activatePanel(panel);
 }
 
 // -- Panel creators --
@@ -669,7 +679,7 @@ export function openFileBacked(
   const existing = cApi.getPanel(panelId);
   if (existing) {
     if (placement) movePlacedPanel(cApi, existing, placement, focus);
-    else if (focus) existing.api.setActive();
+    else if (focus) activatePanel(existing);
     if (params?.line) {
       existing.api.updateParameters({ line: params.line, column: params.column });
     }
@@ -701,7 +711,7 @@ export function openVirtualDocument(
   const panelId = `virtual-document-${uri}`;
   const existing = cApi.getPanel(panelId);
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     if (line) existing.api.updateParameters({ line, column });
     return;
   }
@@ -929,7 +939,7 @@ export function openDiff(): void {
 
   const existing = cApi.getPanel("diff");
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     return;
   }
 
@@ -976,7 +986,7 @@ export function openPatchDiff(params: PatchDiffParams): void {
     );
   });
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     return;
   }
   addPatchDiffPanel(cApi, params);
@@ -1055,7 +1065,7 @@ export function openLocalDb(): void {
 
   const existing = cApi.getPanel("localdb-main");
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     return;
   }
 

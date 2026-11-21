@@ -70,8 +70,6 @@ mock.module("@/hooks/useDragAutoScroll", () => ({
   useDragAutoScroll: () => ({ startAutoScroll: jest.fn(), stopAutoScroll }),
 }));
 
-mock.module("@/hooks/usePanelActive", () => ({ usePanelActive: () => true }));
-
 mock.module("@/lib/loxel-events", () => ({
   dispatchLoxelEvent: (type: string, data: unknown) => {
     const events = dispatchedEvents.get(type) ?? [];
@@ -96,6 +94,7 @@ mock.module("@/store/tools-bar", () => ({
   // Home's layout, on the window's server.
   getCenterApiLayoutKey: () => (centerApiState.api ? "home" : null),
   showPanel: () => {},
+  useSidebarPanelShown: () => true,
   subscribeCenterApi: (
     listener: (
       api: {

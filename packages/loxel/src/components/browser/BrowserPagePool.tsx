@@ -9,8 +9,8 @@ import { GlobeIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { PanelErrorBoundary } from "@/components/dockview/panel-error-boundary";
-import { isActivatedPanel } from "@/hooks/usePanelActivationFocus";
-import { focusAreaProps } from "@/lib/focus-targets";
+import { isActivatedPanel } from "@/hooks/usePanelFocusHandler";
+import { focusAreaProps, PANEL_OWNER_ATTR } from "@/lib/focus-targets";
 import { frontendLog } from "@/lib/frontend-logger";
 import { onWebviewFocus } from "@/lib/webview-focus";
 import { activeLayoutKey, layoutServer, layoutWorktree } from "@/store/active-worktree";
@@ -23,7 +23,6 @@ import {
   getIncognitoTab,
   useBrowserPages,
 } from "@/store/browser-pages";
-import { activateEditorArea } from "@/store/tools-bar";
 
 import { CONTROL_FRAME_CLASS } from "./BrowserControlIndicator";
 import { BrowserPanel } from "./BrowserPanel";
@@ -88,15 +87,14 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
     }
   }, [slot]);
 
-  // Focus in the page activates its panel, its group and the editor area, as a click in dockview's
-  // own panel content does: the page is laid over the layout, so dockview never sees the click.
+  // Focus in the page activates its panel and its group, as a click in dockview's own panel content
+  // does: the page is laid over the layout, so dockview never sees the click.
   // Focus in its toolbar arrives as a focus event; focus moving into its <webview> doesn't.
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !slot) return;
     const activate = () => {
       if (!isActivatedPanel(slot.api)) slot.api.setActive();
-      activateEditorArea();
     };
     const offWebviewFocus = onWebviewFocus(() => {
       if (host.contains(document.activeElement)) activate();
@@ -113,6 +111,8 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
       ref={hostRef}
       className="fixed overflow-hidden [[data-browser-page-drag]_&]:pointer-events-none"
       {...focusAreaProps("center")}
+      // Laid over its panel's slot, so focus in it is the panel's though outside its content
+      {...{ [PANEL_OWNER_ATTR]: page.id }}
     >
       <PanelErrorBoundary panelName="browser" Icon={GlobeIcon} center>
         <BrowserPanel

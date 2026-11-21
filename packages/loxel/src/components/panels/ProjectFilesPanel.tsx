@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { DockviewPanelApi } from "dockview-react";
 import { CheckIcon, CopyIcon, CrosshairIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +17,6 @@ import { useActiveEditorFilePath } from "@/hooks/useActiveEditorFilePath";
 import { useDragAutoScroll } from "@/hooks/useDragAutoScroll";
 import { useFileClipboard } from "@/hooks/useFileClipboard";
 import { useFileOperations } from "@/hooks/useFileOperations";
-import { usePanelActive } from "@/hooks/usePanelActive";
 import { useProjectFileDrag } from "@/hooks/useProjectFileDrag";
 import { getTreeActionForEvent, useTreeKeyboardNav } from "@/hooks/useTreeKeyboardNav";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -46,13 +44,14 @@ import { getQueryScope } from "@/queries/use-scope";
 import { openEditorPaths, useEditorStateStore } from "@/store/editor-state";
 import { useProjectStore } from "@/store/projects";
 import { useSettingsStore } from "@/store/settings-store";
+import { useSidebarPanelShown } from "@/store/tools-bar";
 import { getCurrentWorktreeUI, getWorktreeUI, useWorktreeUI } from "@/store/worktree-ui";
 import { useWorktreeStore } from "@/store/worktrees";
 
 // --- Main component ---
 
-export function ProjectFilesPanel({ panelApi }: { panelApi?: DockviewPanelApi }) {
-  const isPanelActive = usePanelActive(panelApi);
+export function ProjectFilesPanel() {
+  const isPanelActive = useSidebarPanelShown("projectFiles");
   const [copied, setCopied] = useState(false);
   const queryClient = useQueryClient();
   const treeRef = useRef<FilesTreeHandle>(null);

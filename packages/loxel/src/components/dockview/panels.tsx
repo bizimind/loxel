@@ -1,8 +1,8 @@
 /**
  * Dockview panel component registries.
  *
- * Split into outer (sidebar + centerHost) and center (editor/terminal/etc.) registries
- * for the nested dockview architecture.
+ * The tool panels of the zones around the editor area (ZoneLayout) and the editor area's own
+ * (center) dockview panels.
  *
  * Every panel component is automatically wrapped with a {@link PanelErrorBoundary}
  * via {@link wrapPanelComponents}. The error boundary catches render errors,
@@ -12,7 +12,7 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangleIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { BrowserPageSlot } from "@/components/browser/BrowserPagePool";
 import type { BrowserPanelParams } from "@/components/browser/BrowserPanel";
@@ -31,10 +31,9 @@ import { LogsPanel } from "@/components/panels/LogsPanel";
 import { ProjectFilesPanel } from "@/components/panels/ProjectFilesPanel";
 import { Terminal } from "@/components/terminal/Terminal";
 import type { PatchDiffParams } from "@/lib/panel-creators";
-import { CENTER_PANELS, SIDEBAR_PANELS } from "@/store/panel-config";
+import { CENTER_PANELS, type PanelId, SIDEBAR_PANELS } from "@/store/panel-config";
 
 import { BrowserTab } from "./browser-tab";
-import { CenterHostComponent } from "./CenterHost";
 import { CodeEditorTab } from "./code-editor-tab";
 import { CompareTab } from "./compare-tab";
 import { DiffTab, PatchDiffTab } from "./diff-tab";
@@ -88,18 +87,6 @@ function wrapPanelComponents(
 // Raw panel components — no wrapper needed, wrapPanelComponents adds it.
 // ---------------------------------------------------------------------------
 
-function FileTreePanelComponent(props: IDockviewPanelProps) {
-  return <FileTreePanel panelApi={props.api} />;
-}
-
-function ProjectFilesPanelComponent(_props: IDockviewPanelProps) {
-  return <ProjectFilesPanel />;
-}
-
-function GraphPanelComponent(_props: IDockviewPanelProps) {
-  return <GraphPanel />;
-}
-
 const GIT_DIFF_SOURCE: DiffViewerSource = { type: "git" };
 
 function DiffViewerComponent(_props: IDockviewPanelProps) {
@@ -148,28 +135,6 @@ function TerminalPanelComponent(
       />
     </PanelWorktreeProvider>
   );
-}
-
-function CommentsPanelComponent(_props: IDockviewPanelProps) {
-  return <CommentsPanel />;
-}
-
-/**
- * LogsPanel is mount-gated on panel visibility so dockview only instantiates
- * it when its tab is active. This avoids keeping a 5000-row virtualized list
- * in the React tree (and streaming logs into it) when the panel isn't shown.
- * State persists in `useLogStore`, so remounting is cheap.
- */
-function LogsPanelComponent(props: IDockviewPanelProps) {
-  const [visible, setVisible] = useState(() => props.api.isVisible);
-
-  useEffect(() => {
-    const disposable = props.api.onDidVisibilityChange((e) => setVisible(e.isVisible));
-    return () => disposable.dispose();
-  }, [props.api]);
-
-  if (!visible) return null;
-  return <LogsPanel />;
 }
 
 /** Standalone excalidraw drawing panel in the center group. */
@@ -256,21 +221,39 @@ function LocalDbPanelComponent(_props: IDockviewPanelProps) {
   return <LocalDbPanel />;
 }
 
-/**
- * Outer dockview components: sidebar panels + the center host.
- * Wrapped with {@link PanelErrorBoundary} — sidebar-styled error fallback.
- */
-export const outerComponents = wrapPanelComponents(
-  {
-    changes: FileTreePanelComponent,
-    projectFiles: ProjectFilesPanelComponent,
-    git: GraphPanelComponent,
-    comments: CommentsPanelComponent,
-    logs: LogsPanelComponent,
-    centerHost: CenterHostComponent,
-  },
-  false,
-);
+/** A tool panel as its zone renders it (ZoneLayout). */
+export interface ZonePanelDef {
+  Component: React.FunctionComponent;
+  /**
+   * Mounted only while shown, rather than kept alive while its zone shows another panel or is
+   * collapsed. Logs: a 5000-row virtualized list streaming entries; its state is in `useLogStore`,
+   * so remounting is cheap.
+   */
+  mountOnlyWhenShown?: boolean;
+}
+
+/** Wraps a tool panel in its error boundary and the standard layout div. */
+function zonePanel(id: PanelId, Panel: React.FunctionComponent): React.FunctionComponent {
+  const Icon = getPanelIcon(id);
+  return function ZonePanel() {
+    return (
+      <PanelErrorBoundary panelName={id} Icon={Icon} center={false}>
+        <div className="flex h-full w-full flex-col overflow-hidden">
+          <Panel />
+        </div>
+      </PanelErrorBoundary>
+    );
+  };
+}
+
+/** The tool panels, by id. */
+export const zonePanels: Partial<Record<PanelId, ZonePanelDef>> = {
+  changes: { Component: zonePanel("changes", FileTreePanel) },
+  projectFiles: { Component: zonePanel("projectFiles", ProjectFilesPanel) },
+  git: { Component: zonePanel("git", GraphPanel) },
+  comments: { Component: zonePanel("comments", CommentsPanel) },
+  logs: { Component: zonePanel("logs", LogsPanel), mountOnlyWhenShown: true },
+};
 
 /**
  * Center dockview components: editor/terminal panels.

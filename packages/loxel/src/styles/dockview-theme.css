@@ -40,15 +40,6 @@
   --dv-drag-over-border-color: #3574f0;
 }
 
-/* Light: tool windows (the side and bottom zones) sit on the chrome grey and the editor area
- * (the center dockview, nested in the outer one) stays white, as in JetBrains New UI Light */
-:root:not(.dark) .dockview-theme-abyss {
-  --dv-group-view-background-color: var(--card);
-}
-:root:not(.dark) .dv-shell .dv-shell {
-  --dv-group-view-background-color: var(--editor-surface);
-}
-
 /* Dark mode - JetBrains New UI colors */
 .dark .dockview-theme-abyss {
   color-scheme: dark;
@@ -158,11 +149,8 @@
   outline: none !important;
 }
 
-/* Active tab bottom border: gray by default, blue only for the group that is
-   directly active. The `>` child combinator between the active group and its
-   own tabs container prevents nested groups from inheriting the blue when an
-   ancestor group (e.g. the outer dockview's center-host) carries
-   `dv-active-group`. */
+/* Active tab bottom border: gray by default, blue only for the active group's own tabs (`>`, so
+   the tabs of a dockview nested in it, such as the Git panel's, don't take it too). */
 .dockview-theme-abyss .dv-tab.dv-active-tab {
   box-shadow: inset 0 -2px 0 var(--dv-separator-border);
 }

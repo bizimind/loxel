@@ -5,7 +5,7 @@ import type { DockviewApi, DockviewPanelApi } from "dockview-react";
 
 import { localServerId } from "@/api/local-server";
 import { FOCUS_AREA_ATTR } from "@/lib/focus-targets";
-import { registerPanelFocus } from "@/lib/panel-focus";
+import { registerPanelFocus, resetPanelFocusRequest } from "@/lib/panel-focus";
 import { canRenameActiveTab, renameActiveTab } from "@/lib/tab-rename";
 import { HOME_LAYOUT_KEY } from "@/store/active-worktree";
 import { setBrowserPageLoading } from "@/store/browser-pages";
@@ -223,7 +223,11 @@ describe("Rename Tab action", () => {
     focusPanel.mockClear();
     unregisterFocus = registerPanelFocus("panel-1", focusPanel);
   });
-  afterEach(() => unregisterFocus());
+  afterEach(() => {
+    unregisterFocus();
+    // The mock handlers move no DOM focus, so a request for them would otherwise stay waiting.
+    resetPanelFocusRequest();
+  });
 
   /**
    * A center dockview whose active panel is `panelId` (by default the rendered tab's, `panel-1`).

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useCallback, useRef } from "react";
 
+import { startPanelDrag } from "@/components/tools-bar/ToolbarZone";
 import { cn } from "@/lib/utils";
 import type { PanelId } from "@/store/panel-config";
 
@@ -8,8 +9,8 @@ import type { PanelId } from "@/store/panel-config";
 const HEADER_CONTROLS = "input, textarea, button, select";
 
 /**
- * Panel header that doubles as a drag handle for dockview panel rearrangement.
- * Sets the same drag data format as ToolsBarIcon so dockview's onDidDrop recognizes it.
+ * Panel header that doubles as a drag handle for moving the panel to another zone.
+ * Starts the same panel drag as ToolsBarIcon, so a zone or a toolbar it is dropped on takes the panel.
  */
 export function DraggablePanelHeader({
   panelId,
@@ -37,11 +38,7 @@ export function DraggablePanelHeader({
       // A drag of something inside the header (selected text in a field, or content portalled out
       // of its React tree) is that element's own drag; leave it alone.
       if (e.target !== e.currentTarget) return;
-      e.dataTransfer.setData("text/plain", panelId);
-      e.dataTransfer.effectAllowed = "move";
-      if (dragImageRef.current) {
-        e.dataTransfer.setDragImage(dragImageRef.current, 16, 16);
-      }
+      startPanelDrag(e, panelId, dragImageRef.current);
     },
     [panelId],
   );

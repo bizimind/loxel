@@ -26,9 +26,9 @@ Conventions:
 
 ## Focus navigation
 
-`src/lib/focus-navigation.ts` implements `⌃⇧`+arrow spatial navigation across the window's areas (worktree sidebar, tool bars, center groups, bottom panel). The current area is read from DOM focus, so mouse clicks and keyboard navigation agree.
+`src/lib/focus-navigation.ts` implements `⌃⇧`+arrow spatial navigation across the window's areas (worktree sidebar, tool bars, center groups, bottom panel). The current area is read from DOM focus, so mouse clicks and keyboard navigation agree: the `data-focus-area` markers (`src/lib/focus-targets.ts`) and a tool panel's `data-zone-panel` wrapper. Focus on an element in no area (the page itself after its tab closed, a menu or popover portalled to the page's end) counts as the last area focus was in or a press landed in (a press on nothing focusable, such as the chrome or an empty tab row, leaves focus on the page), which `trackFocusAreas` (installed by `App`) records. A tool panel's container is focusable (`tabIndex={-1}`), so a click anywhere in the panel puts focus in it. A tool bar's items are the icons it renders, so an area with nothing rendered (the tool bars on Home) is skipped rather than ending the move. Moves only ever focus elements, with `focusVisibly` (`src/lib/dom-focus.ts`) so they show as focused after mouse use, and land in a panel through `requestPanelFocus`.
 
-A panel takes focus through, in order: the function it passes to `usePanelActivationFocus` (`src/hooks/usePanelActivationFocus.ts`, registered in `src/lib/panel-focus.ts` so an already-active panel can be re-focused), its `panelAutofocusProps()` element (`src/lib/focus-targets.ts`), or its first tabbable element. New panels with a non-obvious focus target should use one of the first two.
+A panel takes focus only when asked (`requestPanelFocus` in `src/lib/panel-focus.ts`, see [Focus and activation](PANELS_AND_LAYOUT.md#focus-and-activation)), through, in order: the function it registers with `usePanelFocusHandler` (`src/hooks/usePanelFocusHandler.ts`), its `panelAutofocusProps()` element (`src/lib/focus-targets.ts`), or its first tabbable element. New panels with a non-obvious focus target should use one of the first two, and one whose widget loads asynchronously calls `notifyPanelReady` once it can take focus.
 
 ## Find in panel
 

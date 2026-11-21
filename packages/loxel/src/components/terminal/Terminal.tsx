@@ -15,12 +15,13 @@ import { type WsClient, wsClientOf } from "@/api/client";
 import type { TerminalState } from "@/api/terminal-stream";
 import { usePanelServer, usePanelWorktree } from "@/components/dockview/panel-context";
 import { FindBar } from "@/components/ui/find-bar";
-import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { usePanelFind } from "@/hooks/usePanelFind";
+import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { toHexColor } from "@/lib/css-color";
 import { BUNDLED_FONT_FAMILY, type ResolvedFont, resolveFont } from "@/lib/font-settings";
 import { frontendLog } from "@/lib/frontend-logger";
 import { resolveTheme, xtermColorOptions } from "@/lib/loxel-theme";
+import { notifyPanelReady } from "@/lib/panel-focus";
 import { readThemeTokens } from "@/lib/theme-stylesheet";
 import { WINDOW_ID } from "@/lib/window-id";
 import { useFileIndexQuery } from "@/queries/use-file-index";
@@ -299,7 +300,7 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
 
-  usePanelActivationFocus(
+  usePanelFocusHandler(
     panelApi,
     useCallback(() => xtermRef.current?.focus(), []),
   );
@@ -492,8 +493,8 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       if (disposed) return;
       terminal.open(container);
       if (panelApi.isVisible) webglRenderer.attach();
-      // Activation focus before open() is a no-op (xterm has no textarea yet), so re-apply it.
-      if (mayTakeFocus(panelApi)) terminal.focus();
+      // Focus asked for before open() found no textarea yet; it waits for this.
+      notifyPanelReady(panelApi.id);
       rafId = requestAnimationFrame(() => {
         fitAddon.fit();
         if (spawnTargetRef.current) {
