@@ -36,7 +36,7 @@ overrides:
   undici@>=6.0.0 <6.29.1: 6.29.1
   undici@>=7.0.0 <7.30.1: 7.30.1
   undici@>=8.0.0 <8.12.2: 8.12.2
-  ws@>=8.0.0 <8.21.0: 8.21.3
+  ws@>=8.0.0 <8.23.0: 8.23.0
 
 importers:
 
@@ -450,7 +450,7 @@ importers:
         version: 0.5.1
       '@hediet/json-rpc-websocket':
         specifier: ^0.5.1
-        version: 0.5.1(ws@8.21.3)
+        version: 0.5.1(ws@8.23.0)
       monaco-editor:
         specifier: '*'
         version: 0.57.0
@@ -4653,7 +4653,7 @@ packages:
   isomorphic-ws@5.0.0:
     resolution: {integrity: sha512-muId7Zzn9ywDsyXgTIafTry2sV3nySZeUDe6YedVd1Hvuuep5AsIlqK+XefWpYTyJG5e503F2xIuT2lcU6rCSw==}
     peerDependencies:
-      ws: 8.21.3
+      ws: 8.23.0
 
   jake@10.9.4:
     resolution: {integrity: sha512-wpHYzhxiVQL+IV05BLE2Xn34zW1S223hvjtqk0+gsPrwd/8JNLXJgZZM/iPFsYc1xyphF+6M6EvdE5E9MBGkDA==}
@@ -6582,8 +6582,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.21.3:
-    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -7647,11 +7647,11 @@ snapshots:
     dependencies:
       '@hediet/json-rpc': 0.5.0
 
-  '@hediet/json-rpc-websocket@0.5.1(ws@8.21.3)':
+  '@hediet/json-rpc-websocket@0.5.1(ws@8.23.0)':
     dependencies:
       '@hediet/json-rpc': 0.5.0
       '@types/ws': 6.0.4
-      isomorphic-ws: 5.0.0(ws@8.21.3)
+      isomorphic-ws: 5.0.0(ws@8.23.0)
     transitivePeerDependencies:
       - ws
 
@@ -11073,7 +11073,7 @@ snapshots:
       buffer-image-size: 0.6.4
       entities: 7.0.1
       whatwg-mimetype: 3.0.0
-      ws: 8.21.3
+      ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -11270,9 +11270,9 @@ snapshots:
 
   isexe@4.0.0: {}
 
-  isomorphic-ws@5.0.0(ws@8.21.3):
+  isomorphic-ws@5.0.0(ws@8.23.0):
     dependencies:
-      ws: 8.21.3
+      ws: 8.23.0
 
   jake@10.9.4:
     dependencies:
@@ -13458,7 +13458,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.21.3: {}
+  ws@8.23.0: {}
 
   xmlbuilder@15.1.1: {}
 
