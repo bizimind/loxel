@@ -15,12 +15,3 @@ CVE-2026-93748 exp:2027-01-03
 # patterns. The one project-controlled input, dependency-cruiser's `workspaces` matching in the
 # code-analysis binary, is patched out at build time (packages/code-analysis/build.ts, Patch 5).
 CVE-2026-112366 exp:2027-01-17
-
-# cross-spawn <7.1.0: command injection on Windows when spawning batch files. Fixed in 7.1.0,
-# published 2026-11-28, so it is inside minimumReleaseAge until 2026-12-05 and the lockfile cannot
-# take it yet. Not urgent: the flaw is Windows-only and Loxel ships macOS builds only. electron-builder
-# and eslint run it at build time on macOS and Linux; @excalidraw/excalidraw declares cross-env as a
-# runtime dependency but never imports it, so cross-spawn is listed in Loxel's SBOM without any of its
-# code in the app. Drop this entry once a Loxel release ships cross-spawn >= 7.1.0 (the daily SBOM
-# audit scans the latest release with this file).
-CVE-2026-137199 exp:2026-12-09
