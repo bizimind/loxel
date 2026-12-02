@@ -6,13 +6,14 @@ How coding agents, and any other program run in a terminal, control Loxel's brow
 
 An agent working on a web app wants to open the page, click through it, read the console and take screenshots. The user wants to watch that happen in the browser panel beside the terminal, signed in with their own accounts. Loxel offers this without an agent integration of its own: it exposes an endpoint that looks like an ordinary Chromium browser whose only tabs are the browser panels the user approved, so existing tools work unchanged.
 
-| Tool                           | How it connects                                                         |
-| ------------------------------ | ----------------------------------------------------------------------- |
-| Playwright MCP, Playwright CLI | `--cdp-endpoint <http endpoint>`                                        |
-| Playwright library             | `chromium.connectOverCDP(<http endpoint>)`                              |
-| chrome-devtools-mcp            | `--wsEndpoint <ws endpoint>` (see [Puppeteer clients](#open-decisions)) |
-| Puppeteer library              | `puppeteer.connect({ browserWSEndpoint })`                              |
-| agent-browser                  | `--cdp <http endpoint>`                                                 |
+| Tool                | How it connects                                                           |
+| ------------------- | ------------------------------------------------------------------------- |
+| Playwright MCP      | `--cdp-endpoint <http endpoint>`                                          |
+| Playwright CLI      | `attach --cdp=<http endpoint>`                                            |
+| Playwright library  | `chromium.connectOverCDP(<http endpoint>)`                                |
+| chrome-devtools-mcp | `--browserUrl <http endpoint>` (see [Puppeteer clients](#open-decisions)) |
+| Puppeteer library   | `puppeteer.connect({ browserURL })`                                       |
+| agent-browser       | `--cdp <http endpoint>`                                                   |
 
 Loxel has no concept of an agent: agents are programs that run in its terminals. So this design names things after control and terminals. A terminal asks for control, the user grants it, and the grant belongs to that terminal.
 
@@ -69,7 +70,7 @@ Browser control guards against a program the user runs, typically a coding agent
 With those, what a grant newly exposes is the user's logged-in session on the granted sites, in the granted tabs: the client can read the pages, act as the user there and read those sites' cookies. Everything else keeps a grant to exactly that:
 
 - **Who can get a grant.** Only the user, by answering the approval bar. The endpoint is handed out only over the CLI socket, which only the user's own account can open, and only after Allow. The terminal ID the CLI sends can't be verified (any local process can claim one), so it is a hint shown in the prompt, never a credential.
-- **Who can use a grant.** Only a client holding the grant's secret token, and only one connection at a time: a second connection is refused while the first is open, so a token copied from a command line or a log can't take over a live session. The endpoint listens on `127.0.0.1` only, and refuses requests whose `Host` isn't a loopback name (DNS rebinding) and requests that carry an `Origin` header (web pages), as Chrome's own debugging port does.
+- **Who can use a grant.** Only the first client to connect with the grant's secret token. The token ends up in places other processes can read (a client's command line, its logs), so it is good for one connection: a second connection is refused while the first is open, and the grant ends when its client disconnects (see [Ending](#ending)). A copied token is useful only in the minute before the legitimate client connects. The endpoint listens on `127.0.0.1` only, and refuses requests whose `Host` isn't a loopback name (DNS rebinding) and requests that carry an `Origin` header (web pages), as Chrome's own debugging port does.
 - **What a grant reaches.** Its tabs on its sites, their frames and workers on those sites, and nothing beyond: not other tabs (not even their URLs), not Loxel's own windows, not other sites' cookies, storage or responses, and not browser-wide settings. See [The endpoint](#the-endpoint).
 - **What the user sees.** A controlled tab always shows Loxel's indicator, drawn outside the page so the page can't hide or fake it, with a Stop button.
 - **Saved decisions.** "Always allow" decisions skip the bar, so they are kept where only Loxel can write them: encrypted with Loxel's secret storage ([STATE_AND_STORAGE.md](STATE_AND_STORAGE.md#secrets)), not in the plain settings other site decisions use.
@@ -90,7 +91,9 @@ A grant starts when the user answers Allow on a tab's approval bar, for:
 - an existing tab the CLI names (`loxel --control --tab <tab>`),
 - incognito tabs too: all incognito tabs share one session while any is open, so they may hold logins.
 
-A client can open more tabs through the endpoint (`Target.createTarget`). Each opens as a background tab next to the grant's first tab, shows the approval bar, and joins the grant, exposed to the client, once approved.
+A client can open more tabs through the endpoint (`Target.createTarget`). Each opens as a background tab next to the grant's first tab. A tab on one of the grant's sites joins at once, as one the controlled page opens does ([Inheriting](#inheriting)): the client could open it by clicking a link anyway. A tab on another site shows the approval bar and joins once approved; until then the command waits for the answer, and Deny makes it fail and closes the tab.
+
+A tab belongs to at most one grant. Asking for a tab another grant holds is refused, naming the terminal that holds it, even under Always allow.
 
 "Always allow on <site>" answers later requests for that site without the bar: a new grant, or a tab joining one, still with the indicator.
 
@@ -110,12 +113,13 @@ Pausing is a hard stop, not just a filter on later commands. Some CDP state a cl
 
 A grant ends when:
 
+- its client disconnects, or no client connects within a minute of Allow,
 - the terminal it belongs to ends,
 - the user presses Stop on the indicator, or revokes its site's Always allow in Settings,
 - its last tab closes, including from the client (`Target.closeTarget` closes the Loxel tab),
 - Loxel quits or restarts, or the window holding its tabs reloads.
 
-Ending detaches and reattaches each tab's debugger as a pause does, which undoes what the client set on the pages (emulation, interception, injected scripts), closes the connection and invalidates the token. A grant asked for from outside a Loxel terminal has no terminal to end with, so it lasts until Stop or its tabs close. Grants are never saved to disk.
+Ending detaches and reattaches each tab's debugger as a pause does, which undoes what the client set on the pages (emulation, interception, injected scripts), closes the connection and invalidates the token. Each run of a tool therefore asks again (`loxel --control --tab <tab>` for the tab it left), which Always allow answers without a bar. Agent tools that keep one connection for a whole session (the MCP servers, the CLIs' daemons) ask once. Grants are never saved to disk.
 
 ## The endpoint
 
@@ -123,8 +127,10 @@ Ending detaches and reattaches each tab's debugger as a pause does, which undoes
 
 Main runs one CDP server for all grants, on a random port on `127.0.0.1`. Each grant's token is part of every URL:
 
-- `http://127.0.0.1:<port>/<token>/` is the HTTP endpoint. `json/version`, `json/list` and `json/protocol` under it answer as Chromium's do, listing only the grant's tabs. Playwright appends `json/version/` to the path it's given, so the token survives.
-- `ws://127.0.0.1:<port>/<token>/devtools/browser/<id>` is the browser WebSocket that `json/version` names. Puppeteer resolves `json/version` from the host's root, dropping the path, so Puppeteer clients take the WebSocket URL directly.
+- `http://127.0.0.1:<port>/<token>/` is the HTTP endpoint. `json/version`, `json/list` and `json/protocol` under it answer as Chromium's do, listing only the grant's tabs. Playwright and Puppeteer 25.13 and later append `json/version` to the path they're given, so the token survives. Older Puppeteer resolves `json/version` from the host's root and needs the WebSocket URL.
+- `ws://127.0.0.1:<port>/<token>/devtools/browser/<id>` is the browser WebSocket that `json/version` names.
+
+The token sits in the URL path so that the endpoint is one string to paste into any tool. Every client in the [Goal](#goal) table can also send a custom header (`Authorization: Bearer <token>`), which keeps the token out of their logs, but each spells that option differently. Since a token is good for one connection, the path is the default; accepting the header as well is cheap.
 
 A request with an unknown or ended token gets a 404 that says nothing about other grants.
 
@@ -140,7 +146,7 @@ The endpoint lets through only commands on its list, by name. An unlisted comman
 
 - **Browser target**, answered by Loxel itself:
   - `Browser.getVersion`, and target discovery and auto-attach, for the grant's targets only.
-  - `Target.createTarget` opens a tab that asks first; `Target.closeTarget` closes the Loxel tab; `Target.getBrowserContexts` lists only the default context.
+  - `Target.createTarget` opens a tab, asking first for a site outside the grant ([Starting](#starting)); `Target.closeTarget` closes the Loxel tab; `Target.getBrowserContexts` lists only the default context.
   - `Browser.setDownloadBehavior` succeeds and changes nothing; `Browser.close` ends the connection, never Loxel; `Page.bringToFront` and `Target.activateTarget` succeed without switching tabs.
   - Refused: creating or disposing browser contexts, attaching to the browser target, `Target.exposeDevToolsProtocol`, permission grants (`Browser.grantPermissions`, `Browser.setPermission`) and every other browser-wide command.
 - **Page**: the commands of `Page`, `Runtime`, `DOM`, `CSS`, `Input`, `Accessibility`, `Emulation`, `Log`, `Performance` and `Overlay` that drive and read the page and take screenshots. `Page.getNavigationHistory` lists only entries on the grant's sites, since earlier URLs on other sites often carry tokens. Refused: `Page.captureSnapshot` (an MHTML archive holds every frame, other sites' included), `Page.setWebLifecycleState` and `Page.setDownloadBehavior`.
@@ -154,7 +160,7 @@ Downloads from a controlled tab go through Loxel's own download handling and Sav
 
 **Fullscreen.** A client can give the page the user activation that `requestFullscreen()` needs, and a fullscreen page covers the panel's toolbar. So the indicator stays visible in fullscreen, drawn in the window's top layer as the fullscreen notice is ([ELECTRON.md](ELECTRON.md#browser-panels), Fullscreen and pointer lock notices).
 
-**One client at a time.** A grant serves one WebSocket connection at a time and refuses a second while the first is open. Clients enable domains and set interception per connection, and two clients sharing one tab's debugger would each see the other's events and paused requests.
+**One client per tab.** A grant serves one WebSocket connection and a tab belongs to one grant, so each tab has one client. Clients enable domains and set interception per connection, and two clients sharing one tab's debugger would each see the other's events and paused requests, and a pause or end for one would reset the other's state.
 
 ## Sharing the debugger with page freezing
 
@@ -197,7 +203,7 @@ loxel --control --tab <tab>              # ask for an existing tab
 ```
 
 - `loxel --control <url>` opens the URL in a new tab, with the open flags of a plain `loxel <url>` (worktree, split, focus), and the tab shows the approval bar. The CLI waits for the answer.
-- Allow prints the endpoint on stdout and exits 0. Deny exits non-zero with a message saying the user declined; the CLI doesn't retry. A request left unanswered for 5 minutes is withdrawn, and the CLI exits non-zero saying so.
+- Allow prints the endpoint on stdout and exits 0; the grant waits up to a minute for its client to connect. Deny exits non-zero with a message saying the user declined; the CLI doesn't retry. A request left unanswered for 5 minutes is withdrawn, and the CLI exits non-zero saying so.
 - The request carries the terminal's `LOXEL_TERMINAL_ID` as the hint the bar shows, and the grant ends with that terminal.
 - A control request never enters the open inbox ([TERMINALS.md](TERMINALS.md#the-open-inbox)), since it needs an answer now: with no window, the CLI waits for one as other opens do, then fails.
 - Asking for an existing tab works the same way. How `--tab` names a tab is an [open decision](#open-decisions).
@@ -216,13 +222,14 @@ Each file stays self-contained, with no references to this repository, as every 
 
 ## Open decisions
 
-1. **CLI flag and tab identity.** `loxel --control` is the default. Open: whether it should be a subcommand (`loxel browser control <url>`), how `--tab` names an existing tab (its title as `--group` matches, its URL, or an ID Loxel shows), and whether the CLI prints the WebSocket form for Puppeteer clients on request (`--ws`) or always prints both.
+1. **CLI flag and tab identity.** `loxel --control` is the default. Open: whether it should be a subcommand (`loxel browser control <url>`), how `--tab` names an existing tab (its title as `--group` matches, its URL, or an ID Loxel shows), and whether the CLI prints the WebSocket form for Puppeteer before 25.13 on request (`--ws`) or always prints both.
 2. **The user acting in a controlled tab.** Options: both act at once, with the indicator as the only signal (the default); the user's input pauses control until they press Resume; or the tab ignores the user's input while controlled. The first is simplest and lets the user help, for example by solving a CAPTCHA or signing in.
-3. **Background tabs.** Loxel hides background tabs with `visibility`, so Chromium treats them as hidden: no animation frames, throttled timers, and screenshots that may never come back. Not yet verified. Options: answer screenshots of a hidden tab with `webContents.capturePage({ stayHidden: true })` and leave other throttling as is, or treat a controlled tab as visible while hidden.
+3. **Background tabs.** Loxel hides background tabs with `visibility`, so Chromium treats them as hidden: no animation frames, throttled timers, and screenshots that may never come back. Not yet verified. Options: answer screenshots of a hidden tab with `webContents.capturePage(undefined, { stayHidden: true })` and leave other throttling as is, or treat a controlled tab as visible while hidden.
 4. **Puppeteer clients.** Not yet verified. Puppeteer and chrome-devtools-mcp have their own connect handshake (browser contexts, target discovery with filters), which the endpoint must answer as Chromium does. Verify with chrome-devtools-mcp, the Puppeteer library and agent-browser before shipping.
 5. **How a client sees a pause.** Either the endpoint reports the tab's target detached and attaches it again once approved (simple and clearly safe, but Playwright treats the detach as a closed page and sees the tab come back as a new one), or it keeps the target attached and holds the client's commands while main resets the attachment (seamless, but the client's enabled domains and scripts are silently gone afterwards).
 6. **Page dialogs.** Loxel's webview preload replaces `alert()`, `confirm()` and `prompt()` with its own panel dialogs, so CDP's `Page.javascriptDialogOpening` never fires and a client can't answer a dialog: the page waits on the user. Options: bridge Loxel's dialogs to those events and to `Page.handleJavaScriptDialog` for controlled tabs, or leave dialogs to the user.
 7. **Other sites' requests.** The default leaves requests to other sites out of `Network` and `Fetch` entirely. A metadata-only view (URL, method, status, timing, no headers or bodies) would help debug an app that calls an API on another site.
 8. **Registrable domains.** Grouping by eTLD+1 needs the Public Suffix List. Chromium has one but Electron doesn't expose it, so Loxel needs its own copy, either the list itself or a library that bundles it, which goes through the usual dependency and license review. Keeping it current is part of the choice.
-9. **Behavior to verify before building.** Whether `Input` commands through `webContents.debugger` reach Electron's `before-input-event` (and so Loxel's keystroke forwarding), which decides how main keeps them from the keybindings; and whether every cross-site frame in a guest is out of process, which the frame rule relies on.
+9. **Behavior to verify before building.** Whether `Input` commands through `webContents.debugger` reach Electron's `before-input-event` (and so Loxel's keystroke forwarding), which decides how main keeps them from the keybindings and whether they count as user activation for the popup blocker ([user-activation.ts](../src/electron/user-activation.ts)), which lets a page open a tab; and whether every cross-site frame in a guest is out of process, which the frame rule relies on.
 10. **The WebSocket server in main.** Electron's main process has Node's HTTP server but no WebSocket server: a small dependency or a minimal implementation of the protocol's text frames.
+11. **Tabs a client opens.** A tab a client opens on one of the grant's sites joins without a bar, matching tabs the controlled page opens and navigation within the grant's sites. The stricter alternative asks for every new tab, those the page opens included, so the user sees each tab the client drives join.
