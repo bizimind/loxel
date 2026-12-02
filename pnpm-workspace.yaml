@@ -19,8 +19,9 @@ minimumReleaseAgeExclude:
   # Loxel ships a patched build of this Electron release (packages/loxel/electron/); 45.4.1 carries
   # Chromium security fixes and was published 2026-11-19. Drop once it is a week old.
   - "electron@45.4.1"
-  # 7.1.2 fixes CVE-2026-137199 (command injection when spawning batch files on Windows) with 7.1.0's
-  # escaping plus 7.1.1/7.1.2's hardening of it. Published 2026-11-29. Drop once it is a week old.
+  # Windows command injection: 7.1.0 fixes CVE-2026-137199, and 7.1.1 fixes CVE-2026-137197 (high),
+  # which 7.1.0's batch-file escaping missed, so never go below 7.1.1. 7.1.2 only repairs a 7.1.0
+  # %~dp0 regression. Published 2026-11-29. Drop once it is a week old.
   - "cross-spawn@7.1.2"
   # Loxel ships this nightly's tsc as its TypeScript language server: built with Go 1.27.4 and
   # golang.org/x/text 0.43.0, it carries the Go standard library fixes 7.0.2's tsc (Go 1.26.4) lacks.
