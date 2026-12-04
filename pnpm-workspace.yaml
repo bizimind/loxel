@@ -37,8 +37,9 @@ minimumReleaseAgeExclude:
 
 overrides:
   # Overrides lift transitive dependencies past vulnerability fixes their dependents have not picked
-  # up yet. Recheck from time to time whether each one is still needed: remove it, run
-  # `pnpm install --lockfile-only`, and drop it for good if the lockfile resolves the same versions.
+  # up yet. Recheck them from time to time: one can go when, with it removed, a lockfile resolved from
+  # scratch (pnpm-lock.yaml and node_modules deleted) holds no version of that package below it. The
+  # existing lockfile can't tell: pnpm keeps a locked version while it still fits the dependents' ranges.
   "@excalidraw/excalidraw>sass": "-"
   "@excalidraw/excalidraw>@excalidraw/mermaid-to-excalidraw": "^3.6.0"
   devalue: "^5.9.4"
