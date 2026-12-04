@@ -9,6 +9,7 @@ import { isToolchainChangedMessage } from "@/api/toolchain-status-model";
 import { toolchainStatuses } from "@/api/toolchain-statuses";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import type { WsMessage } from "@/api/ws-protocol";
+import { requestBrowserControl } from "@/lib/browser-control";
 import { frontendLog } from "@/lib/frontend-logger";
 import { dispatchLoxelEvent } from "@/lib/loxel-events";
 import { dropInboxOpen, openFromInbox, openRequest } from "@/lib/open-path";
@@ -364,6 +365,14 @@ function bridgeConnection(ws: WsClient): () => void {
       case "open_terminal":
       case "open_url":
         void openRequest(server, message);
+        break;
+
+      case "browser_control_request":
+        void requestBrowserControl(server, message.data);
+        break;
+
+      case "browser_control_terminal_ended":
+        window.electronAPI?.browserControlTerminalEnded(message.terminalId);
         break;
 
       case "open_from_inbox":

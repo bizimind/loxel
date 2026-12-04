@@ -1,7 +1,8 @@
 /**
- * Arguments of the `loxel` CLI: `loxel <target>...` and `loxel terminal`, both with the open flags:
- * the layout flags that place the new panel, the worktree it goes to, and whether it takes focus.
- * Shared by the CLI and its tests; the requests themselves are in open-request.ts.
+ * Arguments of the `loxel` CLI: `loxel <target>...`, `loxel --control` and `loxel terminal`, all
+ * with the open flags: the layout flags that place the new panel, the worktree it goes to, and
+ * whether it takes focus. Shared by the CLI and its tests; the requests themselves are in
+ * open-request.ts and browser-control-request.ts.
  */
 import { resolve } from "node:path";
 
@@ -26,7 +27,9 @@ const OPEN_FLAGS =
 
 const TERMINAL_SYNOPSIS = `loxel terminal [--cwd <dir>] [--title <name>] ${OPEN_FLAGS} [--] [command...]`;
 
-export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${TERMINAL_SYNOPSIS}\n       loxel --version`;
+const CONTROL_SYNOPSIS = `loxel --control ${OPEN_FLAGS} [--incognito] [--ws] <url>\n       loxel --control [--worktree <path>] [--focus | --no-focus] [--ws] --tab <tab>`;
+
+export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${CONTROL_SYNOPSIS}\n       ${TERMINAL_SYNOPSIS}\n       loxel --version`;
 
 export const TERMINAL_USAGE = `usage: ${TERMINAL_SYNOPSIS}`;
 
@@ -159,21 +162,52 @@ export interface OpenArgs extends OpenFlags {
   incognito?: true;
 }
 
+/** What `loxel --control` asks for control of, and how. */
+export interface ControlArgs extends OpenFlags {
+  /** A page to open in a new tab, or an open tab, named by its title or a URL it shows. */
+  control: { url: string } | { tab: string };
+  /** `--incognito`: the page opens in an incognito tab. */
+  incognito?: true;
+  /** `--ws`: print the WebSocket endpoint instead of the HTTP one. */
+  ws?: true;
+}
+
 /**
  * Parse the arguments of `loxel <target>...`: one or more files, folders or URLs, with open flags
  * before, between or after them. A target that starts with a dash goes after `--`. `--replace`
  * takes a single target: each would close the tab the one before it just opened. `--incognito`
- * takes URLs only.
+ * takes URLs only. With `--control`, they are those of {@link ControlArgs} instead.
  */
-export function parseOpenArgs(args: string[], baseDir: string): OpenArgs {
+export function parseOpenArgs(args: string[], baseDir: string): OpenArgs | ControlArgs {
   const flags = openFlags(baseDir, OPEN_USAGE);
   let incognito = false;
+  let control = false;
+  let ws = false;
+  let tab: string | undefined;
   const positional = scanArgs(args, OPEN_USAGE, false, (flag) => {
-    if (flag.name !== "--incognito") return flags.read(flag);
-    flag.noValue();
-    incognito = true;
-    return true;
+    switch (flag.name) {
+      case "--incognito":
+        flag.noValue();
+        incognito = true;
+        return true;
+      case "--control":
+        flag.noValue();
+        control = true;
+        return true;
+      case "--ws":
+        flag.noValue();
+        ws = true;
+        return true;
+      case "--tab":
+        tab = flag.value();
+        if (tab === "") throw usageError("--tab needs a tab title or URL", OPEN_USAGE);
+        return true;
+      default:
+        return flags.read(flag);
+    }
   });
+  if (control) return controlArgs(positional, tab, flags.result(), { incognito, ws });
+  if (tab !== undefined || ws) throw usageError("--tab and --ws need --control", OPEN_USAGE);
   if (positional.length === 0) throw usageError("missing file, folder or URL", OPEN_USAGE);
   const result = flags.result();
   if (result.placement?.replace && positional.length > 1) {
@@ -183,6 +217,40 @@ export function parseOpenArgs(args: string[], baseDir: string): OpenArgs {
     throw usageError("--incognito opens http and https URLs only", OPEN_USAGE);
   }
   return { targets: positional, ...result, ...(incognito ? { incognito: true } : {}) };
+}
+
+/**
+ * `loxel --control`: exactly one http(s) URL, or `--tab`. A tab that is already open takes no
+ * layout flags or `--incognito`, which say how a new one opens.
+ */
+function controlArgs(
+  positional: string[],
+  tab: string | undefined,
+  flags: OpenFlags,
+  { incognito, ws }: { incognito: boolean; ws: boolean },
+): ControlArgs {
+  const options = { ...flags, ...(ws ? { ws: true as const } : {}) };
+  if (tab !== undefined) {
+    if (positional.length > 0) {
+      throw usageError("--control takes a URL or --tab, not both", OPEN_USAGE);
+    }
+    if (flags.placement || incognito) {
+      throw usageError(
+        "--tab names an open tab: layout flags and --incognito do not apply",
+        OPEN_USAGE,
+      );
+    }
+    return { control: { tab }, ...options };
+  }
+  const [url, ...rest] = positional;
+  if (url === undefined) throw usageError("--control needs a URL or --tab <tab>", OPEN_USAGE);
+  if (rest.length > 0) {
+    throw usageError(`--control takes one URL, got ${positional.length}`, OPEN_USAGE);
+  }
+  if (!isHttpUrl(url)) {
+    throw usageError("--control opens http and https URLs only, not files or folders", OPEN_USAGE);
+  }
+  return { control: { url }, ...options, ...(incognito ? { incognito: true } : {}) };
 }
 
 /** What `loxel terminal` opens, and how. */

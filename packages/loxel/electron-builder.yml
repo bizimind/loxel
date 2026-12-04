@@ -30,6 +30,11 @@ extraResources:
 
 asar: true
 
+# Browser panels keep their cookies encrypted at rest under the keychain key, which browser
+# control's threat model needs (docs/BROWSER_CONTROL_SPEC.md#threat-model).
+electronFuses:
+  enableCookieEncryption: true
+
 generateUpdatesFilesForAllChannels: false
 
 mac:

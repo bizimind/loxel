@@ -31,6 +31,8 @@ Each [release](https://github.com/bizimind/loxel/releases) also lists the CLI on
 
 ```
 loxel [open flags] [--incognito] <file-path | folder-path | url>...
+loxel --control [open flags] [--incognito] [--ws] <url>
+loxel --control [--worktree <path>] [--focus | --no-focus] [--ws] --tab <tab>
 loxel terminal [--cwd <dir>] [--title <name>] [open flags] [--] [command...]
 loxel --version
 
@@ -51,6 +53,7 @@ open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree
 | `loxel --no-focus src/app.ts`           | Open a file in the background, leaving your view as it is |
 | `loxel --worktree ../other https://...` | Open a URL in another worktree                            |
 | `loxel --incognito https://...`         | Open a URL in an incognito tab                            |
+| `loxel --control http://localhost:5173` | Ask to control a new tab and print its CDP address        |
 
 ---
 
@@ -79,6 +82,19 @@ An agent that runs its commands in a sandbox can use `loxel` only if the sandbox
 `loxel <url>` opens in the worktree that contains the current directory. Inside a Loxel terminal, it falls back to `LOXEL_WORKTREE` when the current directory isn't in a git repository, and in a Home terminal, which has none, the page opens in what that terminal's window shows; otherwise that URL errors. It goes to the windows showing that worktree: layout flags and focus apply only in the window you are working in, and other windows showing it get the page as a background tab. If no window shows it, the page opens there in the window you are working in, switching to the worktree when the open takes focus. See [Browser](/docs/browser) for what you can do with the page once it's open.
 
 `--incognito` opens the URLs in [incognito tabs](/docs/browser#incognito-tabs), and takes only URLs. An incognito page opens only in the window you are working in, never in other windows showing the worktree, and only while a Loxel window is open: with none, the command fails instead of waiting for the next window, so the address is never saved.
+
+---
+
+## Browser control
+
+`loxel --control <url>` asks you for control of a new browser tab on `<url>`, for a browser automation tool to drive (see [Browser](/docs/browser#letting-an-agent-control-a-tab)). The tab opens as `loxel <url>` would, with the same flags, and its bar asks you. The command waits for your answer. On **Allow**, it prints the tab's Chrome DevTools Protocol address on its own line and exits 0. On **Deny**, it prints why and exits 1. A request nobody answers is withdrawn after 5 minutes. `--tab <tab>` asks for a tab that is already open, matched by its title or address as `--group` matches tabs. `--ws` prints the WebSocket address instead, for tools that only take that form, such as older Puppeteer. A request needs an open Loxel window: with none, it fails instead of waiting for the next window.
+
+```sh
+endpoint=$(loxel --control http://localhost:5173)
+playwright-cli attach --cdp="$endpoint"
+```
+
+Pass the address to the tool's CDP option: Playwright MCP's `--cdp-endpoint`, chrome-devtools-mcp's `--browserUrl`, agent-browser's `--cdp`, Playwright's `connectOverCDP()` or Puppeteer's `connect({ browserURL })`. The address holds a secret: anything that has it can use the tab while no other tool is connected, so keep it out of logs and commits.
 
 ---
 

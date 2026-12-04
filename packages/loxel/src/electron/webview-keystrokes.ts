@@ -11,6 +11,7 @@ import type { WebContents } from "electron";
 
 import { inputToKeyCombo, isModifierKey } from "../store/keybindings/key-combo";
 import { onAppWindowMessage } from "./app-windows";
+import { isDispatchingControlInput } from "./control-input";
 import { SET_KEYSTROKE_INTERCEPTION, WEBVIEW_FOCUSED, WEBVIEW_KEYSTROKE } from "./ipc-channels";
 
 interface Interception {
@@ -52,6 +53,8 @@ export function forwardWebviewKeystrokes(contents: WebContents): void {
   });
   contents.on("before-input-event", (event, input) => {
     if (input.type !== "keyDown" || input.isComposing || isModifierKey(input.key)) return;
+    // A browser control client's keys are the page's, never Loxel's shortcuts.
+    if (isDispatchingControlInput(contents)) return;
     const host = contents.hostWebContents;
     if (!host || host.isDestroyed()) return;
     const interception = interceptionByHost.get(host.id);

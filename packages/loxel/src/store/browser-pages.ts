@@ -17,6 +17,7 @@ import type { DockviewPanelApi } from "dockview-react";
 import { create } from "zustand";
 
 import { activeLayoutKey, type LayoutKey, layoutServer } from "./active-worktree";
+import { dropBrowserControlIntent, isBrowserPageControlled } from "./browser-control";
 import { hasPanelNotification, usePanelNotificationStore } from "./panel-notifications";
 import { useSettingsStore } from "./settings-store";
 
@@ -108,6 +109,32 @@ export function attachBrowserPage(
   if (previous?.frozen && previous.webContentsId !== null) resume(id, previous.webContentsId);
 }
 
+/**
+ * Load panel `id`'s page on `url` now, in the background, if it isn't loaded: a page that browser
+ * control waits on (`store/browser-control.ts`) can't wait for its panel to be shown, nor for its
+ * panel to exist (an open queued for a worktree not shown creates it when the user goes there).
+ */
+export function loadBrowserPage(
+  id: string,
+  { layoutKey, url, incognito = false }: { layoutKey: LayoutKey; url: string; incognito?: boolean },
+): void {
+  if (useBrowserPages.getState().pages[id]) return;
+  if (incognito && !getIncognitoTab(id)) openIncognitoTab(id, layoutKey, url);
+  setPages((pages) => {
+    pages[id] = {
+      id,
+      layoutKey,
+      initialUrl: url,
+      incognito,
+      slot: null,
+      hiddenSince: Date.now(),
+      webContentsId: null,
+      frozen: false,
+      resumes: 0,
+    };
+  });
+}
+
 /** Resume a frozen page being shown, then have the pool show it to Chromium again. */
 function resume(id: string, webContentsId: number): void {
   void window.electronAPI?.setBrowserPageFrozen(webContentsId, false).then(() => {
@@ -150,6 +177,11 @@ export function detachBrowserPage(id: string, element: HTMLElement): void {
     pages[id] = { ...page, slot: null, hiddenSince: Date.now() };
   });
   capBackgroundPages();
+}
+
+/** Panel `id`'s webview guest webContents id, or null while its page isn't loaded or ready. */
+export function useBrowserPageWebContentsId(id: string): number | null {
+  return useBrowserPages((state) => state.pages[id]?.webContentsId ?? null);
 }
 
 /** Record panel `id`'s webview guest, which a new guest (a crashed page reloaded) replaces. */
@@ -264,6 +296,7 @@ useIncognitoTabs.subscribe(({ tabs }, previous) => {
 /** Unload panel `id`'s page for good: its panel closed. */
 export function closeBrowserPage(id: string): void {
   pageUrls.delete(id);
+  dropBrowserControlIntent(id);
   closeIncognitoTabs((tabId) => tabId === id);
   if (!useBrowserPages.getState().pages[id]) return;
   setPages((pages) => {
@@ -278,7 +311,9 @@ export function closeLayoutBrowserPages(layoutKey: LayoutKey): void {
   }
   closeIncognitoTabs((_id, tab) => tab.layoutKey === layoutKey);
   const { pages } = useBrowserPages.getState();
-  if (!Object.values(pages).some((page) => page.layoutKey === layoutKey)) return;
+  const closed = Object.values(pages).filter((page) => page.layoutKey === layoutKey);
+  for (const page of closed) dropBrowserControlIntent(page.id);
+  if (closed.length === 0) return;
   setPages((next) => {
     for (const page of Object.values(next)) {
       if (page.layoutKey === layoutKey) delete next[page.id];
@@ -324,18 +359,19 @@ export function backgroundBrowserPages(): BrowserPage[] {
 
 /**
  * Unload background pages past `MAX_BACKGROUND_PAGES`: those that can't notify first, then those
- * hidden longest.
+ * hidden longest, and pages under browser control last of all.
  */
 function capBackgroundPages(): void {
   const background = backgroundBrowserPages();
   const excess = background.length - MAX_BACKGROUND_PAGES;
   if (excess <= 0) return;
   const unloaded = background
-    .map((page) => ({ page, keep: canNotify(page) }))
-    .toSorted(
-      (a, b) =>
-        Number(a.keep) - Number(b.keep) || (a.page.hiddenSince ?? 0) - (b.page.hiddenSince ?? 0),
-    )
+    .map((page) => ({
+      page,
+      keep:
+        Number(canNotify(page)) + 2 * Number(isBrowserPageControlled(page.id, page.webContentsId)),
+    }))
+    .toSorted((a, b) => a.keep - b.keep || (a.page.hiddenSince ?? 0) - (b.page.hiddenSince ?? 0))
     .slice(0, excess);
   unloadBrowserPages(unloaded.map(({ page }) => page.id));
 }

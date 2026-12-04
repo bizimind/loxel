@@ -47,13 +47,15 @@ A notification shows up under the bell in the top bar and as a dot on its worktr
 
 ## Teach your agent about Loxel
 
-The [`loxel` agent skill](https://github.com/bizimind/loxel/tree/main/skills/loxel) tells Claude Code, or any other agent that supports skills, that it is running inside Loxel and how to use the [`loxel` CLI](/docs/cli). With it, an agent opens the files it wants you to review, shows the dev server or PR it just started in a browser panel, and starts long-running commands or other agents in terminals of their own. Its opens land in the background, so they never pull you away from what you're doing. The agent needs the `loxel` CLI on its `PATH`, which every Loxel terminal has.
+The [`loxel` agent skill](https://github.com/bizimind/loxel/tree/main/skills/loxel) tells Claude Code, or any other agent that supports skills, that it is running inside Loxel and how to use the [`loxel` CLI](/docs/cli). With it, an agent opens the files it wants you to review, shows the dev server or PR it just started in a browser panel, asks to [control a browser tab](/docs/browser#letting-an-agent-control-a-tab) to test its work, and starts long-running commands or other agents in terminals of their own. Its opens land in the background, so they never pull you away from what you're doing. The agent needs the `loxel` CLI on its `PATH`, which every Loxel terminal has.
 
 To install the skill for Claude Code (run it again to update):
 
 ```bash
 mkdir -p ~/.claude/skills/loxel
-curl -fsSL https://raw.githubusercontent.com/bizimind/loxel/main/skills/loxel/SKILL.md -o ~/.claude/skills/loxel/SKILL.md
+for file in SKILL.md browser.md terminals.md layout.md; do
+  curl -fsSL "https://raw.githubusercontent.com/bizimind/loxel/main/skills/loxel/$file" -o ~/.claude/skills/loxel/$file
+done
 ```
 
 Or link it from a clone of the repository, so `git pull` there keeps it current:

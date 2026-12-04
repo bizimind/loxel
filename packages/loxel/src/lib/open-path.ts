@@ -1,6 +1,5 @@
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
-import type { PanelOpenOptions } from "@/api/panel-placement-model";
 import {
   type ServerId,
   type WorktreeRef,
@@ -18,6 +17,8 @@ import { queryKeys } from "@/queries/query-keys";
 import { getQueryScope } from "@/queries/use-scope";
 import { queryClient } from "@/query-client";
 import { layoutKeyOf } from "@/store/active-worktree";
+import { setBrowserControlIntent } from "@/store/browser-control";
+import { loadBrowserPage } from "@/store/browser-pages";
 import {
   type ListedProject,
   deriveProject,
@@ -255,11 +256,12 @@ export function openTerminal(
  * Open a page sent from outside the window in a browser panel: of `server`'s `worktreePath`
  * (`loxel <url>`), switching to it if the open has focus, or, for a link opened with Loxel as the
  * browser (no worktree), of the active worktree, else of Home. `incognito` opens an incognito tab.
+ * With `control`, the tab's page loads at once, even when the open is queued (see `PendingOpen`).
  */
 export function openUrl(
   server: ServerId,
   worktreePath: string | null,
-  { url, ...options }: { url: string; incognito?: true } & PanelOpenOptions,
+  { url, ...options }: Omit<Extract<PendingOpen, { kind: "url" }>, "kind" | "inboxId">,
   inboxId?: string,
 ): Promise<boolean | undefined> {
   return inOrder(async () => {
@@ -298,6 +300,15 @@ async function refreshIfUnlisted(server: ServerId, worktreePath: string): Promis
  * the panel was queued.
  */
 async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Promise<boolean> {
+  if (open.kind === "url" && open.control) {
+    const { panelId, intent } = open.control;
+    setBrowserControlIntent(panelId, intent);
+    loadBrowserPage(panelId, {
+      layoutKey: layoutKeyOf(target),
+      url: open.url,
+      incognito: open.incognito === true,
+    });
+  }
   const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
   const isActive = sameOptionalWorktreeRef(target, activeWorktree);
   const ui = getWorktreeUI(target).getState();
@@ -334,6 +345,7 @@ export function dispatchPendingOpen(open: PendingOpen): void {
         placement: open.placement,
         focus: open.focus,
         ...(open.incognito ? { incognito: true } : {}),
+        ...(open.control ? { panelId: open.control.panelId } : {}),
       });
       break;
     case "terminal":

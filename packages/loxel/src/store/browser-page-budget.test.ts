@@ -116,7 +116,13 @@ describe("reviewing background pages", () => {
   beforeEach(() => {
     for (const id of Object.keys(useBrowserPages.getState().pages)) closeBrowserPage(id);
     setBrowserPageFrozen.mockClear();
-    used = { webContentsId: GUEST, memoryKB: 0.1 * GB, cpuPercent: 5, inUse: false };
+    used = {
+      webContentsId: GUEST,
+      memoryKB: 0.1 * GB,
+      cpuPercent: 5,
+      inUse: false,
+      controlled: false,
+    };
     window.electronAPI = stubElectronAPI({
       getBrowserPageUsage: async () => ({ totalMemoryKB: TOTAL_KB, pages: [used] }),
       setBrowserPageFrozen,
@@ -151,6 +157,13 @@ describe("reviewing background pages", () => {
 
   test("spares a page playing sound", async () => {
     used = { ...used, inUse: true };
+    hideFor(10 * MINUTE);
+    await reviewBackgroundPages();
+    expect(setBrowserPageFrozen).not.toHaveBeenCalled();
+  });
+
+  test("never freezes a controlled page", async () => {
+    used = { ...used, controlled: true };
     hideFor(10 * MINUTE);
     await reviewBackgroundPages();
     expect(setBrowserPageFrozen).not.toHaveBeenCalled();

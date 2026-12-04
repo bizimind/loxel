@@ -35,6 +35,7 @@ import {
   AgentTerminalAnswerSchema,
   type AgentTerminalPolicy,
 } from "@/api/agent-terminal-model";
+import { browserControlAnswerSchema } from "@/api/browser-control-model";
 import type { DiffInfo } from "@/api/diff-model";
 import type { EditorConfigResponse } from "@/api/editorconfig-model";
 import type { FileOperationResult } from "@/api/file-operations-model";
@@ -63,7 +64,12 @@ import type {
   WorktreeRemovePlan,
   WorktreeRemoveResult,
 } from "@/api/worktree-removal-model";
-import type { IncognitoUrlMessage, TerminalSpawnTarget, WsMessage } from "@/api/ws-protocol";
+import type {
+  BrowserControlRequestData,
+  IncognitoUrlMessage,
+  TerminalSpawnTarget,
+  WsMessage,
+} from "@/api/ws-protocol";
 import { repoNameFromUrl } from "@/components/projects/wizard-detection";
 import type { FormatOnSaveSettings, FormatterOverride } from "@/lib/formatting-model";
 import { getMediaType } from "@/lib/media-extensions";
@@ -73,6 +79,7 @@ import { isRemoteSchemaUrl } from "@/lib/schema-references";
 import { isHttpUrl } from "@/url-utils";
 
 import type { AgentTerminals, StoredAsk } from "./agent-terminals";
+import type { BrowserControlRequests } from "./browser-control-requests";
 import { config } from "./config";
 import type { DetachedFilesService } from "./detached-files-service";
 import { getDiagnostics } from "./diagnostics";
@@ -166,13 +173,13 @@ export interface RouteContext {
   sendToActiveWindow: (windowId: string | null, msg: WsMessage) => boolean;
   /**
    * Send to every window subscribed to `wtPath`; the one the user is working in among them
-   * (`windowId`'s, else the most recently focused) gets `primary` instead. Returns false when no
-   * window shows the worktree.
+   * (`windowId`'s, else the most recently focused) gets `primary` instead, and with a null `msg`
+   * it is the only one sent anything. Returns false when no window shows the worktree.
    */
   sendToWorktreeWindows: (
     wtPath: string,
     windowId: string | null,
-    msg: WsMessage,
+    msg: WsMessage | null,
     primary: WsMessage,
   ) => boolean;
   /** Why a folder cannot be opened in an Others section, or null when it can. */
@@ -243,6 +250,8 @@ export interface RouteContext {
   agentTerminals: AgentTerminals;
   /** "When an Agent Starts a Terminal", read from the persisted settings on each call. */
   agentTerminalPolicy: () => AgentTerminalPolicy;
+  /** The `loxel --control` requests waiting for, or holding, the user's answer. */
+  browserControl: BrowserControlRequests;
 }
 
 type RouteHandler = (req: Request, ctx: RouteContext) => Promise<Response> | Response;
@@ -3526,6 +3535,93 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
   return queue ? error(NO_WINDOW_FOR_FOLDER, 409) : error(NO_WINDOW, 503);
 }
 
+/** Longest `--tab` name, and `LOXEL_TERMINAL_ID`, a browser control request takes. */
+const MAX_CONTROL_TAB = 200;
+const MAX_CONTROL_TERMINAL_ID = 100;
+
+// POST /api/browser-control — `loxel --control`: hand one window a page to open (`url`) or an open
+// tab to find (`tab`) and ask the user about. Never kept in the open inbox: it needs an answer now.
+async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Promise<Response> {
+  const body = await parseBody(req);
+  const { url, tab, wtPath: rawWtPath, windowId, focus, incognito, terminalId } = body;
+  if ((url === undefined) === (tab === undefined)) return error("Give one of url or tab", 400);
+  if (url !== undefined && (typeof url !== "string" || !isHttpUrl(url))) {
+    return error("Invalid URL — only http and https URLs are supported", 400);
+  }
+  if (tab !== undefined && (typeof tab !== "string" || tab.length === 0)) {
+    return error("tab must be a tab title or URL", 400);
+  }
+  if (typeof tab === "string" && tab.length > MAX_CONTROL_TAB) {
+    return error(`tab must be at most ${MAX_CONTROL_TAB} characters`, 400);
+  }
+  if (windowId !== undefined && typeof windowId !== "string") {
+    return error("windowId must be a string", 400);
+  }
+  if (focus !== undefined && typeof focus !== "boolean") {
+    return error("focus must be a boolean", 400);
+  }
+  if (incognito !== undefined && typeof incognito !== "boolean") {
+    return error("incognito must be a boolean", 400);
+  }
+  if (
+    terminalId !== undefined &&
+    (typeof terminalId !== "string" || terminalId.length > MAX_CONTROL_TERMINAL_ID)
+  ) {
+    return error(`terminalId must be a string of at most ${MAX_CONTROL_TERMINAL_ID} characters`);
+  }
+  let placement: PanelPlacement | undefined;
+  try {
+    placement = await canonicalPlacement(parsePanelPlacement(body.placement));
+  } catch (err) {
+    return error(err instanceof Error ? err.message : "Invalid placement", 400);
+  }
+  const wtPath = rawWtPath === undefined ? null : await namedWorktree(ctx, rawWtPath);
+  if (rawWtPath !== undefined && !wtPath) return error("No project found for worktree", 404);
+
+  const requestId = ctx.browserControl.create(terminalId ? { terminalId } : {});
+  if (!requestId) return error("Too many browser control requests are waiting in Loxel", 429);
+  const data: BrowserControlRequestData = {
+    requestId,
+    wtPath,
+    ...(typeof url === "string" ? { url } : {}),
+    ...(typeof tab === "string" ? { tab } : {}),
+    ...(incognito === true ? { incognito } : {}),
+    ...(terminalId ? { terminalId } : {}),
+    ...(placement ? { placement } : {}),
+    ...(focus === false ? { focus } : {}),
+  };
+  const message: WsMessage = { type: "browser_control_request", data };
+  const inUse = typeof windowId === "string" ? windowId : null;
+  // One window asks: the one in use among those showing the worktree, else the one in use. An
+  // incognito tab opens in the window in use only, as `POST /api/open` opens one.
+  const sent =
+    (wtPath !== null &&
+      incognito !== true &&
+      ctx.sendToWorktreeWindows(wtPath, inUse, null, message)) ||
+    ctx.sendToActiveWindow(inUse, message);
+  if (sent) return json({ requestId }, 202);
+  ctx.browserControl.discard(requestId);
+  return error(NO_WINDOW, 503);
+}
+
+// GET /api/browser-control/:id — whether the user answered a `loxel --control` request yet
+function handleBrowserControlStatus(ctx: RouteContext, requestId: string): Response {
+  const status = ctx.browserControl.status(requestId);
+  if (!status) return error("No such browser control request; Loxel may have restarted", 404);
+  return json(status);
+}
+
+// POST /api/browser-control/answer — how a request ended, from the window that asked
+async function handleBrowserControlAnswer(req: Request, ctx: RouteContext): Promise<Response> {
+  const parsed = browserControlAnswerSchema.safeParse(await parseBody(req));
+  if (!parsed.success) return error("Invalid browser control answer", 400);
+  const { requestId, result } = parsed.data;
+  if (!ctx.browserControl.answer(requestId, result)) {
+    return error("This request was already answered, or has expired", 404);
+  }
+  return json({ ok: true });
+}
+
 // ---------------------------------------------------------------------------
 // Full-text search via ripgrep
 // ---------------------------------------------------------------------------
@@ -3981,6 +4077,8 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/schemas/consent": handleSchemaConsent,
     "/api/schemas/never-fetch": handleSchemaNeverFetch,
     "/api/open": handleOpen,
+    "/api/browser-control": handleBrowserControlRequest,
+    "/api/browser-control/answer": handleBrowserControlAnswer,
     "/api/agent-terminals/answer": handleAgentTerminalAnswer,
     "/api/agent-terminals/clear-always": handleClearAgentTerminalWorktrees,
     "/api/external-folders/add": handleExternalFolderAdd,
@@ -4009,6 +4107,12 @@ export async function handleRequest(req: Request, ctx: RouteContext): Promise<Re
       const message = err instanceof Error ? err.message : "Unknown error";
       return error(message, 500);
     }
+  }
+
+  // Dynamic route: /api/browser-control/:id (a `loxel --control` request's answer, if any)
+  const browserControlMatch = pathname.match(/^\/api\/browser-control\/([^/]+)$/);
+  if (browserControlMatch?.[1] && method === "GET") {
+    return handleBrowserControlStatus(ctx, browserControlMatch[1]);
   }
 
   // Dynamic route: /api/projects/:id/delete (delete project from disk)

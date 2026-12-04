@@ -38,7 +38,13 @@ const ROUTE_PRINCIPALS: ReadonlyMap<string, readonly Principal[]> = new Map([
   // sends: src/cli.ts, src/find-server.ts and src/open-request.ts.
   ["GET /api/version", ["app", "anonymous", "cli"]],
   ["POST /api/open", ["app", "cli"]],
+  // `loxel --control`: src/browser-control-request.ts.
+  ["POST /api/browser-control", ["app", "cli"]],
 ]);
+/** Like {@link ROUTE_PRINCIPALS}, for routes with a path parameter, matched on `METHOD /path`. */
+const PARAM_ROUTE_PRINCIPALS: ReadonlyArray<readonly [RegExp, readonly Principal[]]> = [
+  [/^GET \/api\/browser-control\/[^/]+$/, ["app", "cli"]],
+];
 const ENDPOINT_PRINCIPALS: readonly Principal[] = ["app"];
 const STATIC_FILE_PRINCIPALS: readonly Principal[] = ["app", "anonymous"];
 
@@ -48,8 +54,10 @@ function isEndpoint(pathname: string): boolean {
 }
 
 function servesPrincipal(principal: Principal, method: string, pathname: string): boolean {
+  const route = `${method.toUpperCase()} ${pathname}`;
   const principals =
-    ROUTE_PRINCIPALS.get(`${method.toUpperCase()} ${pathname}`) ??
+    ROUTE_PRINCIPALS.get(route) ??
+    PARAM_ROUTE_PRINCIPALS.find(([pattern]) => pattern.test(route))?.[1] ??
     (isEndpoint(pathname) ? ENDPOINT_PRINCIPALS : STATIC_FILE_PRINCIPALS);
   return principals.includes(principal);
 }

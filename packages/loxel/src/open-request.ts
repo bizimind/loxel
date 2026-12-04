@@ -51,6 +51,71 @@ export interface OpenResult {
   asked?: boolean;
 }
 
+interface PostForWindowOptions {
+  /** Called once when no window has connected yet and the request starts waiting for one. */
+  onWaiting?: () => void;
+  /** How long to retry for; 0 sends once. */
+  windowWaitMs: number;
+  /** The Unix socket to send the request over (the `loxel` CLI's); `url` then only fills the URL. */
+  unix?: string;
+  headers?: Record<string, string>;
+}
+
+/**
+ * POST `body` as JSON to `url`, retrying every 300 ms for up to `windowWaitMs` while the reply is
+ * a 503 (no window has connected yet: Loxel is still launching) or no server answers (one that is
+ * exiting hands over to its replacement). `body` is called for each attempt, with how long the wait
+ * has lasted. Resolves to the last reply, which may still be a 503; throws when no server ever
+ * answered.
+ */
+export async function postForWindow(
+  url: string,
+  body: (waitedMs: number) => unknown,
+  { onWaiting, windowWaitMs, unix, headers }: PostForWindowOptions,
+): Promise<Response> {
+  const start = Date.now();
+  let unreachable: unknown = null;
+  /** The response, or null when no server answered: one may be handing over to the next. */
+  const post = async (): Promise<Response | null> => {
+    try {
+      return await fetch(url, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body(Date.now() - start)),
+        ...(unix ? { unix } : {}),
+      });
+    } catch (err) {
+      unreachable = err;
+      return null;
+    }
+  };
+
+  let res = await post();
+  if (res === null || res.status === 503) {
+    onWaiting?.();
+    while ((res === null || res.status === 503) && Date.now() - start < windowWaitMs) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, RETRY_INTERVAL_MS);
+      });
+      res = await post();
+    }
+  }
+  if (res === null) {
+    throw new Error(`Cannot reach Loxel at ${unix ?? new URL(url).origin}`, { cause: unreachable });
+  }
+  return res;
+}
+
+/** The `error` of a failed reply's `{ error }` body, else its status. */
+export function replyError(res: Response, data: unknown): string {
+  return typeof data === "object" &&
+    data !== null &&
+    "error" in data &&
+    typeof data.error === "string"
+    ? data.error
+    : `Server returned ${res.status}`;
+}
+
 interface RequestOpenOptions {
   /** Called once when no window has connected yet and the request starts waiting for one. */
   onWaiting?: () => void;
@@ -88,38 +153,18 @@ export async function requestOpen(
     headers,
   }: RequestOpenOptions = {},
 ): Promise<OpenResult> {
-  const start = Date.now();
-  let unreachable: unknown = null;
-  /** The response, or null when no server answered: one may be handing over to the next. */
-  const post = async (queue: boolean): Promise<Response | null> => {
-    try {
-      return await fetch(`${serverUrl}/api/open`, {
-        method: "POST",
-        headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(queue ? { ...request, queue } : request),
-        ...(unix ? { unix } : {}),
-      });
-    } catch (err) {
-      unreachable = err;
-      return null;
-    }
-  };
-  const mayQueue = () => queueAfterMs !== undefined && Date.now() - start >= queueAfterMs;
-
-  let res = await post(mayQueue());
-  if (res === null || res.status === 503) {
-    onWaiting?.();
-    while ((res === null || res.status === 503) && Date.now() - start < windowWaitMs) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, RETRY_INTERVAL_MS);
-      });
-      res = await post(mayQueue());
-    }
-  }
+  const url = `${serverUrl}/api/open`;
+  const queued = () => ({ ...request, queue: true });
+  const mayQueue = (waitedMs: number) => queueAfterMs !== undefined && waitedMs >= queueAfterMs;
+  let res = await postForWindow(url, (waitedMs) => (mayQueue(waitedMs) ? queued() : request), {
+    onWaiting,
+    windowWaitMs,
+    unix,
+    headers,
+  });
   // The wait ended with no window: the next one gets the request.
-  if (res?.status === 503 && queueAfterMs !== undefined) res = await post(true);
-  if (res === null) {
-    throw new Error(`Cannot reach Loxel at ${unix ?? serverUrl}`, { cause: unreachable });
+  if (res.status === 503 && queueAfterMs !== undefined) {
+    res = await postForWindow(url, queued, { windowWaitMs: 0, unix, headers });
   }
   const data: unknown = await res.json().catch(() => null);
   if (res.ok) {
@@ -134,11 +179,7 @@ export async function requestOpen(
     };
   }
 
-  const message =
-    typeof data === "object" && data !== null && "error" in data && typeof data.error === "string"
-      ? data.error
-      : `Server returned ${res.status}`;
-  throw new Error(message);
+  throw new Error(replyError(res, data));
 }
 
 /** What became of {@link requestOpenAll}'s requests. */

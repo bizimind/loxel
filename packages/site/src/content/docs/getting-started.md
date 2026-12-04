@@ -84,7 +84,9 @@ Then teach your agent about Loxel. The `loxel` skill shows it how to open files 
 
 ```bash
 mkdir -p ~/.claude/skills/loxel
-curl -fsSL https://raw.githubusercontent.com/bizimind/loxel/main/skills/loxel/SKILL.md -o ~/.claude/skills/loxel/SKILL.md
+for file in SKILL.md browser.md terminals.md layout.md; do
+  curl -fsSL "https://raw.githubusercontent.com/bizimind/loxel/main/skills/loxel/$file" -o ~/.claude/skills/loxel/$file
+done
 ```
 
 See [Running Coding Agents](/docs/coding-agents) for other agents, notifications and multi-line prompts, and [Working on Parallel Tasks](/docs/parallel-tasks) for the rest of the loop: reviewing what the agent did and committing it.

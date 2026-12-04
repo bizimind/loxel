@@ -7,6 +7,7 @@ import { app, type WebContents, webContents } from "electron";
 
 import { handleAppWindowInvoke } from "./app-windows";
 import type { BrowserPagesUsage } from "./browser-page-protocol";
+import { acquireDebugger, holdsDebugger, releaseDebugger } from "./guest-debugger";
 import { hostedWebview } from "./hosted-webview";
 import { BROWSER_PAGE_SET_FROZEN, BROWSER_PAGE_USAGE } from "./ipc-channels";
 
@@ -53,6 +54,7 @@ function measure(host: WebContents, ids: readonly unknown[]): BrowserPagesUsage 
         memoryKB: Math.round(metric.memory.workingSetSize / share),
         cpuPercent: (cpuByPid.get(pid) ?? 0) / share,
         inUse: guest.isCurrentlyAudible() || guest.isDevToolsOpened(),
+        controlled: holdsDebugger(guest, "control"),
       },
     ];
   });
@@ -67,26 +69,26 @@ const lastChange = new WeakMap<WebContents, Promise<boolean>>();
 
 /**
  * Freeze a page (Chromium's Page Lifecycle freeze: its tasks and timers stop, its memory stays) or
- * resume it, through the DevTools protocol, which is attached only while the page is frozen.
- * Chromium hides a page it freezes and doesn't show it again on resume: the window shows it again
- * itself. Resolves whether the page is now in the asked state.
+ * resume it, through the DevTools protocol, which this holds only while the page is frozen
+ * (`guest-debugger.ts`, shared with browser control). A controlled page is never frozen: its
+ * client would stop getting answers. Chromium hides a page it freezes and doesn't show it again on
+ * resume: the window shows it again itself. Resolves whether the page is now in the asked state.
  */
 async function setFrozen(guest: WebContents, frozen: boolean): Promise<boolean> {
-  const { debugger: protocol } = guest;
   if (!frozen) {
-    if (!protocol.isAttached()) return true;
-    await protocol.sendCommand("Page.setWebLifecycleState", { state: "active" });
-    protocol.detach();
+    if (!holdsDebugger(guest, "freeze")) return true;
+    await guest.debugger.sendCommand("Page.setWebLifecycleState", { state: "active" });
+    releaseDebugger(guest, "freeze");
     return true;
   }
   // DevTools opened since the page was measured: the user is inspecting it.
-  if (guest.isDevToolsOpened()) return false;
-  if (!protocol.isAttached()) protocol.attach("1.3");
+  if (guest.isDevToolsOpened() || holdsDebugger(guest, "control")) return false;
+  acquireDebugger(guest, "freeze");
   try {
-    await protocol.sendCommand("Page.setWebLifecycleState", { state: "frozen" });
+    await guest.debugger.sendCommand("Page.setWebLifecycleState", { state: "frozen" });
     return true;
   } catch (error) {
-    protocol.detach();
+    releaseDebugger(guest, "freeze");
     throw error;
   }
 }

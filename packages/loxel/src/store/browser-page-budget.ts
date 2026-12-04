@@ -13,11 +13,16 @@
  *   has been hidden, so a big page left long ago goes before a small or recent one. Pages that can
  *   notify, play sound or have DevTools open go last. An unloaded page loads again when its panel
  *   is shown.
+ *
+ * Pages under browser control are neither frozen nor unloaded: they would stop answering their
+ * client.
  */
 import { frontendLog } from "@/lib/frontend-logger";
 import { isLoopbackHost } from "@/url-utils";
 
+import { isBrowserPageControlled } from "./browser-control";
 import {
+  type BrowserPage,
   backgroundBrowserPages,
   browserPageUrl,
   canNotify,
@@ -104,6 +109,13 @@ export function planBackgroundPages(
   return { freeze, unload };
 }
 
+/** The background pages the budget may freeze or unload. */
+function budgetedPages(): BrowserPage[] {
+  return backgroundBrowserPages().filter(
+    (page) => !isBrowserPageControlled(page.id, page.webContentsId),
+  );
+}
+
 function isLocalUrl(url: string): boolean {
   return URL.canParse(url) && isLoopbackHost(new URL(url).hostname);
 }
@@ -111,7 +123,7 @@ function isLocalUrl(url: string): boolean {
 /** Measure the background pages and freeze or unload what the Background Tabs setting asks. */
 export async function reviewBackgroundPages(): Promise<void> {
   const api = window.electronAPI;
-  const measured = backgroundBrowserPages().flatMap((page) => page.webContentsId ?? []);
+  const measured = budgetedPages().flatMap((page) => page.webContentsId ?? []);
   if (!api || measured.length === 0) return;
   const usage = await api.getBrowserPageUsage(measured);
   const byWebContents = new Map(usage.pages.map((page) => [page.webContentsId, page]));
@@ -119,9 +131,10 @@ export async function reviewBackgroundPages(): Promise<void> {
   // As things are now, after the wait: a page shown, re-hidden or reloaded meanwhile is judged on
   // what it is now, and only pages measured under their current guest count.
   const now = Date.now();
-  const candidates = backgroundBrowserPages().flatMap((page): PageCandidate[] => {
+  const candidates = budgetedPages().flatMap((page): PageCandidate[] => {
     const used = page.webContentsId === null ? undefined : byWebContents.get(page.webContentsId);
-    if (!used) return [];
+    // A controlled page is never frozen or unloaded for memory: its client would lose the page.
+    if (!used || used.controlled) return [];
     return [
       {
         id: page.id,
@@ -152,7 +165,7 @@ export async function reviewBackgroundPages(): Promise<void> {
 
 /** Freeze panel `id`'s page if it is still in the background on the same guest. */
 async function freeze(id: string): Promise<boolean> {
-  const page = backgroundBrowserPages().find((candidate) => candidate.id === id);
+  const page = budgetedPages().find((candidate) => candidate.id === id);
   const webContentsId = page?.webContentsId;
   if (webContentsId === null || webContentsId === undefined || !window.electronAPI) return false;
   const frozen = await window.electronAPI.setBrowserPageFrozen(webContentsId, true);

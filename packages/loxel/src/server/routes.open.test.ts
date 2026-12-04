@@ -96,6 +96,7 @@ describe("POST /api/open terminals and placement", () => {
         },
       }),
       agentTerminalPolicy: () => policy,
+      browserControl: {} as never,
     };
   });
 
@@ -422,7 +423,7 @@ describe("POST /api/open terminals and placement", () => {
   }
 
   test("sends a URL to the worktree's windows, with placement and focus only for the one in use", async () => {
-    const calls: Array<{ windowId: string | null; msg: WsMessage; primary: WsMessage }> = [];
+    const calls: Array<{ windowId: string | null; msg: WsMessage | null; primary: WsMessage }> = [];
     ctx.sendToWorktreeWindows = (_wtPath, windowId, msg, primary) => {
       calls.push({ windowId, msg, primary });
       return true;
@@ -492,7 +493,7 @@ describe("POST /api/open terminals and placement", () => {
   test("an incognito URL goes to the window in use only, and never waits in the inbox", async () => {
     const worktreeWindows: WsMessage[] = [];
     ctx.sendToWorktreeWindows = (_wtPath, _windowId, msg) => {
-      worktreeWindows.push(msg);
+      if (msg) worktreeWindows.push(msg);
       return true;
     };
     registerRootAsProject();

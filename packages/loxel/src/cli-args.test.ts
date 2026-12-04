@@ -175,18 +175,19 @@ describe("parseOpenArgs", () => {
     expect(parseOpenArgs(["a.md", "--split", "right", "b.md", "--no-focus", "c.md"], BASE)).toEqual(
       { targets: ["a.md", "b.md", "c.md"], placement: { split: "right" }, focus: false },
     );
-    expect(parseOpenArgs(["a.md", "--", "-b.md", "--split"], BASE).targets).toEqual([
-      "a.md",
-      "-b.md",
-      "--split",
-    ]);
+    expect(parseOpenArgs(["a.md", "--", "-b.md", "--split"], BASE)).toEqual({
+      targets: ["a.md", "-b.md", "--split"],
+    });
   });
 
   test("--replace takes one target, since each would close the tab of the one before", () => {
     expect(() => parseOpenArgs(["--replace", "a.md", "b.md"], BASE)).toThrow(
       "--replace takes one target, got 2",
     );
-    expect(parseOpenArgs(["--replace", "a.md"], BASE).targets).toEqual(["a.md"]);
+    expect(parseOpenArgs(["--replace", "a.md"], BASE)).toEqual({
+      targets: ["a.md"],
+      placement: { replace: true },
+    });
   });
 
   test("--worktree resolves against the base directory", () => {
@@ -197,6 +198,73 @@ describe("parseOpenArgs", () => {
     expect(parseOpenArgs(["--worktree=/wt", "a.md"], BASE).worktree).toBe("/wt");
     expect(() => parseOpenArgs(["--worktree=", "a.md"], BASE)).toThrow("--worktree needs a path");
     expect(() => parseOpenArgs(["a.md", "--worktree"], BASE)).toThrow("--worktree needs a value");
+  });
+
+  test("--control asks for a page to open, with the open flags of a plain URL", () => {
+    expect(parseOpenArgs(["--control", "https://x.dev"], BASE)).toEqual({
+      control: { url: "https://x.dev" },
+    });
+    expect(
+      parseOpenArgs(
+        ["https://x.dev", "--control", "--split=right", "--no-focus", "--incognito", "--ws"],
+        BASE,
+      ),
+    ).toEqual({
+      control: { url: "https://x.dev" },
+      placement: { split: "right" },
+      focus: false,
+      incognito: true,
+      ws: true,
+    });
+    expect(
+      parseOpenArgs(["--control", "--worktree=/wt", "--", "http://localhost:3000"], BASE),
+    ).toEqual({ control: { url: "http://localhost:3000" }, worktree: "/wt" });
+  });
+
+  test("--control --tab asks for an open tab, which takes no layout flags", () => {
+    expect(
+      parseOpenArgs(["--control", "--tab", "Docs", "--worktree", "/wt", "--focus"], BASE),
+    ).toEqual({ control: { tab: "Docs" }, worktree: "/wt", focus: true });
+    expect(parseOpenArgs(["--control", "--tab=https://x.dev/a", "--ws"], BASE)).toEqual({
+      control: { tab: "https://x.dev/a" },
+      ws: true,
+    });
+    for (const flag of ["--split=up", "--replace", "--group=a", "--incognito"]) {
+      expect(() => parseOpenArgs(["--control", "--tab", "Docs", flag], BASE)).toThrow(
+        "--tab names an open tab",
+      );
+    }
+    expect(() => parseOpenArgs(["--control", "--tab="], BASE)).toThrow("--tab needs a tab title");
+  });
+
+  test("--control takes exactly one URL, or --tab, and no files or folders", () => {
+    expect(() => parseOpenArgs(["--control"], BASE)).toThrow(
+      "--control needs a URL or --tab <tab>\nusage: loxel",
+    );
+    expect(() => parseOpenArgs(["--control", "https://a.dev", "https://b.dev"], BASE)).toThrow(
+      "--control takes one URL, got 2",
+    );
+    expect(() => parseOpenArgs(["--control", "--tab", "Docs", "https://a.dev"], BASE)).toThrow(
+      "--control takes a URL or --tab, not both",
+    );
+    for (const target of ["a.md", ".", "file:///etc/hosts"]) {
+      expect(() => parseOpenArgs(["--control", target], BASE)).toThrow(
+        "--control opens http and https URLs only",
+      );
+    }
+    expect(() => parseOpenArgs(["--control=1", "https://a.dev"], BASE)).toThrow(
+      "--control takes no value",
+    );
+    expect(() =>
+      parseOpenArgs(["--control", "--split=up", "--replace", "https://a.dev"], BASE),
+    ).toThrow("--split and --replace cannot be combined");
+  });
+
+  test("--tab and --ws need --control", () => {
+    expect(() => parseOpenArgs(["--tab", "Docs"], BASE)).toThrow("--tab and --ws need --control");
+    expect(() => parseOpenArgs(["--ws", "https://a.dev"], BASE)).toThrow(
+      "--tab and --ws need --control",
+    );
   });
 
   test("a terminal starts in --cwd, else in the --worktree directory", () => {
