@@ -45,7 +45,11 @@ overrides:
   "brace-expansion@>=2.0.0 <2.1.7": "2.1.7"
   "brace-expansion@>=4.0.0 <5.0.12": "5.0.12"
   devalue: "^5.9.4"
-  "dompurify@<3.4.17": "3.4.17"
+  # 3.5.0 fixes CVE-2026-144292; monaco-editor 0.57.0 pins 3.4.15 exactly and Crepe and posthog accept
+  # older 3.x. Keep one copy: code-block-source.dom.test.ts's mock.module("dompurify") only replaces
+  # the copy loxel resolves, so a second copy for Crepe makes its mermaid tests time out. Drop once
+  # monaco-editor, Crepe and posthog all require >= 3.5.0.
+  "dompurify@<3.5.0": "3.5.0"
   "fast-uri@>=3.0.0 <3.1.9": "3.1.9"
   # GHSA-ch52-4w7c-c8xp lists no patched version, but its range is <=4.2.0
   "http-cache-semantics@<=4.2.0": "4.3.0"
