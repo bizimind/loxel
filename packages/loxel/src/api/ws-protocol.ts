@@ -55,6 +55,18 @@ export interface IncognitoUrlMessage {
   data: { url: string; incognito: true } & PanelOpenOptions;
 }
 
+/** What a window gets for `loxel --browser-use` (see `browser_control_request`). */
+export interface BrowserControlRequestData extends PanelOpenOptions {
+  requestId: string;
+  /** The worktree to open `url` in, or null for what the window shows. */
+  wtPath: string | null;
+  url?: string;
+  tab?: string;
+  incognito?: true;
+  /** The asking terminal's `LOXEL_TERMINAL_ID`, a hint for the prompt. */
+  terminalId?: string;
+}
+
 /** What `POST /api/open` (`loxel <path>`, `loxel terminal`) sends a window. */
 export type OpenRequestMessage =
   // Worktree-scoped, or for the window in use when no window shows the worktree. A null `wtPath`
@@ -141,6 +153,14 @@ export type WsMessage =
   | { type: "schema_consent_changed"; data: SchemaConsentState }
   /** Agents' terminals waiting for an answer, or the worktrees that always run them, changed. */
   | { type: "agent_terminals_changed"; data: AgentTerminalsState }
+  /**
+   * `loxel --browser-use`: open `url` in a new tab (as `open_url` does) or find the open tab `tab`
+   * matches, have the user asked, and answer with `POST /api/browser-control/answer`. Sent to one
+   * window.
+   */
+  | { type: "browser_control_request"; data: BrowserControlRequestData }
+  /** A terminal that asked for browser control ended: end the grants it holds. */
+  | { type: "browser_control_terminal_ended"; terminalId: string }
   // Some repository's trust or restrictions changed (global, like the worktrees sharing it)
   | { type: "repo_trust_changed" };
 

@@ -1,6 +1,6 @@
 ---
 title: Browser
-description: A full browser in every task and in Home, for the dev server, the PR and the docs, with bookmarks, DevTools, one sign-in shared by every task, incognito tabs, and the option to be your default browser.
+description: A full browser in every task and in Home, for the dev server, the PR and the docs, with bookmarks, DevTools, one sign-in shared by every task, incognito tabs, tabs your agent can drive with your approval, and the option to be your default browser.
 section: "In the code"
 order: 5
 ---
@@ -75,6 +75,25 @@ All incognito tabs share one session, as Chrome's incognito windows do, so a sit
 Like any browser tab, an incognito tab keeps its page when you switch tasks and come back. It doesn't survive quitting Loxel or reloading the window: incognito tabs don't come back.
 
 An incognito tab follows the sites you **Block** in Settings, but not the ones you allowed. What you answer in its permission bars lasts until the incognito session ends, and is never saved to Settings. Incognito tabs don't send notifications, can't be bookmarked, and can't create passkeys, since a passkey made there couldn't be found again; signing in with a passkey you already have works. Files you download from an incognito tab stay in your Downloads folder.
+
+---
+
+## Letting an agent control a tab
+
+An agent working on your app can drive a browser tab beside its terminal: open the page, click through it, read the console and take screenshots, signed in with your accounts, while you watch. It asks first, and you decide tab by tab and site by site.
+
+The agent runs `loxel --browser-use <url>` (see [Loxel CLI](/docs/cli#browser-control)). The page opens in a new tab, and a bar under its address bar asks: `Terminal "pnpm dev" wants to control this tab on localhost (it will act with your logins on this site)`. **Allow** lets that terminal control this tab on this site. **Always allow on <site>**, in Allow's menu, also answers future requests for the site without asking. **Deny**, or closing the bar, turns it down. On Allow, the agent gets the page's id and drives the page with `loxel browser-use <page> …` commands: it reads the page, clicks, types, takes screenshots and reads the console, with nothing else to install. An agent can drive several pages at once, each by its own id. One that prefers its own browser automation tool asks Loxel for the page's Chrome DevTools Protocol address and connects Playwright, Puppeteer, agent-browser or another tool to it. Either way it sees an ordinary browser whose only tabs are the ones you allowed.
+
+A site is a domain with its subdomains, on one scheme: allowing `localhost` covers every port, and allowing `example.com` covers `app.example.com`. Within that, control is limited to the tab:
+
+- The agent sees only the tabs you allowed, never your other tabs or Loxel itself, and only those sites' cookies and storage.
+- When a controlled tab goes to another site, control pauses and the bar asks about the new site. Coming back to a site you allowed picks up again.
+- A tab the controlled page opens on the same site is controlled too. One on another site asks first.
+- Pages from other sites embedded in an allowed page stay out of reach, apart from what is on screen.
+
+A controlled tab has a colored frame, a badge on its tab and a bar that says `Controlled by terminal "pnpm dev"`, which Loxel draws outside the page, so no page can hide or fake it. The bar says when no tool is connected or when control is paused, and **Stop** ends control at once. Control also ends when the agent's terminal closes, when you close the tab, when no tool has been connected for 10 minutes, or when Loxel quits. Your clicks and typing still work in a controlled tab, so you can sign in or solve a check for the agent. Page dialogs such as `confirm()` wait for you, not the agent.
+
+Incognito tabs ask the same way, and never use or offer Always allow. Remove a site you always allow in **Settings > Browser > Browser Control**.
 
 ---
 
@@ -174,5 +193,5 @@ When a site gets chatty, right-click one of its notifications under the bell to 
 ## See also
 
 - [Panel Layout](/docs/panel-layout) — splitting, moving and maximizing browser panels like any other
-- [Loxel CLI](/docs/cli#urls) — which task and window a `loxel <url>` page opens in
+- [Loxel CLI](/docs/cli#urls) — which task and window a `loxel <url>` page opens in, and [`loxel --browser-use`](/docs/cli#browser-control)
 - [Keyboard Shortcuts](/docs/reference-keybindings) — browser shortcuts alongside the rest

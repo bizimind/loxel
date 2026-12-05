@@ -49,7 +49,13 @@ import { queryKeys } from "@/queries/query-keys";
 import { getQueryScope } from "@/queries/use-scope";
 import { queryClient } from "@/query-client";
 import { activeLayoutKey, layoutWorktree } from "@/store/active-worktree";
-import { INCOGNITO_TAB_TITLE, closeBrowserPage, openIncognitoTab } from "@/store/browser-pages";
+import { type BrowserControlIntent, setBrowserControlIntent } from "@/store/browser-control";
+import {
+  INCOGNITO_TAB_TITLE,
+  closeBrowserPage,
+  loadBrowserPage,
+  openIncognitoTab,
+} from "@/store/browser-pages";
 import { retargetClosedTabs, takeLastClosedTab } from "@/store/closed-tabs";
 import {
   type EditorKey,
@@ -416,6 +422,11 @@ export async function createDrawing(placement?: PanelPlacement): Promise<void> {
   }
 }
 
+/** A new browser panel's dockview id. */
+export function newBrowserPanelId(): string {
+  return `browser-${crypto.randomUUID()}`;
+}
+
 /**
  * A new browser panel showing `url`, for `addPanel`. An incognito one's params and title are a
  * placeholder that is saved with the layout: its URL is kept in memory (`openIncognitoTab`).
@@ -424,8 +435,8 @@ function browserPanelOptions(
   cApi: DockviewApi,
   url: string,
   incognito: boolean,
+  id = newBrowserPanelId(),
 ): PanelOptions & Pick<AddPanelOptions, "renderer"> {
-  const id = `browser-${crypto.randomUUID()}`;
   if (incognito) openIncognitoTab(id, activeLayoutKey(), url);
   const params: BrowserPanelParams = incognito ? { url: "", incognito: true } : { url };
   return {
@@ -441,27 +452,52 @@ function browserPanelOptions(
 
 /**
  * Add browser panel `id` with `add`. If that fails, an incognito one's in-memory entry goes too,
- * or it would keep the incognito session alive with no tab.
+ * or it would keep the incognito session alive with no tab. With a browser control `control`
+ * intent, the panel's page loads at once, in the background if the panel isn't shown.
  */
-function addBrowserPanel(id: string, add: () => unknown): void {
+function addBrowserPanel(
+  id: string,
+  add: () => unknown,
+  { url, incognito, control }: { url: string; incognito: boolean; control?: BrowserControlIntent },
+): void {
+  if (control) setBrowserControlIntent(id, control);
   try {
     add();
   } catch (error) {
     closeBrowserPage(id);
     throw error;
   }
+  const layoutKey = getCenterApiLayoutKey();
+  if (control && layoutKey) loadBrowserPage(id, { layoutKey, url, incognito });
 }
 
-/** Open a new browser panel on `url` (blank by default), an incognito tab with `incognito`. */
+export interface CreateBrowserOptions extends PanelOpenOptions {
+  incognito?: boolean;
+  /** The new panel's id, when chosen ahead (see `loadBrowserPage`). */
+  panelId?: string;
+  /** What browser control opens the tab for (see `store/browser-control.ts`). */
+  control?: BrowserControlIntent;
+}
+
+/**
+ * Open a new browser panel on `url` (blank by default), an incognito tab with `incognito`.
+ * Returns its panel id, or undefined when there is no center layout to open it in.
+ */
 export function createBrowser(
   url?: string,
-  { placement, focus, incognito = false }: PanelOpenOptions & { incognito?: boolean } = {},
-): void {
+  { placement, focus, incognito = false, panelId, control }: CreateBrowserOptions = {},
+): string | undefined {
   const cApi = getCenterApi();
-  if (!cApi) return;
-  const options = browserPanelOptions(cApi, url || "about:blank", incognito);
-  addBrowserPanel(options.id, () => addPlacedPanel(cApi, placement, options, focus));
+  if (!cApi) return undefined;
+  const pageUrl = url || "about:blank";
+  const options = browserPanelOptions(cApi, pageUrl, incognito, panelId);
+  addBrowserPanel(options.id, () => addPlacedPanel(cApi, placement, options, focus), {
+    url: pageUrl,
+    incognito,
+    control,
+  });
   uiLog.info("Panel created", { panelType: "browser", panelId: options.id });
+  return options.id;
 }
 
 export interface OpenBrowserTabOptions {
@@ -471,23 +507,25 @@ export interface OpenBrowserTabOptions {
   activate?: boolean;
   /** Open an incognito tab. */
   incognito?: boolean;
+  /** What browser control opens the tab for (see `store/browser-control.ts`). */
+  control?: BrowserControlIntent;
 }
 
 /** The tab most recently opened from each browser panel, so repeated opens keep their order. */
 const lastTabOpenedFrom = new Map<string, string>();
 
-/** Open a URL in a new browser tab next to the browser panel it came from. */
+/**
+ * Open a URL in a new browser tab next to the browser panel it came from. Returns its panel id, or
+ * undefined when there is no center layout to open it in.
+ */
 export function openBrowserTab(
   url: string,
-  { sourcePanelId, activate = false, incognito = false }: OpenBrowserTabOptions,
-): void {
+  { sourcePanelId, activate = false, incognito = false, control }: OpenBrowserTabOptions,
+): string | undefined {
   const cApi = getCenterApi();
-  if (!cApi) return;
+  if (!cApi) return undefined;
   const source = cApi.getPanel(sourcePanelId);
-  if (!source) {
-    createBrowser(url, { incognito });
-    return;
-  }
+  if (!source) return createBrowser(url, { incognito, control });
 
   // Go after the tab last opened from the source if it is still to the source's right, so links
   // opened one after another line up in the order they were opened.
@@ -497,15 +535,19 @@ export function openBrowserTab(
   const index = Math.max(sourceIndex, lastOpenedIndex) + 1;
 
   const options = browserPanelOptions(cApi, url, incognito);
-  addBrowserPanel(options.id, () =>
-    cApi.addPanel({
-      ...options,
-      position: { referenceGroup: source.group, direction: "within", index },
-      inactive: !activate,
-    }),
+  addBrowserPanel(
+    options.id,
+    () =>
+      cApi.addPanel({
+        ...options,
+        position: { referenceGroup: source.group, direction: "within", index },
+        inactive: !activate,
+      }),
+    { url, incognito, control },
   );
   uiLog.info("Panel created", { panelType: "browser", panelId: options.id });
   lastTabOpenedFrom.set(sourcePanelId, options.id);
+  return options.id;
 }
 
 export async function createCodeEditor(options?: {

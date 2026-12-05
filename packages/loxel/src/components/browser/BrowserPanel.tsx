@@ -22,12 +22,14 @@ import {
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 
 import type { ServerId } from "@/api/worktree-ref";
 import { FindBar } from "@/components/ui/find-bar";
 import { BROWSER_PARTITION, INCOGNITO_PARTITION } from "@/electron/browser-partition";
 import { isActivatedPanel, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { usePanelFind } from "@/hooks/usePanelFind";
+import { runBrowserControlIntent } from "@/lib/browser-control";
 import { registerBrowserPanelTarget } from "@/lib/browser-panel-targets";
 import { openBrowserTab } from "@/lib/panel-creators";
 import { cn } from "@/lib/utils";
@@ -36,6 +38,11 @@ import {
   useBrowserBookmarksStore,
   useIsBookmarked,
 } from "@/store/browser-bookmarks";
+import {
+  isWebContentsControlled,
+  takeBrowserControlIntent,
+  useBrowserControlIntent,
+} from "@/store/browser-control";
 import {
   type IncognitoTab,
   setBrowserPageLoading,
@@ -52,6 +59,8 @@ import {
   type OpenBookmark,
 } from "./BrowserBookmarks";
 import { BrowserContextMenu, type BrowserContextMenuState } from "./BrowserContextMenu";
+import { BrowserControlBar } from "./BrowserControlBar";
+import { BrowserControlIndicator } from "./BrowserControlIndicator";
 import { ExclusiveAccessNotice } from "./ExclusiveAccessNotice";
 import { faviconCandidates, pickFavicon } from "./favicon-loads";
 import { JavaScriptDialog } from "./JavaScriptDialog";
@@ -59,6 +68,7 @@ import { MediaPermissionBar, MediaSystemBlockedBar } from "./MediaPermissionBar"
 import { NotificationPermissionBar } from "./NotificationPermissionBar";
 import { PasskeyQrOverlay } from "./PasskeyQrOverlay";
 import { SiteAccessBar } from "./SiteAccessBar";
+import { notifyBrowserControlPrompt, useBrowserControlPrompt } from "./useBrowserControl";
 import { useBrowserMediaPermissions } from "./useBrowserMediaPermissions";
 import { useBrowserNotifications } from "./useBrowserNotifications";
 import { useJavaScriptDialogs } from "./useJavaScriptDialogs";
@@ -83,11 +93,12 @@ function isBlankPage(url: string): boolean {
  * A browser panel's params, saved with the layout. An incognito tab's are a placeholder: an empty
  * `url` and `incognito`, its page's URL, title and favicon kept in memory only (`IncognitoTab`).
  */
-export interface BrowserPanelParams {
-  url: string;
-  faviconUrl?: string;
-  incognito?: true;
-}
+export const browserPanelParamsSchema = z.object({
+  url: z.string(),
+  faviconUrl: z.string().optional(),
+  incognito: z.literal(true).optional(),
+});
+export type BrowserPanelParams = z.infer<typeof browserPanelParamsSchema>;
 
 interface BrowserPanelProps {
   url: string;
@@ -151,6 +162,15 @@ export function BrowserPanel({
   useEffect(() => {
     if (webContentsId !== null) setBrowserPageWebContents(panelId, webContentsId);
   }, [panelId, webContentsId]);
+
+  // What browser control opened this tab for, or asks of it (see `store/browser-control.ts`), once
+  // its webview is ready: taken once, so a new guest (a crashed page reloaded) doesn't act again.
+  const controlIntent = useBrowserControlIntent(panelId);
+  useEffect(() => {
+    if (webContentsId === null || !controlIntent) return;
+    const intent = takeBrowserControlIntent(panelId);
+    if (intent) runBrowserControlIntent(intent, webContentsId);
+  }, [panelId, webContentsId, controlIntent]);
   const urlInputRef = useRef<HTMLInputElement>(null);
   // The page shown or loading, for the activation focus, which runs outside render.
   const currentUrlRef = useRef(currentUrl);
@@ -222,6 +242,21 @@ export function BrowserPanel({
     webContentsId,
     incognito,
   );
+  // And so does a terminal asking to control the tab.
+  const { prompt: controlPrompt, answer: answerControlPrompt } =
+    useBrowserControlPrompt(webContentsId);
+  // A request in a tab the user isn't looking at also goes to the notification center.
+  const controlPromptId = controlPrompt?.id;
+  useEffect(() => {
+    if (!controlPrompt) return;
+    // Shown means the active tab of its group: browser panels render even as background tabs,
+    // so having a panel API only says the layout is on screen.
+    const shown = panelApiRef.current?.group.activePanel?.id === panelId;
+    if (shown && document.hasFocus()) return;
+    notifyBrowserControlPrompt(server, panelId, worktreePath, pageUrl, controlPrompt);
+    // Once per prompt: its id changes whenever what it asks changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlPromptId]);
 
   // Find in page (⌘F) with Chromium's native search: highlights, scrolling and match counts.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -282,9 +317,13 @@ export function BrowserPanel({
         const webview = webviewRef.current;
         if (!webview || !readyRef.current || webContentsId !== webview.getWebContentsId()) return;
         // Tabs open next to the panel, in the layout shown; not from a page in the background.
-        // An incognito tab's open incognito too.
+        // An incognito tab's open incognito too. One a controlled page opens loads at once, and
+        // main hears of it, to have it join the page's grant.
         if (!panelApiRef.current) return;
-        openBrowserTab(url, { sourcePanelId: panelId, activate: !background, incognito });
+        const control = isWebContentsControlled(webContentsId)
+          ? { kind: "tab" as const, openerWebContentsId: webContentsId }
+          : undefined;
+        openBrowserTab(url, { sourcePanelId: panelId, activate: !background, incognito, control });
       }),
     [panelId, incognito],
   );
@@ -643,6 +682,16 @@ export function BrowserPanel({
           <BugIcon className={cn("size-3.5", devToolsOpen && "text-foreground")} />
         </NavButton>
       </div>
+
+      <BrowserControlIndicator webContentsId={webContentsId} webviewRef={webviewRef} />
+
+      {controlPrompt && (
+        <BrowserControlBar
+          key={controlPrompt.id}
+          prompt={controlPrompt}
+          onAnswer={answerControlPrompt}
+        />
+      )}
 
       {notificationRequest && (
         <NotificationPermissionBar

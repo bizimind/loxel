@@ -117,6 +117,7 @@ describe("Others folders routes", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      browserControl: {} as never,
     };
   });
 

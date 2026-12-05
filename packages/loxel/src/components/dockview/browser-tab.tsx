@@ -1,14 +1,17 @@
 import type { IDockviewPanelHeaderProps } from "dockview-react";
-import { HatGlassesIcon, LoaderIcon } from "lucide-react";
+import { HatGlassesIcon, LoaderIcon, MousePointerClickIcon } from "lucide-react";
 
 import type { BrowserPanelParams } from "@/components/browser/BrowserPanel";
 import { Favicon } from "@/components/browser/Favicon";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { NotificationDot } from "@/components/ui/notification-dot";
+import { terminalPhrase } from "@/lib/browser-control-names";
 import { createBrowser } from "@/lib/panel-creators";
 import { focusRegisteredPanel } from "@/lib/panel-focus";
+import { useBrowserControl } from "@/store/browser-control";
 import {
   INCOGNITO_TAB_TITLE,
+  useBrowserPageWebContentsId,
   useIncognitoTab,
   useIsBrowserPageLoading,
 } from "@/store/browser-pages";
@@ -20,6 +23,7 @@ export function BrowserTab(props: IDockviewPanelHeaderProps<BrowserPanelParams>)
   const panelTitle = usePanelTitle(props.api);
   const showDot = usePanelNotificationDot(props, props.api.id);
   const isLoading = useIsBrowserPageLoading(props.api.id);
+  const control = useBrowserControl(useBrowserPageWebContentsId(props.api.id));
   // An incognito tab's page, kept in memory instead of the params and title saved with the layout.
   const incognito = props.params.incognito === true;
   const incognitoTab = useIncognitoTab(props.api.id);
@@ -51,6 +55,13 @@ export function BrowserTab(props: IDockviewPanelHeaderProps<BrowserPanelParams>)
             />
           ) : (
             <Favicon url={page.faviconUrl} pageUrl={page.url} incognito={incognito} />
+          )}
+          {control && (
+            <MousePointerClickIcon
+              role="img"
+              aria-label={`Controlled by ${terminalPhrase(control.terminalLabel, false)}`}
+              className="text-warning size-3.5 shrink-0"
+            />
           )}
           {showDot && <NotificationDot />}
         </span>

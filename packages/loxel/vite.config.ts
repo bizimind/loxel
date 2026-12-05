@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import tailwindcss from "@tailwindcss/vite";
@@ -213,7 +213,12 @@ export default defineConfig(({ mode }) => {
                 args.startup();
               },
               vite: {
-                build: { outDir: path.join(import.meta.dirname, "dist-electron/main") },
+                build: {
+                  outDir: path.join(import.meta.dirname, "dist-electron/main"),
+                  // Read from its own package files at runtime, so it ships beside main.js
+                  // (copied below) instead of being bundled into it.
+                  rollupOptions: { external: ["playwright-core"] },
+                },
                 plugins: [
                   {
                     // Keep the preloads byte-for-byte CJS for sandboxed Electron renderers;
@@ -231,6 +236,17 @@ export default defineConfig(({ mode }) => {
                         const src = path.join(import.meta.dirname, "src/electron", file);
                         copyFileSync(src, path.join(outDir, file));
                       }
+                      // playwright-core for `loxel browser-use` (src/electron/browser-use.ts), which
+                      // main.js imports from here. Its trace viewer and recorder UI stay out.
+                      const playwright = realpathSync(
+                        path.join(import.meta.dirname, "node_modules/playwright-core"),
+                      );
+                      const target = path.join(outDir, "node_modules/playwright-core");
+                      rmSync(target, { recursive: true, force: true });
+                      cpSync(playwright, target, {
+                        recursive: true,
+                        filter: (src) => !src.startsWith(path.join(playwright, "lib/vite")),
+                      });
                     },
                   },
                 ],

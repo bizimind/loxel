@@ -8,12 +8,18 @@ import { stubElectronAPI } from "@/test/electron-api-stub";
 
 import { layoutKeyOf } from "./active-worktree";
 import {
+  onBrowserControlIntentDropped,
+  resetBrowserControlStore,
+  setBrowserControlIntent,
+} from "./browser-control";
+import {
   attachBrowserPage,
   backgroundBrowserPages,
   closeBrowserPage,
   closeLayoutBrowserPages,
   detachBrowserPage,
   getIncognitoTab,
+  loadBrowserPage,
   markBrowserPageFrozen,
   onLastIncognitoTabClosed,
   openIncognitoTab,
@@ -75,6 +81,7 @@ beforeEach(() => {
 afterEach(() => {
   clock.mockRestore();
   window.electronAPI = undefined;
+  resetBrowserControlStore();
 });
 
 describe("browser pages", () => {
@@ -100,6 +107,36 @@ describe("browser pages", () => {
     for (const id of ids) show(id);
     for (const id of ids) hide(id);
     expect(loaded()).toEqual(ids.slice(1));
+  });
+
+  test("a page browser control waits on loads before its panel is shown, which then shows it", () => {
+    loadBrowserPage("p1", { layoutKey: WT_B, url: "https://p1.test/" });
+    expect(background()).toEqual(["p1"]);
+    expect(useBrowserPages.getState().pages.p1?.initialUrl).toBe("https://p1.test/");
+    show("p1", WT_B, "https://ignored.test/");
+    expect(background()).toEqual([]);
+    expect(useBrowserPages.getState().pages.p1?.initialUrl).toBe("https://p1.test/");
+  });
+
+  test("past 100 background pages, pages under browser control are unloaded last", () => {
+    const ids = Array.from({ length: 101 }, (_, i) => `p${i}`);
+    for (const id of ids) show(id);
+    setBrowserControlIntent("p0", { kind: "tab", requestId: 1 });
+    for (const id of ids) hide(id);
+    expect(loaded()).toEqual(ids.filter((id) => id !== "p1"));
+  });
+
+  test("closing a panel drops what browser control waited on it for", () => {
+    const dropped = jest.fn();
+    const off = onBrowserControlIntentDropped(dropped);
+    loadBrowserPage("p1", { layoutKey: WT_A, url: "https://p1.test/" });
+    loadBrowserPage("b1", { layoutKey: WT_B, url: "https://b1.test/" });
+    setBrowserControlIntent("p1", { kind: "tab", requestId: 1 });
+    setBrowserControlIntent("b1", { kind: "tab", requestId: 2 });
+    closeBrowserPage("p1");
+    closeLayoutBrowserPages(WT_B);
+    off();
+    expect(dropped.mock.calls.map(([id]) => id)).toEqual(["p1", "b1"]);
   });
 
   test("a switch doesn't count the pages of the layout it is about to show", () => {

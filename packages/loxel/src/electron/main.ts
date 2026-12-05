@@ -96,6 +96,7 @@ import {
 } from "./app-updater";
 import { appWindowList, isAppWindow, onAppWindowMessage, registerAppWindow } from "./app-windows";
 import { installClientCertificatePicker } from "./browser-client-certificates";
+import { installBrowserControl } from "./browser-control";
 import { installBrowserDownloads } from "./browser-downloads";
 import { requestExternalApp } from "./browser-external-apps";
 import { installBrowserFavicons } from "./browser-favicons";
@@ -868,6 +869,7 @@ installNativeTheme();
 installBrowserNotifications();
 installBrowserMedia();
 installSiteAccess();
+installBrowserControl();
 installPointerLockReports();
 
 // Sync so the first render is right: a window can open straight into a fullscreen space.
@@ -1068,6 +1070,15 @@ app.commandLine.appendSwitch(
     .filter(Boolean)
     .join(","),
 );
+// Browser control's scoped endpoint is the only DevTools protocol access to the browser profile
+// (docs/BROWSER_CONTROL_SPEC.md#threat-model). Chromium's own debugging switches would hand any
+// local process every page, cookie and Loxel window, so the installed app refuses them. Checked
+// while the main script runs, before Chromium opens the port.
+const DEBUGGING_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe"];
+if (app.isPackaged && DEBUGGING_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
+  console.error("Loxel does not start with remote debugging. Use `loxel --browser-use` instead.");
+  process.exit(1);
+}
 // A hidden demo is a background app: no Dock icon, no menu bar, never activated.
 if (IS_DEMO_HIDDEN) app.setActivationPolicy("accessory");
 const isPrimaryInstance = !app.isPackaged || app.requestSingleInstanceLock();

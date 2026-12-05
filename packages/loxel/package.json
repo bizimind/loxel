@@ -86,6 +86,7 @@
     "micromark-extension-directive": "^4.0.0",
     "monaco-editor": "0.57.0",
     "picomatch": "^4.0.7",
+    "playwright-core": "^1.65.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-error-boundary": "^6.1.6",

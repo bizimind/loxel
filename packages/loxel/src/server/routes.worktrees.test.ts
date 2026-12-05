@@ -100,6 +100,7 @@ describe("worktree routes on a regular (non-bare) repo", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      browserControl: {} as never,
     };
   });
 

@@ -14,6 +14,7 @@ import { focusAreaProps } from "@/lib/focus-targets";
 import { frontendLog } from "@/lib/frontend-logger";
 import { onWebviewFocus } from "@/lib/webview-focus";
 import { activeLayoutKey, layoutServer, layoutWorktree } from "@/store/active-worktree";
+import { useBrowserControl } from "@/store/browser-control";
 import { REVIEW_INTERVAL_MS, reviewBackgroundPages } from "@/store/browser-page-budget";
 import {
   type BrowserPage,
@@ -24,6 +25,7 @@ import {
 } from "@/store/browser-pages";
 import { activateEditorArea } from "@/store/tools-bar";
 
+import { CONTROL_FRAME_CLASS } from "./BrowserControlIndicator";
 import { BrowserPanel } from "./BrowserPanel";
 
 const log = frontendLog.child("ui");
@@ -68,6 +70,7 @@ const DRAG_ATTR = "data-browser-page-drag";
 const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserPage }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const { slot } = page;
+  const controlled = useBrowserControl(page.webContentsId) !== null;
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -75,6 +78,14 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
     // In the background the page keeps its size, so it doesn't lay out again.
     if (slot) return trackSlot(slot.element, host);
     setVisible(host, false);
+    // A page loaded before its panel was ever shown (one browser control waits on) has no size of
+    // its own yet: lay it out as if it filled the window, as a page opened in a tab would roughly.
+    if (!host.style.width) {
+      setStyle(host, "left", 0);
+      setStyle(host, "top", 0);
+      setStyle(host, "width", window.innerWidth);
+      setStyle(host, "height", window.innerHeight);
+    }
   }, [slot]);
 
   // Focus in the page activates its panel, its group and the editor area, as a click in dockview's
@@ -114,15 +125,17 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
           server={layoutServer(page.layoutKey)}
         />
       </PanelErrorBoundary>
+      {/* Browser control's frame, drawn by Loxel around the page, where the page can't reach. */}
+      {controlled && <div aria-hidden className={CONTROL_FRAME_CLASS} />}
     </div>
   );
 });
 
 /**
  * A browser panel's content in dockview: the slot its page is shown over. The page loads on `url`
- * the first time the panel is shown; an incognito tab's on the URL kept in memory for it, and one
- * with none kept (a placeholder from before a restart, or another window's) is closed: incognito
- * tabs don't come back, as in Chrome.
+ * the first time the panel is shown, unless browser control loaded it earlier (`loadBrowserPage`);
+ * an incognito tab's on the URL kept in memory for it, and one with none kept (a placeholder from
+ * before a restart, or another window's) is closed: incognito tabs don't come back, as in Chrome.
  */
 export function BrowserPageSlot({
   url,

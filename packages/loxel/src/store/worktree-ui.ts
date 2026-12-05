@@ -6,6 +6,7 @@ import type { PanelOpenOptions } from "@/api/panel-placement-model";
 import type { OpenTerminalPanel } from "@/api/ws-protocol";
 import type { FileLocation } from "@/lib/open-file";
 
+import type { BrowserControlIntent } from "./browser-control";
 import { createWorktreeStore } from "./worktree-store";
 
 export type PanelSide = "left" | "right";
@@ -46,7 +47,16 @@ export interface PendingReveal {
 /** A panel waiting for its worktree's editor area to mount: a file, a page or a terminal. */
 export type PendingOpen = (
   | ({ kind: "file"; path: string; location?: FileLocation } & PanelOpenOptions)
-  | ({ kind: "url"; url: string; incognito?: true } & PanelOpenOptions)
+  | ({
+      kind: "url";
+      url: string;
+      incognito?: true;
+      /**
+       * Browser control waits on the tab (`loxel --browser-use`): its panel gets id `panelId`, chosen
+       * ahead so its page loads at once, before the panel exists when the open is queued.
+       */
+      control?: { panelId: string; intent: BrowserControlIntent };
+    } & PanelOpenOptions)
   | { kind: "terminal"; terminal: OpenTerminalPanel }
 ) & {
   /** The server's open inbox request this opens, which the server keeps until it is placed. */
