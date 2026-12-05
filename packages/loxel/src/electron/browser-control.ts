@@ -423,8 +423,8 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
   };
   guest.on("did-start-navigation", onNavigationStart);
   guest.on("did-redirect-navigation", onNavigationStart);
-  // A navigation that pauses the tab may never commit: it became a download, failed, or was
-  // stopped. The tab then still shows its page, or an error page that holds no site's data.
+  // A navigation that pauses the tab may never commit: it became a download or was stopped, and
+  // the tab still shows its page; or it failed, and an error page committed at its URL.
   const onLoadStopped = () => {
     if (tab?.paused && onGrant(guest, grant.sites)) resume(grant, tab);
   };
@@ -436,7 +436,10 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
     isMainFrame: boolean,
   ) => {
     if (!isMainFrame || !tab?.paused) return;
-    if (guest.mainFrame.origin === "null" || onGrant(guest, grant.sites)) resume(grant, tab);
+    if (onGrant(guest, grant.sites)) resume(grant, tab);
+    // An error page commits at the failed URL with no did-navigate: ask about its site, as a
+    // commit would, rather than leave the tab paused without a question.
+    else if (isWebUrl(guest.getURL())) void askForSite(grant, tab);
   };
   guest.on("did-navigate", onNavigated);
   guest.on("did-stop-loading", onLoadStopped);

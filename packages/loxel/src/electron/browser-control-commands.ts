@@ -128,6 +128,8 @@ const FRAME_URL_EVENTS = new Set([
   "Page.navigatedWithinDocument",
   "Page.frameRequestedNavigation",
   "Page.frameScheduledNavigation",
+  "Page.frameStartedNavigating",
+  "Page.downloadWillBegin",
 ]);
 
 /** Commands reading a stylesheet's or script's text, given out only for those of the grant's sites. */
@@ -199,23 +201,19 @@ export class SessionLedger {
     return this.#scripts.has(id);
   }
 
-  /** The page's main frame, whose URL pausing already keeps on the grant's sites. */
-  #mainFrameId: string | null = null;
-
   /**
-   * A frame event, with another site's URL blanked for frames other than the main one: an embedded
+   * A frame or navigation event, with another site's URL blanked: an embedded
    * frame's address can carry what the page itself may not read (its location is cross-origin).
    */
   #blankFrameEvent(method: string, params: Params): Params {
     if (method === "Page.frameNavigated" && isObject(params.frame)) {
       const frame = params.frame;
-      if (frame.parentId === undefined && typeof frame.id === "string")
-        this.#mainFrameId = frame.id;
       return frame.parentId === undefined ? params : { ...params, frame: this.#blankFrame(frame) };
     }
-    const frameId = stringParam(params, "frameId");
+    // Any frame's, the main frame's included: these name where a navigation goes, which is off the
+    // grant's sites exactly when it is about to pause the tab.
     const url = stringParam(params, "url");
-    if (frameId === this.#mainFrameId || url === undefined || this.allowsUrl(url)) return params;
+    if (url === undefined || this.allowsUrl(url)) return params;
     return { ...params, url: "about:blank" };
   }
 

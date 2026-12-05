@@ -289,7 +289,6 @@ async function runOnPage(
 export class BrowserUseError extends Error {}
 
 /** A target that went away under a command is a tab that paused or closed: say what to do. */
-
 function explain(error: unknown): BrowserUseError {
   const message =
     error instanceof Error ? (error.message.split("\n")[0] ?? "") : "The command failed";

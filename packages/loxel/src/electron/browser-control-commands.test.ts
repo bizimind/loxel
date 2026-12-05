@@ -113,6 +113,12 @@ describe("decidePageCommand", () => {
     expect(child.events[0]?.params).toMatchObject({
       frame: { url: "about:blank", securityOrigin: "null" },
     });
+    const going = l.event("Page.frameRequestedNavigation", {
+      frameId: "main",
+      url: "https://bank.test/report?token=x",
+      reason: "scriptInitiated",
+    });
+    expect(going.events[0]?.params).toMatchObject({ url: "about:blank" });
     const tree = decide("Page.getFrameTree", {}, l);
     if (tree.action !== "forward" || !tree.result) throw new Error("expected a filter");
     expect(
