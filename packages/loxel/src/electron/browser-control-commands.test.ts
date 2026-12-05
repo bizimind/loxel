@@ -128,6 +128,31 @@ describe("decidePageCommand", () => {
         childFrames: [{ frame: { url: "about:blank" } }],
       },
     });
+    const resources = decide("Page.getResourceTree", {}, l);
+    if (resources.action !== "forward" || !resources.result) throw new Error("expected a filter");
+    expect(
+      resources.result({
+        frameTree: {
+          frame: { id: "main", url: "http://localhost:5173/" },
+          resources: [{ url: "http://localhost:5173/app.js" }, { url: "https://bank.test/me.png" }],
+          childFrames: [
+            {
+              frame: {
+                id: "f",
+                url: "https://bank.test/x",
+                unreachableUrl: "https://bank.test/x#t",
+              },
+              resources: [],
+            },
+          ],
+        },
+      }),
+    ).toMatchObject({
+      frameTree: {
+        resources: [{ url: "http://localhost:5173/app.js" }],
+        childFrames: [{ frame: { url: "about:blank", unreachableUrl: undefined } }],
+      },
+    });
   });
 
   test("reads no local files", () => {

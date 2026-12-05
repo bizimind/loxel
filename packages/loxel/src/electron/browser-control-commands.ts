@@ -50,7 +50,7 @@ const PAGE_COMMANDS = new Set(
     "LayerTree.compositingReasons disable enable loadSnapshot makeSnapshot profileSnapshot releaseSnapshot replaySnapshot snapshotCommandLog",
     "Log.clear disable enable startViolationsReport stopViolationsReport",
     "Overlay.disable enable getHighlightObjectForTest hideHighlight highlightNode highlightQuad highlightRect setInspectMode setPausedInDebuggerMessage setShowDebugBorders setShowFPSCounter setShowGridOverlays setShowLayoutShiftRegions setShowPaintRects setShowScrollBottleneckRects setShowViewportSizeOnResize",
-    "Page.addScriptToEvaluateOnNewDocument captureScreenshot createIsolatedWorld disable enable getAppManifest getLayoutMetrics getResourceTree handleJavaScriptDialog navigateToHistoryEntry printToPDF reload removeScriptToEvaluateOnNewDocument resetNavigationHistory screencastFrameAck setBypassCSP setDocumentContent setFontFamilies setFontSizes setInterceptFileChooserDialog setLifecycleEventsEnabled startScreencast stopLoading stopScreencast",
+    "Page.addScriptToEvaluateOnNewDocument captureScreenshot createIsolatedWorld disable enable getAppManifest getLayoutMetrics handleJavaScriptDialog navigateToHistoryEntry printToPDF reload removeScriptToEvaluateOnNewDocument resetNavigationHistory screencastFrameAck setBypassCSP setDocumentContent setFontFamilies setFontSizes setInterceptFileChooserDialog setLifecycleEventsEnabled startScreencast stopLoading stopScreencast",
     "Performance.disable enable getMetrics",
     "PerformanceTimeline.enable",
     "Profiler.disable enable getBestEffortCoverage setSamplingInterval start startPreciseCoverage stop stopPreciseCoverage takePreciseCoverage",
@@ -226,19 +226,32 @@ export class SessionLedger {
       ...frame,
       url: "about:blank",
       urlFragment: undefined,
+      unreachableUrl: undefined,
       securityOrigin: "null",
       domainAndRegistry: "",
     };
   }
 
-  /** A `Page.getFrameTree` answer with other sites' embedded frames blanked. */
+  /**
+   * A `Page.getFrameTree` or `Page.getResourceTree` answer with other sites' embedded frames
+   * blanked and, in a resource tree, other sites' resources left out.
+   */
   blankFrameTree(result: unknown): unknown {
     if (!isObject(result) || !isObject(result.frameTree)) return result;
     const walk = (node: Params, root: boolean): Params => {
       const frame = isObject(node.frame) ? node.frame : {};
       const children = Array.isArray(node.childFrames) ? node.childFrames : [];
+      const resources = Array.isArray(node.resources)
+        ? {
+            resources: node.resources.filter(
+              (resource: unknown) =>
+                isObject(resource) && this.allowsUrl(stringParam(resource, "url") ?? ""),
+            ),
+          }
+        : {};
       return {
         ...node,
+        ...resources,
         frame: root ? frame : this.#blankFrame(frame),
         childFrames: children.map((child: unknown) =>
           isObject(child) ? walk(child, false) : child,
@@ -512,6 +525,7 @@ export function decidePageCommand(
     case "Page.getNavigationHistory":
       return { action: "forward", result: filterHistory(ledger) };
     case "Page.getFrameTree":
+    case "Page.getResourceTree":
       return { action: "forward", result: (result) => ledger.blankFrameTree(result) };
     case "Target.setAutoAttach":
       return params.flatten === true
