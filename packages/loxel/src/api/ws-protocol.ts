@@ -55,7 +55,7 @@ export interface IncognitoUrlMessage {
   data: { url: string; incognito: true } & PanelOpenOptions;
 }
 
-/** What a window gets for `loxel --control` (see `browser_control_request`). */
+/** What a window gets for `loxel --browser-use` (see `browser_control_request`). */
 export interface BrowserControlRequestData extends PanelOpenOptions {
   requestId: string;
   /** The worktree to open `url` in, or null for what the window shows. */
@@ -154,7 +154,7 @@ export type WsMessage =
   /** Agents' terminals waiting for an answer, or the worktrees that always run them, changed. */
   | { type: "agent_terminals_changed"; data: AgentTerminalsState }
   /**
-   * `loxel --control`: open `url` in a new tab (as `open_url` does) or find the open tab `tab`
+   * `loxel --browser-use`: open `url` in a new tab (as `open_url` does) or find the open tab `tab`
    * matches, have the user asked, and answer with `POST /api/browser-control/answer`. Sent to one
    * window.
    */

@@ -25,7 +25,7 @@ import {
 
 const SERVER = localServerId();
 const LAYOUT = layoutKeyOf(localRef("/wt/a"));
-const ENDPOINT = { http: "http://127.0.0.1:1/t/", ws: "ws://127.0.0.1:1/t/devtools/browser/b" };
+const PAGE = "lxp_1_abcdefghijklmnop";
 
 function fakePanel(id: string, component: string, title: string, params: object) {
   const panel = { id, title, params, api: { component }, group: { activePanel: null as unknown } };
@@ -102,10 +102,7 @@ describe("browser control requests", () => {
   });
 
   test("for an open tab, load its page and ask once it is ready, naming the terminal", async () => {
-    const askBrowserControl = mock(async (_ask: unknown) => ({
-      status: "allowed",
-      endpoint: ENDPOINT,
-    }));
+    const askBrowserControl = mock(async (_ask: unknown) => ({ status: "allowed", page: PAGE }));
     window.electronAPI = stubElectronAPI({ askBrowserControl });
     await requestBrowserControl(
       SERVER,
@@ -122,7 +119,7 @@ describe("browser control requests", () => {
     runBrowserControlIntent(intent, 9);
     expect(await answered()).toEqual({
       requestId: "r1",
-      result: { status: "allowed", endpoint: ENDPOINT },
+      result: { status: "allowed", page: PAGE },
     });
     expect(askBrowserControl).toHaveBeenCalledWith({
       webContentsId: 9,
@@ -164,10 +161,7 @@ describe("browser control requests", () => {
   });
 
   test("names a program outside Loxel, and a terminal with no tab here, by Loxel's phrases", async () => {
-    const askBrowserControl = mock(async (_ask: unknown) => ({
-      status: "allowed",
-      endpoint: ENDPOINT,
-    }));
+    const askBrowserControl = mock(async (_ask: unknown) => ({ status: "allowed", page: PAGE }));
     window.electronAPI = stubElectronAPI({ askBrowserControl });
     runBrowserControlIntent({ kind: "ask", server: SERVER, requestId: "r1" }, 9);
     runBrowserControlIntent({ kind: "ask", server: SERVER, requestId: "r2", terminalId: "t9" }, 9);

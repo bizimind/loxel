@@ -1,12 +1,13 @@
 /**
- * `loxel browser <command>`: Loxel's own commands for a grant's tabs, run here with Playwright
- * connected to the grant's own endpoint, so they pass the same command filter as any CDP client.
- * The connection stays open between commands while they come, so element refs from one
- * `snapshot` stay valid for the next `click`. It counts as the grant's one client: while it is open
- * another program can't connect, and it closes after a few idle minutes. See
- * docs/BROWSER_CONTROL_SPEC.md#loxel-browser.
+ * The Playwright half of `loxel browser-use <page> <command>`: commands that act on one controlled
+ * page, run with Playwright connected to that page's own WebSocket (`devtools/page/<id>`, which sees
+ * the page alone), so they pass the same command filter as any CDP client. Each page has its own
+ * session, kept open between commands while they come, so element refs from one `snapshot` stay
+ * valid for the next `click`; it closes after a few idle minutes. The page-level commands
+ * (`pages`, `new-tab`, `close`, `endpoint`, `stop`) are `browser-control.ts`'s. See
+ * docs/BROWSER_CONTROL_SPEC.md#loxel-browser-use.
  */
-import type { Browser, BrowserContext, Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 
 import type {
   BrowserUseCommand,
@@ -14,7 +15,7 @@ import type {
   BrowserUseRequest,
 } from "../api/browser-use-model";
 
-/** A session closes after this long without a command, freeing the grant for other clients. */
+/** A session closes after this long without a command, freeing the page for other clients. */
 const SESSION_IDLE_MS = 5 * 60_000;
 /** How long an action waits for its element. */
 const ACTION_TIMEOUT_MS = 15_000;
@@ -22,16 +23,37 @@ const ACTION_TIMEOUT_MS = 15_000;
 const MAX_LOG_LINES = 500;
 const MAX_WAIT_SECONDS = 60;
 
+/** A command's failure, worded for the client: the only error text the endpoint sends back. */
+export class BrowserUseError extends Error {}
+
+/** Commands about the page in Loxel rather than in it, which `browser-control.ts` runs. */
+export type PageCommand = "pages" | "new-tab" | "close" | "endpoint" | "stop";
+const PAGE_COMMANDS: ReadonlySet<BrowserUseCommand> = new Set<PageCommand>([
+  "pages",
+  "new-tab",
+  "close",
+  "endpoint",
+  "stop",
+]);
+export const isPageCommand = (command: BrowserUseCommand): command is PageCommand =>
+  PAGE_COMMANDS.has(command);
+
+/** The commands this module runs, with Playwright. */
+export type PlaywrightCommand = Exclude<BrowserUseCommand, PageCommand>;
+
+/** Reads of what the session collected, which need no page. */
+type LogCommand = "console" | "network";
+const isLogCommand = (command: PlaywrightCommand): command is LogCommand =>
+  command === "console" || command === "network";
+
 interface UseSession {
   browser: Browser;
-  context: BrowserContext;
-  current: Page | null;
   console: string[];
   network: string[];
   idle: ReturnType<typeof setTimeout> | null;
 }
 
-/** Open sessions, by the grant's HTTP endpoint. */
+/** Open sessions, by page secret. */
 const sessions = new Map<string, Promise<UseSession>>();
 
 const keep = (lines: string[], line: string) => {
@@ -56,69 +78,57 @@ function watch(session: UseSession, page: Page): void {
   });
 }
 
-async function openSession(endpoint: string): Promise<UseSession> {
-  // Loaded on first use: it is large, and most runs never drive a tab this way.
+async function openSession(key: string, ws: string): Promise<UseSession> {
+  // Loaded on first use: it is large, and most runs never drive a page this way.
   const { chromium } = await import("playwright-core");
-  const browser = await chromium.connectOverCDP(endpoint);
+  const browser = await chromium.connectOverCDP(ws);
+  const session: UseSession = { browser, console: [], network: [], idle: null };
   const [context] = browser.contexts();
-  if (!context) {
-    await browser.close();
-    throw new Error("The grant has no tab");
-  }
-  const session: UseSession = {
-    browser,
-    context,
-    current: null,
-    console: [],
-    network: [],
-    idle: null,
-  };
-  for (const page of context.pages()) watch(session, page);
-  session.current = context.pages().at(-1) ?? null;
-  // A tab that joins, or comes back from a pause, becomes current if the current one is gone.
-  context.on("page", (page) => {
-    watch(session, page);
-    if (!session.current || session.current.isClosed()) session.current = page;
-  });
+  for (const page of context?.pages() ?? []) watch(session, page);
+  // The page comes back as a new Playwright page after a pause.
+  context?.on("page", (page) => watch(session, page));
   browser.on("disconnected", () => {
     if (session.idle) clearTimeout(session.idle);
-    sessions.delete(endpoint);
+    sessions.delete(key);
   });
   return session;
 }
 
-function sessionFor(endpoint: string): Promise<UseSession> {
-  let session = sessions.get(endpoint);
+function sessionFor(key: string, ws: string): Promise<UseSession> {
+  let session = sessions.get(key);
   if (!session) {
-    session = openSession(endpoint);
-    sessions.set(endpoint, session);
-    session.catch(() => sessions.delete(endpoint));
+    session = openSession(key, ws);
+    sessions.set(key, session);
+    session.catch(() => sessions.delete(key));
   }
   return session;
 }
 
-/** End the session of a grant that ended. */
-export function closeBrowserUse(endpoint: string): void {
-  void sessions.get(endpoint)?.then((session) => session.browser.close().catch(() => {}));
-  sessions.delete(endpoint);
+/** End the session of a page that left control. */
+export function closeBrowserUse(key: string): void {
+  void sessions.get(key)?.then((session) => session.browser.close().catch(() => {}));
+  sessions.delete(key);
 }
 
-function currentPage(session: UseSession): Page {
-  const open = session.context.pages();
-  if (!session.current || session.current.isClosed()) session.current = open.at(-1) ?? null;
-  if (!session.current) {
-    throw new Error(
-      "No tab to act on: the tab may be paused on a site the user hasn't allowed yet. Run `loxel browser tabs`.",
+/** The session's page: the one page it sees, unless that page is paused. */
+function sessionPage(session: UseSession): Page {
+  const page = session.browser
+    .contexts()[0]
+    ?.pages()
+    .find((candidate) => !candidate.isClosed());
+  if (!page) {
+    throw new BrowserUseError(
+      "The page is paused on a site the user hasn't allowed yet: they are asked in Loxel. Try again once they answer.",
     );
   }
-  return session.current;
+  return page;
 }
 
 /** An element by the ref a snapshot printed (`e12`, or `f1e3` inside a frame). */
 function element(page: Page, ref: string | undefined) {
   if (!ref || !/^[a-z]?\d*e\d+$/.test(ref)) {
-    throw new Error(
-      `Expected an element ref from \`loxel browser snapshot\`, such as e12, not "${ref ?? ""}"`,
+    throw new BrowserUseError(
+      `Expected an element ref from \`loxel browser-use <page> snapshot\`, such as e12, not "${ref ?? ""}"`,
     );
   }
   return page.locator(`aria-ref=${ref}`);
@@ -126,7 +136,7 @@ function element(page: Page, ref: string | undefined) {
 
 function need(args: string[], index: number, what: string): string {
   const value = args[index];
-  if (value === undefined) throw new Error(`Missing ${what}`);
+  if (value === undefined) throw new BrowserUseError(`Missing ${what}`);
   return value;
 }
 
@@ -146,82 +156,21 @@ async function snapshot(page: Page): Promise<string> {
   return `Page: ${page.url()}\nTitle: ${await page.title()}\n\n${tree}`;
 }
 
-/** What a tab list shows: each tab's index, title and URL, the current one marked. */
-async function listTabs(session: UseSession): Promise<string> {
-  const pages = session.context.pages();
-  if (pages.length === 0)
-    return "No tabs: they may be paused on sites the user hasn't allowed yet.";
-  const lines = await Promise.all(
-    pages.map(async (page, index) => {
-      const marker = page === session.current ? "*" : " ";
-      return `${marker} ${index}: ${await page.title()} (${page.url()})`;
-    }),
-  );
-  return lines.join("\n");
-}
-
-/** Commands about the session's tabs and logs rather than one page. */
-type SessionCommand = "tabs" | "tab" | "new-tab" | "console" | "network";
-/** Commands on the current page (`stop` is the grant's, handled before these). */
-type PageCommand = Exclude<BrowserUseCommand, SessionCommand | "stop">;
-
-const SESSION_COMMANDS: ReadonlySet<BrowserUseCommand> = new Set<SessionCommand>([
-  "tabs",
-  "tab",
-  "new-tab",
-  "console",
-  "network",
-]);
-const isSessionCommand = (command: BrowserUseCommand): command is SessionCommand =>
-  SESSION_COMMANDS.has(command);
-
 const text = (output: string): BrowserUseReply => ({ output });
 
-async function run(session: UseSession, request: BrowserUseRequest): Promise<BrowserUseReply> {
-  const { command } = request;
-  if (command === "stop") throw new Error("stop ends the grant, not the session");
-  if (isSessionCommand(command)) return runOnSession(session, command, request.args);
-  return runOnPage(session, currentPage(session), command, request);
-}
-
-async function runOnSession(
+async function run(
   session: UseSession,
-  command: SessionCommand,
-  args: string[],
-): Promise<BrowserUseReply> {
-  switch (command) {
-    case "tabs":
-      return text(await listTabs(session));
-    case "tab": {
-      const page = session.context.pages()[Number(need(args, 0, "the tab's index"))];
-      if (!page) throw new Error("No tab with that index: run `loxel browser tabs`");
-      session.current = page;
-      return text(await listTabs(session));
-    }
-    case "new-tab": {
-      const page = await session.context.newPage();
-      session.current = page;
-      if (args[0]) await page.goto(args[0]);
-      return text(`Opened ${page.url()}`);
-    }
-    case "console":
-      return text(session.console.splice(0).join("\n") || "No console messages");
-    case "network":
-      return text(session.network.splice(0).join("\n") || "No requests");
-    default: {
-      const _exhaustive: never = command;
-      throw new Error(`Unknown command ${String(_exhaustive)}`);
-    }
-  }
-}
-
-async function runOnPage(
-  session: UseSession,
-  page: Page,
-  command: PageCommand,
+  command: PlaywrightCommand,
   request: BrowserUseRequest,
 ): Promise<BrowserUseReply> {
   const { args } = request;
+  if (isLogCommand(command)) {
+    const lines = (command === "console" ? session.console : session.network).splice(0);
+    return text(
+      lines.join("\n") || (command === "console" ? "No console messages" : "No requests"),
+    );
+  }
+  const page = sessionPage(session);
   switch (command) {
     case "snapshot":
       return text(await snapshot(page));
@@ -274,56 +223,52 @@ async function runOnPage(
       const result: unknown = await page.evaluate(need(args, 0, "the expression"));
       return text(JSON.stringify(result, null, 2) ?? "undefined");
     }
-    case "close-tab":
-      await page.close();
-      session.current = null;
-      return text(await listTabs(session));
     default: {
       const _exhaustive: never = command;
-      throw new Error(`Unknown command ${String(_exhaustive)}`);
+      throw new BrowserUseError(`Unknown command ${String(_exhaustive)}`);
     }
   }
 }
 
-/** A command's failure, worded for the client: the only error text the endpoint sends back. */
-export class BrowserUseError extends Error {}
-
-/** A target that went away under a command is a tab that paused or closed: say what to do. */
+/** A target that went away under a command is a page that paused or closed: say what to do. */
 function explain(error: unknown): BrowserUseError {
+  if (error instanceof BrowserUseError) return error;
   const message =
     error instanceof Error ? (error.message.split("\n")[0] ?? "") : "The command failed";
   if (
     /Target page, context or browser has been closed|Target closed|has been closed/.test(message)
   ) {
     return new BrowserUseError(
-      "The tab paused or closed: if it went to another site, the user is asked about it in Loxel. Run `loxel browser tabs`.",
+      "The page paused or closed: if it went to another site, the user is asked about it in Loxel. Run `loxel browser-use <page> pages`.",
     );
   }
-  if (/\b409\b|in use by another client/.test(message)) {
+  if (/\b409\b|Another client controls/.test(message)) {
     return new BrowserUseError(
-      "Another program is connected to this tab's control. Close it first.",
+      "Another program is connected to this page's control. Close it first.",
     );
   }
   return new BrowserUseError(message);
 }
 
-/** Run a `loxel browser` command on the grant reached at `endpoint`. */
+/** Run a Playwright command on the page whose session is `key`, reached at its WebSocket `ws`. */
 export async function runBrowserUse(
-  endpoint: string,
+  key: string,
+  ws: string,
+  command: PlaywrightCommand,
   request: BrowserUseRequest,
 ): Promise<BrowserUseReply> {
   let session: UseSession;
   try {
-    session = await sessionFor(endpoint);
+    session = await sessionFor(key, ws);
   } catch (error) {
     throw explain(error);
   }
   if (session.idle) clearTimeout(session.idle);
   try {
-    return await run(session, request);
+    return await run(session, command, request);
   } catch (error) {
     throw explain(error);
   } finally {
-    session.idle = setTimeout(() => closeBrowserUse(endpoint), SESSION_IDLE_MS);
+    session.idle = setTimeout(() => closeBrowserUse(key), SESSION_IDLE_MS);
   }
 }

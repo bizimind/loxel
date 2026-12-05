@@ -1,5 +1,5 @@
 /**
- * The window's side of browser control requests (`loxel --control`, see
+ * The window's side of browser control requests (`loxel --browser-use`, see
  * docs/BROWSER_CONTROL_SPEC.md): open the page or find the tab a request names, have main ask the
  * user once the tab's webview is ready, and answer the server the request came from. Also opens
  * and closes the tabs main asks for on a controlled page's behalf.

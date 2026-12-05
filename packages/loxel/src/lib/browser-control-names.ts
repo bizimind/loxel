@@ -1,6 +1,6 @@
 /**
  * How browser control names who asks (a terminal, by its tab's title, or a program outside Loxel)
- * and how a request names an open tab (`loxel --control --tab`).
+ * and how a request names an open tab (`loxel --browser-use --tab`).
  */
 /** How the prompt names a request from outside a Loxel terminal (no `LOXEL_TERMINAL_ID`). */
 export const OUTSIDE_LOXEL_LABEL = "A program outside Loxel";

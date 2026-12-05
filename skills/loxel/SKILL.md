@@ -2,7 +2,7 @@
 name: loxel
 description: >-
   Drives the Loxel IDE with the `loxel` CLI: show the user a file, folder, page or PR in Loxel,
-  drive a Loxel browser tab (click, fill, screenshot, console) with `loxel browser`, or start a
+  drive a Loxel browser tab (click, fill, screenshot, console) with `loxel browser-use`, or start a
   dev server, watcher or another agent in a new Loxel terminal. Use when the user mentions Loxel or wants something opened,
   tested in a browser, or run where they can see it.
 ---
@@ -20,7 +20,7 @@ Loxel is a desktop IDE for agentic coding. If `LOXEL=1` is set, you are running 
 loxel src/upload/client.ts          # open a file in an editor tab, in the background
 loxel --focus docs/                 # reveal a folder in the file tree (folders need --focus)
 loxel http://localhost:5173         # open a page in a browser panel
-loxel browser open http://localhost:5173  # ask to control a tab, then: loxel browser snapshot
+page=$(loxel --browser-use http://localhost:5173)  # a page to drive: loxel browser-use "$page" snapshot
 loxel terminal --title dev -- pnpm dev # start a command in a new terminal tab
 loxel --version
 ```
@@ -31,7 +31,7 @@ Relative paths resolve against your current directory and take no `:line` suffix
 
 ## More
 
-- [browser.md](browser.md): opening pages and PRs, incognito tabs, and testing a page yourself: `loxel browser` to click, fill, read the console and take screenshots, or another CDP tool.
+- [browser.md](browser.md): opening pages and PRs, incognito tabs, and testing a page yourself: `--browser-use` and `loxel browser-use` to click, fill, read the console and take screenshots, or another CDP tool.
 - [terminals.md](terminals.md): starting dev servers, watchers and other agents in new terminals, and the user's setting that may ask first.
 - [layout.md](layout.md): which worktree a panel opens in, where in the layout (`--split`, `--group`, `--replace`), and focus.
 

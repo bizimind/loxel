@@ -82,7 +82,7 @@ An incognito tab follows the sites you **Block** in Settings, but not the ones y
 
 An agent working on your app can drive a browser tab beside its terminal: open the page, click through it, read the console and take screenshots, signed in with your accounts, while you watch. It asks first, and you decide tab by tab and site by site.
 
-The agent runs `loxel browser open <url>` (see [Loxel CLI](/docs/cli#browser-control)). The page opens in a new tab, and a bar under its address bar asks: `Terminal "pnpm dev" wants to control this tab on localhost (it will act with your logins on this site)`. **Allow** lets that terminal control this tab on this site. **Always allow on <site>**, in Allow's menu, also answers future requests for the site without asking. **Deny**, or closing the bar, turns it down. On Allow, the agent drives the tab with `loxel browser` commands: it reads the page, clicks, types, takes screenshots and reads the console, with nothing else to install. An agent that prefers its own browser automation tool runs `loxel --control <url>` instead and gets an address any tool that speaks the Chrome DevTools Protocol connects to, such as Playwright, Puppeteer or agent-browser. Either way it sees an ordinary browser whose only tabs are the ones you allowed.
+The agent runs `loxel --browser-use <url>` (see [Loxel CLI](/docs/cli#browser-control)). The page opens in a new tab, and a bar under its address bar asks: `Terminal "pnpm dev" wants to control this tab on localhost (it will act with your logins on this site)`. **Allow** lets that terminal control this tab on this site. **Always allow on <site>**, in Allow's menu, also answers future requests for the site without asking. **Deny**, or closing the bar, turns it down. On Allow, the agent gets the page's id and drives the page with `loxel browser-use <page> …` commands: it reads the page, clicks, types, takes screenshots and reads the console, with nothing else to install. An agent can drive several pages at once, each by its own id. One that prefers its own browser automation tool asks Loxel for the page's Chrome DevTools Protocol address and connects Playwright, Puppeteer, agent-browser or another tool to it. Either way it sees an ordinary browser whose only tabs are the ones you allowed.
 
 A site is a domain with its subdomains, on one scheme: allowing `localhost` covers every port, and allowing `example.com` covers `app.example.com`. Within that, control is limited to the tab:
 
@@ -193,5 +193,5 @@ When a site gets chatty, right-click one of its notifications under the bell to 
 ## See also
 
 - [Panel Layout](/docs/panel-layout) — splitting, moving and maximizing browser panels like any other
-- [Loxel CLI](/docs/cli#urls) — which task and window a `loxel <url>` page opens in, and [`loxel --control`](/docs/cli#browser-control)
+- [Loxel CLI](/docs/cli#urls) — which task and window a `loxel <url>` page opens in, and [`loxel --browser-use`](/docs/cli#browser-control)
 - [Keyboard Shortcuts](/docs/reference-keybindings) — browser shortcuts alongside the rest

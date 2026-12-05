@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
+import { formatPageId } from "./api/browser-page-id";
 import { BROWSER_USE_COMMANDS } from "./api/browser-use-model";
 import {
-  BROWSER_USAGE,
-  type BrowserArgs,
-  parseBrowserArgs,
+  BROWSER_USE_USAGE,
+  parseBrowserUseArgs,
   parseOpenArgs,
   parseTerminalArgs,
   planOpens,
@@ -208,13 +208,13 @@ describe("parseOpenArgs", () => {
     expect(() => parseOpenArgs(["a.md", "--worktree"], BASE)).toThrow("--worktree needs a value");
   });
 
-  test("--control asks for a page to open, with the open flags of a plain URL", () => {
-    expect(parseOpenArgs(["--control", "https://x.dev"], BASE)).toEqual({
+  test("--browser-use asks for a page to open, with the open flags of a plain URL", () => {
+    expect(parseOpenArgs(["--browser-use", "https://x.dev"], BASE)).toEqual({
       control: { url: "https://x.dev" },
     });
     expect(
       parseOpenArgs(
-        ["https://x.dev", "--control", "--split=right", "--no-focus", "--incognito", "--ws"],
+        ["https://x.dev", "--browser-use", "--split=right", "--no-focus", "--incognito"],
         BASE,
       ),
     ).toEqual({
@@ -222,56 +222,59 @@ describe("parseOpenArgs", () => {
       placement: { split: "right" },
       focus: false,
       incognito: true,
-      ws: true,
     });
     expect(
-      parseOpenArgs(["--control", "--worktree=/wt", "--", "http://localhost:3000"], BASE),
+      parseOpenArgs(["--browser-use", "--worktree=/wt", "--", "http://localhost:3000"], BASE),
     ).toEqual({ control: { url: "http://localhost:3000" }, worktree: "/wt" });
   });
 
-  test("--control --tab asks for an open tab, which takes no layout flags", () => {
+  test("--browser-use --tab asks for an open tab, which takes no layout flags", () => {
     expect(
-      parseOpenArgs(["--control", "--tab", "Docs", "--worktree", "/wt", "--focus"], BASE),
+      parseOpenArgs(["--browser-use", "--tab", "Docs", "--worktree", "/wt", "--focus"], BASE),
     ).toEqual({ control: { tab: "Docs" }, worktree: "/wt", focus: true });
-    expect(parseOpenArgs(["--control", "--tab=https://x.dev/a", "--ws"], BASE)).toEqual({
+    expect(parseOpenArgs(["--browser-use", "--tab=https://x.dev/a"], BASE)).toEqual({
       control: { tab: "https://x.dev/a" },
-      ws: true,
     });
     for (const flag of ["--split=up", "--replace", "--group=a", "--incognito"]) {
-      expect(() => parseOpenArgs(["--control", "--tab", "Docs", flag], BASE)).toThrow(
+      expect(() => parseOpenArgs(["--browser-use", "--tab", "Docs", flag], BASE)).toThrow(
         "--tab names an open tab",
       );
     }
-    expect(() => parseOpenArgs(["--control", "--tab="], BASE)).toThrow("--tab needs a tab title");
+    expect(() => parseOpenArgs(["--browser-use", "--tab="], BASE)).toThrow(
+      "--tab needs a tab title",
+    );
   });
 
-  test("--control takes exactly one URL, or --tab, and no files or folders", () => {
-    expect(() => parseOpenArgs(["--control"], BASE)).toThrow(
-      "--control needs a URL or --tab <tab>\nusage: loxel",
+  test("--browser-use takes exactly one URL, or --tab, and no files or folders", () => {
+    expect(() => parseOpenArgs(["--browser-use"], BASE)).toThrow(
+      "--browser-use needs a URL or --tab <tab>\nusage: loxel",
     );
-    expect(() => parseOpenArgs(["--control", "https://a.dev", "https://b.dev"], BASE)).toThrow(
-      "--control takes one URL, got 2",
+    expect(() => parseOpenArgs(["--browser-use", "https://a.dev", "https://b.dev"], BASE)).toThrow(
+      "--browser-use takes one URL, got 2",
     );
-    expect(() => parseOpenArgs(["--control", "--tab", "Docs", "https://a.dev"], BASE)).toThrow(
-      "--control takes a URL or --tab, not both",
+    expect(() => parseOpenArgs(["--browser-use", "--tab", "Docs", "https://a.dev"], BASE)).toThrow(
+      "--browser-use takes a URL or --tab, not both",
     );
     for (const target of ["a.md", ".", "file:///etc/hosts"]) {
-      expect(() => parseOpenArgs(["--control", target], BASE)).toThrow(
-        "--control opens http and https URLs only",
+      expect(() => parseOpenArgs(["--browser-use", target], BASE)).toThrow(
+        "--browser-use opens http and https URLs only",
       );
     }
-    expect(() => parseOpenArgs(["--control=1", "https://a.dev"], BASE)).toThrow(
-      "--control takes no value",
+    expect(() => parseOpenArgs(["--browser-use=1", "https://a.dev"], BASE)).toThrow(
+      "--browser-use takes no value",
     );
     expect(() =>
-      parseOpenArgs(["--control", "--split=up", "--replace", "https://a.dev"], BASE),
+      parseOpenArgs(["--browser-use", "--split=up", "--replace", "https://a.dev"], BASE),
     ).toThrow("--split and --replace cannot be combined");
   });
 
-  test("--tab and --ws need --control", () => {
-    expect(() => parseOpenArgs(["--tab", "Docs"], BASE)).toThrow("--tab and --ws need --control");
-    expect(() => parseOpenArgs(["--ws", "https://a.dev"], BASE)).toThrow(
-      "--tab and --ws need --control",
+  test("--tab needs --browser-use, and --control and --ws are gone", () => {
+    expect(() => parseOpenArgs(["--tab", "Docs"], BASE)).toThrow("--tab needs --browser-use");
+    for (const args of [["--ws"], ["--browser-use", "--ws"]]) {
+      expect(() => parseOpenArgs([...args, "https://a.dev"], BASE)).toThrow("unknown option --ws");
+    }
+    expect(() => parseOpenArgs(["--control", "https://a.dev"], BASE)).toThrow(
+      "unknown option --control",
     );
   });
 
@@ -373,104 +376,107 @@ describe("planOpens", () => {
   });
 });
 
-describe("parseBrowserArgs", () => {
-  const ENDPOINT = "http://127.0.0.1:9222/token/";
+describe("parseBrowserUseArgs", () => {
+  const ADDRESS = { port: 51_234, secret: "abcdefghijklmnop" };
+  const ID = formatPageId(ADDRESS);
+  const PAGE = { id: ID, ...ADDRESS };
 
-  test("no command, help or --help asks for the usage", () => {
-    expect(parseBrowserArgs([], BASE)).toEqual({ help: true });
-    expect(parseBrowserArgs(["help"], BASE)).toEqual({ help: true });
-    expect(parseBrowserArgs(["--help"], BASE)).toEqual({ help: true });
-    expect(parseBrowserArgs(["-h", "snapshot"], BASE)).toEqual({ help: true });
+  test("no arguments, help or --help asks for the usage", () => {
+    expect(parseBrowserUseArgs([], BASE)).toEqual({ help: true });
+    expect(parseBrowserUseArgs(["help"], BASE)).toEqual({ help: true });
+    expect(parseBrowserUseArgs(["--help"], BASE)).toEqual({ help: true });
+    expect(parseBrowserUseArgs(["-h", ID, "snapshot"], BASE)).toEqual({ help: true });
   });
 
   test("the usage lists every command with its arguments and help", () => {
     for (const [name, { args, help }] of Object.entries(BROWSER_USE_COMMANDS)) {
-      expect(BROWSER_USAGE).toContain(args ? `${name} ${args}` : name);
-      expect(BROWSER_USAGE).toContain(help);
+      expect(BROWSER_USE_USAGE).toContain(args ? `${name} ${args}` : name);
+      expect(BROWSER_USE_USAGE).toContain(help);
     }
-    expect(BROWSER_USAGE).toContain("loxel browser open");
+    expect(BROWSER_USE_USAGE).toContain("loxel --browser-use");
+    expect(BROWSER_USE_USAGE).toContain("loxel browser-use <page> <command> [args...]");
+  });
+
+  test("the page id comes first and must be one", () => {
+    // Not one: a command, no address, a port out of range, a secret too short.
+    for (const id of ["snapshot", "lxp_", "lxp_2n9c_abcdefghijklmnop", "lxp_ji2_short"]) {
+      expect(() => parseBrowserUseArgs([id, "snapshot"], BASE)).toThrow(
+        `not a page id: ${id} (\`loxel --browser-use <url>\` prints one)\nusage: loxel --browser-use`,
+      );
+    }
+    expect(() => parseBrowserUseArgs([ID], BASE)).toThrow("missing browser-use command");
   });
 
   test("an unknown command fails with the usage", () => {
-    expect(() => parseBrowserArgs(["scroll"], BASE)).toThrow(
-      "unknown browser command scroll\nusage: loxel browser open",
+    expect(() => parseBrowserUseArgs([ID, "scroll"], BASE)).toThrow(
+      "unknown browser-use command scroll\nusage: loxel --browser-use",
     );
-    expect(() => parseBrowserArgs(["--bogus", "snapshot"], BASE)).toThrow("unknown option --bogus");
-  });
-
-  test("open takes the arguments of --control, without --ws", () => {
-    expect(parseBrowserArgs(["open", "--split", "right", "https://x.dev"], BASE)).toEqual({
-      open: { control: { url: "https://x.dev" }, placement: { split: "right" } },
-    });
-    expect(parseBrowserArgs(["open", "--incognito", "--no-focus", "https://x.dev"], BASE)).toEqual({
-      open: { control: { url: "https://x.dev" }, incognito: true, focus: false },
-    });
-    expect(parseBrowserArgs(["open", "--tab", "Docs", "--worktree", "/wt"], BASE)).toEqual({
-      open: { control: { tab: "Docs" }, worktree: "/wt" },
-    });
-    expect(() => parseBrowserArgs(["open"], BASE)).toThrow("open needs a URL or --tab <tab>");
-    expect(() => parseBrowserArgs(["open", "a.md"], BASE)).toThrow(
-      "open opens http and https URLs only",
+    expect(() => parseBrowserUseArgs([ID, "tabs"], BASE)).toThrow(
+      "unknown browser-use command tabs",
     );
-    expect(() => parseBrowserArgs(["open", "--tab", "Docs", "--replace"], BASE)).toThrow(
-      "--tab names an open tab",
+    expect(() => parseBrowserUseArgs(["--bogus", ID, "snapshot"], BASE)).toThrow(
+      "unknown option --bogus",
     );
-    expect(() => parseBrowserArgs(["open", "--ws", "https://x.dev"], BASE)).toThrow(
-      "unknown option --ws",
-    );
-    expect(() => parseBrowserArgs(["--endpoint", ENDPOINT, "open", "https://x.dev"], BASE)).toThrow(
-      "--endpoint does not apply to open",
+    expect(() => parseBrowserUseArgs(["--endpoint", "x", ID, "snapshot"], BASE)).toThrow(
+      "unknown option --endpoint",
     );
   });
 
   test("a command's arguments are passed as they are", () => {
-    expect(parseBrowserArgs(["snapshot"], BASE)).toEqual({
+    expect(parseBrowserUseArgs([ID, "snapshot"], BASE)).toEqual({
+      page: PAGE,
       request: { command: "snapshot", args: [] },
     });
-    expect(parseBrowserArgs(["fill", "e3", "--not-a-flag", "-1"], BASE)).toEqual({
+    expect(parseBrowserUseArgs([ID, "fill", "e3", "--not-a-flag", "-1"], BASE)).toEqual({
+      page: PAGE,
       request: { command: "fill", args: ["e3", "--not-a-flag", "-1"] },
     });
-    expect(parseBrowserArgs(["select", "e4", "a", "b"], BASE)).toEqual({
+    expect(parseBrowserUseArgs([ID, "select", "e4", "a", "b"], BASE)).toEqual({
+      page: PAGE,
       request: { command: "select", args: ["e4", "a", "b"] },
     });
-    // `--full` is screenshot's only.
-    expect(parseBrowserArgs(["type", "--full"], BASE)).toEqual({
-      request: { command: "type", args: ["--full"] },
+    expect(parseBrowserUseArgs([ID, "new-tab", "https://x.dev"], BASE)).toEqual({
+      page: PAGE,
+      request: { command: "new-tab", args: ["https://x.dev"] },
+    });
+    // `--full` is screenshot's only, and `--ws` endpoint's.
+    expect(parseBrowserUseArgs([ID, "type", "--full", "--ws"], BASE)).toEqual({
+      page: PAGE,
+      request: { command: "type", args: ["--full", "--ws"] },
     });
   });
 
-  test("--endpoint goes before or after the command, until --", () => {
-    const sent: BrowserArgs = { request: { command: "click", args: ["e1"] }, endpoint: ENDPOINT };
-    expect(parseBrowserArgs(["--endpoint", ENDPOINT, "click", "e1"], BASE)).toEqual(sent);
-    expect(parseBrowserArgs([`--endpoint=${ENDPOINT}`, "click", "e1"], BASE)).toEqual(sent);
-    expect(parseBrowserArgs(["click", "e1", "--endpoint", ENDPOINT], BASE)).toEqual(sent);
-    expect(parseBrowserArgs(["click", `--endpoint=${ENDPOINT}`, "e1"], BASE)).toEqual(sent);
-    expect(parseBrowserArgs(["type", "--", "--endpoint", "x"], BASE)).toEqual({
-      request: { command: "type", args: ["--endpoint", "x"] },
+  test("endpoint takes --ws, until --", () => {
+    expect(parseBrowserUseArgs([ID, "endpoint"], BASE)).toEqual({
+      page: PAGE,
+      request: { command: "endpoint", args: [] },
     });
-    expect(() => parseBrowserArgs(["click", "e1", "--endpoint"], BASE)).toThrow(
-      "--endpoint needs a value",
-    );
-    for (const endpoint of ["ws://127.0.0.1:9222/token/devtools/browser/b", "token"]) {
-      expect(() => parseBrowserArgs(["--endpoint", endpoint, "snapshot"], BASE)).toThrow(
-        "--endpoint takes the http:// endpoint",
-      );
-    }
+    expect(parseBrowserUseArgs([ID, "endpoint", "--ws"], BASE)).toEqual({
+      page: PAGE,
+      request: { command: "endpoint", args: [], ws: true },
+    });
+    expect(parseBrowserUseArgs([ID, "endpoint", "--", "--ws"], BASE)).toEqual({
+      page: PAGE,
+      request: { command: "endpoint", args: ["--ws"] },
+    });
   });
 
   test("screenshot keeps its file to itself, resolved, and takes --full", () => {
-    expect(parseBrowserArgs(["screenshot"], BASE)).toEqual({
+    expect(parseBrowserUseArgs([ID, "screenshot"], BASE)).toEqual({
+      page: PAGE,
       request: { command: "screenshot", args: [] },
     });
-    expect(parseBrowserArgs(["screenshot", "--full", "shots/a.png"], BASE)).toEqual({
+    expect(parseBrowserUseArgs([ID, "screenshot", "--full", "shots/a.png"], BASE)).toEqual({
+      page: PAGE,
       request: { command: "screenshot", args: [], full: true },
       file: "/home/me/repo/shots/a.png",
     });
-    expect(parseBrowserArgs(["screenshot", "--", "--full"], BASE)).toEqual({
+    expect(parseBrowserUseArgs([ID, "screenshot", "--", "--full"], BASE)).toEqual({
+      page: PAGE,
       request: { command: "screenshot", args: [] },
       file: "/home/me/repo/--full",
     });
-    expect(() => parseBrowserArgs(["screenshot", "a.png", "b.png"], BASE)).toThrow(
+    expect(() => parseBrowserUseArgs([ID, "screenshot", "a.png", "b.png"], BASE)).toThrow(
       "screenshot takes one file, got 2",
     );
   });

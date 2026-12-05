@@ -18,11 +18,18 @@ import {
   type BrowserControlRefusal,
   type BrowserControlResult,
 } from "../api/browser-control-model";
-import { browserUseRequestSchema } from "../api/browser-use-model";
+import { formatPageId } from "../api/browser-page-id";
+import {
+  type BrowserUseReply,
+  type BrowserUseRequest,
+  browserUseRequestSchema,
+} from "../api/browser-use-model";
 import { onAppWindowMessage, handleAppWindowInvoke } from "./app-windows";
 import {
   type BrowserUseOutcome,
+  type ClientView,
   type ControlEndpoint,
+  type EndpointPage,
   startControlEndpoint,
 } from "./browser-control-endpoint";
 import {
@@ -37,7 +44,7 @@ import {
 import { ControlConnection, type ControlTab } from "./browser-control-session";
 import { BROWSER_PARTITION, isIncognitoSession } from "./browser-partition";
 import { isWebUrl, siteFromPage, siteLabel, urlInSites } from "./browser-site";
-import { BrowserUseError, closeBrowserUse, runBrowserUse } from "./browser-use";
+import { BrowserUseError, closeBrowserUse, isPageCommand, runBrowserUse } from "./browser-use";
 import { dispatchingControlInput } from "./control-input";
 import {
   acquireDebugger,
@@ -80,22 +87,34 @@ interface Tab extends ControlTab {
   guest: WebContents;
   host: WebContents;
   paused: boolean;
+  /** The page's secret: what its page id carries, and its endpoint URLs (`browser-page-id.ts`). */
+  secret: string;
+  /** The page whose scope this one is in: itself, or the controlled page that opened it. */
+  scope: string;
+  /** The id in the page's WebSocket paths. */
+  browserId: string;
   /** Undo this tab's listeners when it leaves the grant. */
   release: () => void;
 }
 
+/**
+ * A CDP client of a grant, seeing either a page's scope (an endpoint a tool connected to) or one
+ * page (`loxel browser-use`). Each tab has at most one client covering it.
+ */
+interface Client {
+  covers: (tab: Tab) => boolean;
+  connection: ControlConnection;
+  close: () => void;
+}
+
 interface Grant {
-  token: string;
-  browserId: string;
+  id: string;
   terminal: BrowserControlTerminal;
   sites: Set<string>;
   tabs: Map<number, Tab>;
-  connection: ControlConnection | null;
-  closeClient: (() => void) | null;
+  clients: Set<Client>;
   refusedConnection: boolean;
   idle: ReturnType<typeof setTimeout> | null;
-  /** The grant's HTTP endpoint, once it has one: where `loxel browser` connects. */
-  http: string;
 }
 
 interface ControlPrompt extends PanelPrompt {
@@ -106,6 +125,8 @@ interface ControlPrompt extends PanelPrompt {
 }
 
 const grants = new Map<string, Grant>();
+/** Each controlled page, by its secret. */
+const pages = new Map<string, { grant: Grant; tab: Tab }>();
 /** Each controlled guest's grant. */
 const grantOfGuest = new Map<number, Grant>();
 /** Guests a grant is being made on, or that are joining one: one at a time per tab. */
@@ -161,6 +182,12 @@ function saveSites(): void {
   }
 }
 
+/** The client that sees `tab`, if one does. */
+function clientOf(grant: Grant, tab: Tab): Client | undefined {
+  for (const client of grant.clients) if (client.covers(tab)) return client;
+  return undefined;
+}
+
 // --- Indicator ---
 
 function sendState(tab: Tab, grant: Grant | null): void {
@@ -170,7 +197,7 @@ function sendState(tab: Tab, grant: Grant | null): void {
     control: grant && {
       terminalLabel: grant.terminal.label,
       paused: tab.paused,
-      clientConnected: grant.connection !== null,
+      clientConnected: clientOf(grant, tab) !== undefined,
       refusedConnection: grant.refusedConnection,
     },
   };
@@ -375,30 +402,30 @@ async function grantFor(
   if (other) return refused("held", `${other.terminal.label} already controls this tab`);
 
   const grant: Grant = {
-    token: randomBytes(32).toString("base64url"),
-    browserId: randomUUID(),
+    id: randomUUID(),
     terminal,
     sites: new Set([site]),
     tabs: new Map(),
-    connection: null,
-    closeClient: null,
+    clients: new Set(),
     refusedConnection: false,
     idle: null,
-    http: "",
   };
-  // The endpoint first: a grant exists only once a client can reach it.
-  const { urls } = await ensureEndpoint();
-  const endpointUrls = urls(grant.token, endpointGrant(grant));
-  grant.http = endpointUrls.http;
-  await joinTab(grant, guest, host);
-  grants.set(grant.token, grant);
+  // The endpoint first: a page id is handed out only once a client can reach it.
+  const { port } = await ensureEndpoint();
+  const tab = await joinTab(grant, guest, host);
+  grants.set(grant.id, grant);
   startIdle(grant);
-  return { status: "allowed", endpoint: endpointUrls };
+  return { status: "allowed", page: formatPageId({ port, secret: tab.secret }) };
 }
 
 // --- Tabs ---
 
-async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Promise<Tab> {
+async function joinTab(
+  grant: Grant,
+  guest: WebContents,
+  host: WebContents,
+  scope?: string,
+): Promise<Tab> {
   // Navigation listeners go on before any wait, so a navigation that starts meanwhile (a redirect,
   // the page the panel is loading) is seen; until the tab exists, it only marks the tab off-grant.
   let tab: Tab | null = null;
@@ -466,7 +493,7 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
 
   const onMessage = (_event: unknown, method: string, params: unknown, sessionId?: string) => {
     if (!tab || tab.paused) return;
-    grant.connection?.guestEvent(
+    clientOf(grant, tab)?.connection.guestEvent(
       id,
       method,
       isRecord(params) ? params : {},
@@ -482,11 +509,15 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
     if (tab) leaveTab(grant, tab);
   };
 
+  const secret = randomBytes(18).toString("base64url");
   tab = {
     targetId: id,
     guest,
     host,
     paused: false,
+    secret,
+    scope: scope ?? secret,
+    browserId: randomUUID(),
     title: () => (guest.isDestroyed() ? "" : guest.getTitle()),
     url: () => (guest.isDestroyed() ? "" : guest.getURL()),
     send: (method, params, sessionId) => {
@@ -510,13 +541,14 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
   }
   grant.tabs.set(guest.id, tab);
   grantOfGuest.set(guest.id, grant);
+  pages.set(secret, { grant, tab });
   // The page may already be off the grant: a redirect or a navigation while the bar asked.
   if (leftGrant || !onGrant(guest, grant.sites)) {
     tab.paused = true;
     resetDebugger(guest);
     if (isWebUrl(guest.getURL())) void askForSite(grant, tab);
   } else {
-    grant.connection?.tabAvailable(tab);
+    clientOf(grant, tab)?.connection.tabAvailable(tab);
   }
   sendState(tab, grant);
   return tab;
@@ -524,10 +556,13 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
 
 function leaveTab(grant: Grant, tab: Tab): void {
   if (grant.tabs.get(tab.guest.id) !== tab) return;
+  const client = clientOf(grant, tab);
   tab.release();
   grant.tabs.delete(tab.guest.id);
+  pages.delete(tab.secret);
+  closeBrowserUse(tab.secret);
   if (grantOfGuest.get(tab.guest.id) === grant) grantOfGuest.delete(tab.guest.id);
-  grant.connection?.tabGone(tab.targetId);
+  client?.connection.tabGone(tab.targetId);
   if (!tab.guest.isDestroyed()) {
     releaseDebugger(tab.guest, "control");
     sendState(tab, null);
@@ -545,7 +580,7 @@ function leaveTab(grant: Grant, tab: Tab): void {
 function pause(grant: Grant, tab: Tab): void {
   if (tab.paused) return;
   tab.paused = true;
-  grant.connection?.tabGone(tab.targetId);
+  clientOf(grant, tab)?.connection.tabGone(tab.targetId);
   resetDebugger(tab.guest);
   sendState(tab, grant);
 }
@@ -577,39 +612,39 @@ async function askForSite(grant: Grant, tab: Tab): Promise<void> {
 function resume(grant: Grant, tab: Tab): void {
   if (!tab.paused) return;
   tab.paused = false;
-  grant.connection?.tabAvailable(tab);
+  clientOf(grant, tab)?.connection.tabAvailable(tab);
   sendState(tab, grant);
 }
 
-/** A client asked for a new tab: open it next to the grant's first tab, asking for another site. */
+/**
+ * A client asked for a new tab: open it next to `from`, in `from`'s scope, asking first for another
+ * site. Resolves the joined tab.
+ */
 let nextOpenRequest = 1;
 const openRequests = new Map<number, (guest: WebContents, host: WebContents) => void>();
 
-function createClientTab(grant: Grant, url: string): Promise<string> {
+function createClientTab(grant: Grant, url: string, from: Tab): Promise<Tab> {
   if (url !== "about:blank" && !isWebUrl(url)) {
-    return Promise.reject(new Error("Loxel's browser control opens only web pages"));
+    return Promise.reject(new BrowserUseError("Loxel's browser control opens only web pages"));
   }
-  const [first] = grant.tabs.values();
-  if (!first) return Promise.reject(new Error("The grant has no tab to open a tab next to"));
   const requestId = nextOpenRequest++;
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<Tab>((resolve, reject) => {
     const timer = setTimeout(() => {
       openRequests.delete(requestId);
-      reject(new Error("Loxel did not open the tab"));
+      reject(new BrowserUseError("Loxel did not open the tab"));
     }, FIRST_PAGE_MS);
     openRequests.set(requestId, (guest, host) => {
       clearTimeout(timer);
-      void admitTab(grant, guest, host, isWebUrl(url), CLIENT_TAB_ANSWER_MS).then((tab) => {
-        if (tab) return resolve(tab.targetId);
-        closeTab(guest);
-        reject(new Error(`The user did not allow control of ${url}`));
-      }, reject);
+      void admitTab(grant, guest, host, isWebUrl(url), CLIENT_TAB_ANSWER_MS, from.scope).then(
+        (tab) => {
+          if (tab) return resolve(tab);
+          closeTab(guest);
+          reject(new BrowserUseError(`The user did not allow control of ${url}`));
+        },
+        reject,
+      );
     });
-    first.host.send(BROWSER_CONTROL_OPEN_TAB, {
-      requestId,
-      fromWebContentsId: first.guest.id,
-      url,
-    });
+    from.host.send(BROWSER_CONTROL_OPEN_TAB, { requestId, fromWebContentsId: from.guest.id, url });
   });
 }
 
@@ -624,8 +659,9 @@ async function admitTab(
   host: WebContents,
   webPage: boolean,
   timeoutMs: number | null,
+  scope: string,
 ): Promise<Tab | null> {
-  const open = () => grants.has(grant.token) && !guest.isDestroyed() && !grantOfGuest.has(guest.id);
+  const open = () => grants.has(grant.id) && !guest.isDestroyed() && !grantOfGuest.has(guest.id);
   if (!open() || claimed.has(guest.id)) return null;
   claimed.add(guest.id);
   try {
@@ -650,7 +686,7 @@ async function admitTab(
       }
       grant.sites.add(site);
     }
-    return open() ? await joinTab(grant, guest, host) : null;
+    return open() ? await joinTab(grant, guest, host, scope) : null;
   } finally {
     releaseUnjoined(guest);
     claimed.delete(guest.id);
@@ -680,9 +716,11 @@ function tabOpened(event: IpcMainEvent, value: unknown): void {
   }
   const opener = hostedWebview(host, parsed.data.openerWebContentsId);
   const grant = opener ? grantOfGuest.get(opener.id) : undefined;
-  if (!grant) return;
-  // A tab the controlled page opened joins on the grant's sites; on another site it asks.
-  void admitTab(grant, guest, host, true, null);
+  const openerTab = opener ? grant?.tabs.get(opener.id) : undefined;
+  if (!grant || !openerTab) return;
+  // A tab the controlled page opened joins on the grant's sites, in its opener's scope; on another
+  // site it asks.
+  void admitTab(grant, guest, host, true, null, openerTab.scope);
 }
 
 // --- Grants and their client ---
@@ -693,11 +731,10 @@ function startIdle(grant: Grant): void {
 }
 
 function endGrant(grant: Grant): void {
-  if (!grants.delete(grant.token)) return;
+  if (!grants.delete(grant.id)) return;
   if (grant.idle) clearTimeout(grant.idle);
-  closeBrowserUse(grant.http);
-  grant.closeClient?.();
-  grant.connection = null;
+  for (const client of [...grant.clients]) client.close();
+  grant.clients.clear();
   for (const tab of [...grant.tabs.values()]) leaveTab(grant, tab);
 }
 
@@ -714,70 +751,129 @@ function version(): Params {
   };
 }
 
-const visibleTabs = (grant: Grant) => [...grant.tabs.values()].filter((tab) => !tab.paused);
+/** The tabs of `tab`'s scope, in the grant: the page and the pages it opened. */
+const scopeTabs = (grant: Grant, tab: Tab) =>
+  [...grant.tabs.values()].filter((other) => other.scope === tab.scope);
 
-function endpointGrant(grant: Grant) {
+/** Which tabs a client of `view` on `tab` sees. */
+function coverage(tab: Tab, view: ClientView): (other: Tab) => boolean {
+  return view === "page" ? (other) => other === tab : (other) => other.scope === tab.scope;
+}
+
+function pageListing(grant: Grant, tab: Tab, port: number): string {
+  return scopeTabs(grant, tab)
+    .map((other) => {
+      const paused = other.paused ? " [paused: waiting for the user]" : "";
+      return `${formatPageId({ port, secret: other.secret })}  ${other.title()}  (${other.url()})${paused}`;
+    })
+    .join("\n");
+}
+
+/** A page-level `loxel browser-use` command, or one for Playwright on the page alone. */
+async function runCommand(
+  grant: Grant,
+  tab: Tab,
+  request: BrowserUseRequest,
+): Promise<BrowserUseReply> {
+  const { port, urls } = await ensureEndpoint();
+  const page = endpointPage(grant, tab);
+  const { command } = request;
+  if (!isPageCommand(command)) {
+    return runBrowserUse(tab.secret, urls(tab.secret, page).pageWs, command, request);
+  }
+  switch (command) {
+    case "stop":
+      leaveTab(grant, tab);
+      return { output: "Stopped controlling the page" };
+    case "close":
+      closeTab(tab.guest);
+      return { output: "Closed the page's tab" };
+    case "pages":
+      return { output: pageListing(grant, tab, port) };
+    case "new-tab": {
+      const opened = await createClientTab(grant, request.args[0] ?? "about:blank", tab);
+      return { output: formatPageId({ port, secret: opened.secret }) };
+    }
+    case "endpoint": {
+      const { http, ws } = urls(tab.secret, page);
+      return { output: request.ws === true ? ws : http };
+    }
+    default: {
+      const _exhaustive: never = command;
+      throw new BrowserUseError(`Unknown command ${String(_exhaustive)}`);
+    }
+  }
+}
+
+function endpointPage(grant: Grant, tab: Tab): EndpointPage {
+  const clientConflicts = (view: ClientView) => {
+    const covers = coverage(tab, view);
+    return [...grant.tabs.values()].some((other) => covers(other) && clientOf(grant, other));
+  };
   return {
-    browserId: grant.browserId,
+    browserId: tab.browserId,
     version,
     list: () =>
-      visibleTabs(grant).map((tab) => ({ id: tab.targetId, title: tab.title(), url: tab.url() })),
-    connected: () => grant.connection !== null,
-    refused: () => {
-      grant.refusedConnection = true;
-      sendGrantState(grant);
-    },
+      scopeTabs(grant, tab)
+        .filter((other) => !other.paused)
+        .map((other) => ({ id: other.targetId, title: other.title(), url: other.url() })),
     command: async (value: unknown): Promise<BrowserUseOutcome> => {
       const parsed = browserUseRequestSchema.safeParse(value);
       if (!parsed.success) return { ok: false, error: "Unknown browser command" };
-      if (parsed.data.command === "stop") {
-        endGrant(grant);
-        return { ok: true, reply: { output: "Stopped controlling the tabs" } };
-      }
       try {
-        return { ok: true, reply: await runBrowserUse(grant.http, parsed.data) };
+        return { ok: true, reply: await runCommand(grant, tab, parsed.data) };
       } catch (error) {
         if (error instanceof BrowserUseError) return { ok: false, error: error.message };
         console.warn("[browser-control] A browser command failed:", error);
         return { ok: false, error: "The command failed" };
       }
     },
-    connect: (socket: { send: (data: string) => void; close: () => void }) => {
+    admits: (view) => {
+      if (!clientConflicts(view)) return true;
+      grant.refusedConnection = true;
+      sendGrantState(grant);
+      return false;
+    },
+    connect: (view, socket) => {
       if (grant.idle) clearTimeout(grant.idle);
       grant.idle = null;
+      const covers = coverage(tab, view);
+      const visible = () =>
+        [...grant.tabs.values()].filter((other) => covers(other) && !other.paused);
+      const findTab = (targetId: string) =>
+        [...grant.tabs.values()].find((other) => covers(other) && other.targetId === targetId);
       const connection = new ControlConnection(
         {
           sites: grant.sites,
-          tabs: () => visibleTabs(grant),
-          createTab: (url) => createClientTab(grant, url),
+          tabs: visible,
+          createTab: async (url) => (await createClientTab(grant, url, tab)).targetId,
           closeTab: (targetId) => {
-            const tab = [...grant.tabs.values()].find((t) => t.targetId === targetId);
-            if (tab) closeTab(tab.guest);
+            const other = findTab(targetId);
+            if (other) closeTab(other.guest);
           },
           disconnect: () => socket.close(),
           resetTab: (targetId) => {
-            const tab = [...grant.tabs.values()].find((t) => t.targetId === targetId);
-            if (tab) resetDebugger(tab.guest);
+            const other = findTab(targetId);
+            if (other) resetDebugger(other.guest);
           },
           version,
         },
         (message) => socket.send(JSON.stringify(message)),
       );
-      grant.connection = connection;
-      grant.closeClient = socket.close;
+      const client: Client = { covers, connection, close: socket.close };
+      grant.clients.add(client);
       sendGrantState(grant);
       return {
         message: (data: string) => void connection.receive(data),
         closed: () => {
-          if (grant.connection !== connection) return;
-          grant.connection = null;
-          grant.closeClient = null;
+          if (!grant.clients.delete(client)) return;
           // What the client set on its tabs goes with it; the next client starts clean.
-          for (const tab of grant.tabs.values()) if (!tab.paused) resetDebugger(tab.guest);
-          if (grants.has(grant.token)) {
-            startIdle(grant);
-            sendGrantState(grant);
+          for (const other of grant.tabs.values()) {
+            if (covers(other) && !other.paused) resetDebugger(other.guest);
           }
+          if (!grants.has(grant.id)) return;
+          if (grant.clients.size === 0) startIdle(grant);
+          sendGrantState(grant);
         },
       };
     },
@@ -785,9 +881,9 @@ function endpointGrant(grant: Grant) {
 }
 
 function ensureEndpoint(): Promise<ControlEndpoint> {
-  endpoint ??= startControlEndpoint((token) => {
-    const grant = grants.get(token);
-    return grant ? endpointGrant(grant) : undefined;
+  endpoint ??= startControlEndpoint((secret) => {
+    const page = pages.get(secret);
+    return page ? endpointPage(page.grant, page.tab) : undefined;
   }).catch((error: unknown) => {
     // The next request tries again.
     endpoint = null;

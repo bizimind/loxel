@@ -1,8 +1,8 @@
 /**
- * The `loxel --control` requests the server relays: each waits for the window it was sent to to
+ * The `loxel --browser-use` requests the server relays: each waits for the window it was sent to to
  * answer, then keeps the answer for the CLI to read. The server holds no grants (Electron main
- * does): it only remembers which terminals were allowed control, and the endpoint of each one's
- * latest grant for `loxel browser`, to tell the windows when one ends.
+ * does): it only remembers which terminals were allowed control, to tell the windows when one
+ * ends.
  * Kept in memory only: a request a restart drops is one the CLI reports and can make again. See
  * docs/BROWSER_CONTROL_SPEC.md.
  */
@@ -44,8 +44,8 @@ interface BrowserControlRequestsOptions {
 
 export class BrowserControlRequests {
   private readonly requests = new Map<string, StoredRequest>();
-  /** Terminals answered `allowed`, until they end, with each one's latest HTTP endpoint. */
-  private readonly allowedTerminals = new Map<string, string>();
+  /** Terminals answered `allowed`, until they end. */
+  private readonly allowedTerminals = new Set<string>();
   private readonly now: () => number;
 
   constructor(private readonly options: BrowserControlRequestsOptions) {
@@ -85,26 +85,18 @@ export class BrowserControlRequests {
     if (!stored || stored.answer) return false;
     stored.answer = { result, at: this.now() };
     if (result.status === "allowed" && stored.terminalId) {
-      this.allowedTerminals.set(stored.terminalId, result.endpoint.http);
+      this.allowedTerminals.add(stored.terminalId);
       // The terminal may have ended while the user was asked.
       this.sessionsChanged();
     }
     return true;
   }
 
-  /**
-   * The HTTP endpoint of the terminal's latest grant, or null when it was never allowed control or
-   * has ended. The grant itself may have ended since: its endpoint then answers 404.
-   */
-  endpointOf(terminalId: string): string | null {
-    return this.allowedTerminals.get(terminalId) ?? null;
-  }
-
   /** The terminals changed: end control for the allowed ones that no longer run. */
   sessionsChanged(): void {
     if (this.allowedTerminals.size === 0) return;
     const live = new Set(this.options.liveTerminals());
-    for (const terminalId of this.allowedTerminals.keys()) {
+    for (const terminalId of this.allowedTerminals) {
       if (live.has(terminalId)) continue;
       this.allowedTerminals.delete(terminalId);
       this.options.onTerminalEnded(terminalId);

@@ -36,7 +36,6 @@ import {
   type AgentTerminalPolicy,
 } from "@/api/agent-terminal-model";
 import {
-  type BrowserControlTerminalReply,
   browserControlAnswerSchema,
   browserControlRequestBodySchema,
 } from "@/api/browser-control-model";
@@ -254,7 +253,7 @@ export interface RouteContext {
   agentTerminals: AgentTerminals;
   /** "When an Agent Starts a Terminal", read from the persisted settings on each call. */
   agentTerminalPolicy: () => AgentTerminalPolicy;
-  /** The `loxel --control` requests waiting for, or holding, the user's answer. */
+  /** The `loxel --browser-use` requests waiting for, or holding, the user's answer. */
   browserControl: BrowserControlRequests;
 }
 
@@ -3539,7 +3538,7 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
   return queue ? error(NO_WINDOW_FOR_FOLDER, 409) : error(NO_WINDOW, 503);
 }
 
-// POST /api/browser-control — `loxel --control`: hand one window a page to open (`url`) or an open
+// POST /api/browser-control — `loxel --browser-use`: hand one window a page to open (`url`) or an open
 // tab to find (`tab`) and ask the user about. Never kept in the open inbox: it needs an answer now.
 async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Promise<Response> {
   const parsed = browserControlRequestBodySchema.safeParse(await parseBody(req));
@@ -3583,26 +3582,11 @@ async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Pro
   return error(NO_WINDOW, 503);
 }
 
-// GET /api/browser-control/:id — whether the user answered a `loxel --control` request yet
+// GET /api/browser-control/:id — whether the user answered a `loxel --browser-use` request yet
 function handleBrowserControlStatus(ctx: RouteContext, requestId: string): Response {
   const status = ctx.browserControl.status(requestId);
   if (!status) return error("No such browser control request; Loxel may have restarted", 404);
   return json(status);
-}
-
-// GET /api/browser-control/terminal/:terminalId — the endpoint of the terminal's latest grant, for
-// `loxel browser <command>`
-function handleBrowserControlTerminal(ctx: RouteContext, rawTerminalId: string): Response {
-  let terminalId: string;
-  try {
-    terminalId = decodeURIComponent(rawTerminalId);
-  } catch {
-    return error("Invalid terminal ID", 400);
-  }
-  const endpoint = ctx.browserControl.endpointOf(terminalId);
-  if (!endpoint) return error("This terminal controls no browser tab", 404);
-  const reply: BrowserControlTerminalReply = { endpoint };
-  return json(reply);
 }
 
 // POST /api/browser-control/answer — how a request ended, from the window that asked
@@ -4103,13 +4087,7 @@ export async function handleRequest(req: Request, ctx: RouteContext): Promise<Re
     }
   }
 
-  // Dynamic route: /api/browser-control/terminal/:terminalId (a terminal's grant endpoint, if any)
-  const controlTerminalMatch = pathname.match(/^\/api\/browser-control\/terminal\/([^/]+)$/);
-  if (controlTerminalMatch?.[1] && method === "GET") {
-    return handleBrowserControlTerminal(ctx, controlTerminalMatch[1]);
-  }
-
-  // Dynamic route: /api/browser-control/:id (a `loxel --control` request's answer, if any)
+  // Dynamic route: /api/browser-control/:id (a `loxel --browser-use` request's answer, if any)
   const browserControlMatch = pathname.match(/^\/api\/browser-control\/([^/]+)$/);
   if (browserControlMatch?.[1] && method === "GET") {
     return handleBrowserControlStatus(ctx, browserControlMatch[1]);

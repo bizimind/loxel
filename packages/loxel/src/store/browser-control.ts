@@ -13,7 +13,7 @@ import type {
 
 /**
  * Why a new browser panel's page loads at once, even in the background, and what its panel does
- * once its webview is ready: ask the user to grant a `loxel --control` request of `server`, or
+ * once its webview is ready: ask the user to grant a `loxel --browser-use` request of `server`, or
  * tell main about a tab a controlled page (`openerWebContentsId`) or its client (`requestId`)
  * opened.
  */

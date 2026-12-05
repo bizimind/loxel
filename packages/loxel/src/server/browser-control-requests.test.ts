@@ -4,10 +4,7 @@ import { BROWSER_CONTROL_ANSWER_MS, type BrowserControlResult } from "@/api/brow
 
 import { BrowserControlRequests } from "./browser-control-requests";
 
-const ALLOWED: BrowserControlResult = {
-  status: "allowed",
-  endpoint: { http: "http://127.0.0.1:1/t/", ws: "ws://127.0.0.1:1/t/devtools/browser/b" },
-};
+const ALLOWED: BrowserControlResult = { status: "allowed", page: "lxp_1_abcdefghijklmnop" };
 const DENIED: BrowserControlResult = {
   status: "refused",
   reason: "denied",
@@ -117,28 +114,18 @@ describe("BrowserControlRequests", () => {
     expect(ended).toEqual(["gone"]);
   });
 
-  test("remembers each allowed terminal's latest endpoint until it ends", () => {
-    expect(requests.endpointOf("t1")).toBeNull();
+  test("a later refusal leaves the terminal's control to end with it", () => {
     requests.answer(create("t1"), ALLOWED);
-    expect(requests.endpointOf("t1")).toBe("http://127.0.0.1:1/t/");
-
-    const later: BrowserControlResult = {
-      status: "allowed",
-      endpoint: { http: "http://127.0.0.1:1/u/", ws: "ws://127.0.0.1:1/u/devtools/browser/b" },
-    };
-    requests.answer(create("t1"), later);
-    expect(requests.endpointOf("t1")).toBe("http://127.0.0.1:1/u/");
-    // A refusal leaves the grant the terminal holds.
     requests.answer(create("t1"), DENIED);
-    expect(requests.endpointOf("t1")).toBe("http://127.0.0.1:1/u/");
-
     live = new Set(["t2"]);
     requests.sessionsChanged();
-    expect(requests.endpointOf("t1")).toBeNull();
+    expect(ended).toEqual(["t1"]);
   });
 
-  test("a request from outside a terminal leaves no endpoint", () => {
+  test("a request from outside a terminal is never reported", () => {
     requests.answer(create(), ALLOWED);
-    expect(requests.endpointOf("")).toBeNull();
+    live = new Set();
+    requests.sessionsChanged();
+    expect(ended).toEqual([]);
   });
 });

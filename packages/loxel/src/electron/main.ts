@@ -1076,7 +1076,7 @@ app.commandLine.appendSwitch(
 // while the main script runs, before Chromium opens the port.
 const DEBUGGING_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe"];
 if (app.isPackaged && DEBUGGING_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
-  console.error("Loxel does not start with remote debugging. Use `loxel --control` instead.");
+  console.error("Loxel does not start with remote debugging. Use `loxel --browser-use` instead.");
   process.exit(1);
 }
 // A hidden demo is a background app: no Dock icon, no menu bar, never activated.

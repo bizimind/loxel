@@ -1,8 +1,8 @@
 /**
- * `loxel --control` and `loxel browser open`: ask the server for control of a tab, then poll until
- * the user answers in Loxel. The server relays the request to one window and keeps the answer for
- * this to read. `loxel browser <command>`: find the terminal's grant endpoint on the server, and
- * send the command to it. See docs/BROWSER_CONTROL_SPEC.md.
+ * `loxel --browser-use`: ask the server for control of a tab, then poll until the user answers in
+ * Loxel. The server relays the request to one window and keeps the answer for this to read.
+ * `loxel browser-use <page> <command>`: send the command to the address the page id names. See
+ * docs/BROWSER_CONTROL_SPEC.md.
  */
 import { z } from "zod";
 
@@ -12,16 +12,14 @@ import {
   type BrowserControlResult,
   type BrowserControlStatus,
   browserControlResultSchema,
-  browserControlTerminalReplySchema,
 } from "./api/browser-control-model";
+import { type PageAddress, pageCommandUrl } from "./api/browser-page-id";
 import {
-  BROWSER_USE_PATH,
   type BrowserUseReply,
   type BrowserUseRequest,
   browserUseReplySchema,
 } from "./api/browser-use-model";
 import { WINDOW_WAIT_MS, postForWindow, replyError } from "./open-request";
-import { isHttpUrl } from "./url-utils";
 
 const POLL_INTERVAL_MS = 500;
 /** The server answers `timeout` a minute after the window withdraws its bar; this is a backstop. */
@@ -106,60 +104,32 @@ async function readStatus(url: string, unix: string | undefined): Promise<Browse
 }
 
 /**
- * The HTTP endpoint of the latest grant of the terminal `terminalId`, from the server at
- * `serverUrl`; null when the terminal holds none.
- */
-export async function terminalBrowserEndpoint(
-  serverUrl: string,
-  terminalId: string,
-  unix?: string,
-): Promise<string | null> {
-  const url = `${serverUrl}/api/browser-control/terminal/${encodeURIComponent(terminalId)}`;
-  let res: Response;
-  try {
-    res = await fetch(url, unix ? { unix } : {});
-  } catch (err) {
-    throw new Error(`Cannot reach Loxel at ${unix ?? new URL(url).origin}`, { cause: err });
-  }
-  if (res.status === 404) return null;
-  const data: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(replyError(res, data));
-  const reply = browserControlTerminalReplySchema.safeParse(data);
-  if (!reply.success) throw new Error("Loxel sent an invalid reply for the terminal's browser tab");
-  return reply.data.endpoint;
-}
-
-/**
- * How a `loxel browser` command ended: its reply, the error the endpoint gave (`failed`), or
- * `ended` when the grant is gone.
+ * How a `loxel browser-use` command ended: its reply, the error the page gave (`failed`), or
+ * `ended` when the page is no longer controlled.
  */
 export type BrowserCommandResult =
   | { status: "done"; reply: BrowserUseReply }
   | { status: "failed"; message: string }
   | { status: "ended" };
 
-/** Send `request` to the grant's HTTP `endpoint` (`http://127.0.0.1:<port>/<token>/`). */
+/** Send `request` to the controlled page at `page`. */
 export async function sendBrowserCommand(
-  endpoint: string,
+  page: PageAddress,
   request: BrowserUseRequest,
 ): Promise<BrowserCommandResult> {
-  if (!isHttpUrl(endpoint)) {
-    throw new Error("The browser endpoint must be the http:// endpoint `loxel --control` prints");
-  }
-  const base = endpoint.endsWith("/") ? endpoint : `${endpoint}/`;
   let res: Response;
   try {
-    res = await fetch(new URL(BROWSER_USE_PATH, base), {
+    res = await fetch(pageCommandUrl(page), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(request),
     });
   } catch (err) {
-    // The endpoint runs while any grant does: nothing listening means this one is gone.
+    // Loxel listens while it controls any page: nothing listening means this one is gone too.
     if (isConnectionRefused(err)) return { status: "ended" };
-    throw new Error("Lost contact with the browser tab's endpoint", { cause: err });
+    throw new Error("Lost contact with Loxel's browser control", { cause: err });
   }
-  // An unknown or ended token is a 404.
+  // A page no longer controlled, or a secret Loxel never gave, is a 404.
   if (res.status === 404) return { status: "ended" };
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) return { status: "failed", message: replyError(res, data) };

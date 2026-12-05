@@ -1,5 +1,5 @@
 /**
- * Browser control requests (`loxel --control`) between the CLI, the server and the window that
+ * Browser control requests (`loxel --browser-use`) between the CLI, the server and the window that
  * asks the user. The CLI posts a request and polls for its answer; the server hands the request to
  * a window, which opens or finds the tab, has the Electron main process ask the user, and posts the
  * answer back. See docs/BROWSER_CONTROL_SPEC.md.
@@ -7,15 +7,6 @@
 import { z } from "zod";
 
 import { isHttpUrl } from "../url-utils";
-
-/** Where a granted endpoint is reached: the same token over HTTP discovery and the WebSocket. */
-export const browserControlEndpointSchema = z.object({
-  /** `http://127.0.0.1:<port>/<token>/`, for clients that discover the WebSocket themselves. */
-  http: z.string(),
-  /** `ws://127.0.0.1:<port>/<token>/devtools/browser/<id>`. */
-  ws: z.string(),
-});
-export type BrowserControlEndpoint = z.infer<typeof browserControlEndpointSchema>;
 
 /**
  * Why a request ended without a grant: the user declined, nobody answered in time, another
@@ -29,7 +20,7 @@ export const MAX_REFUSAL_MESSAGE = 500;
 
 /** How a request ended, as the window reports it and the CLI reads it. */
 export const browserControlResultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("allowed"), endpoint: browserControlEndpointSchema }),
+  z.object({ status: z.literal("allowed"), page: z.string().max(200) }),
   z.object({
     status: z.literal("refused"),
     reason: browserControlRefusalSchema,
@@ -88,10 +79,6 @@ export type BrowserControlRequestBody = z.infer<typeof browserControlRequestBody
 export interface BrowserControlRequestReply {
   requestId: string;
 }
-
-/** `GET /api/browser-control/terminal/<id>`: the endpoint of the terminal's latest grant. */
-export const browserControlTerminalReplySchema = z.object({ endpoint: z.string() });
-export type BrowserControlTerminalReply = z.infer<typeof browserControlTerminalReplySchema>;
 
 /** `POST /api/browser-control/answer` body, from the window that asked. */
 export const browserControlAnswerSchema = z.object({

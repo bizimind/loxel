@@ -1178,7 +1178,7 @@ const agentTerminals = new AgentTerminals({
   saveAlways: (json) => putStore(AGENT_TERMINAL_WORKTREES_STORE_KEY, json),
   onChange: (data) => broadcastAll({ type: "agent_terminals_changed", data }),
 });
-/** `loxel --control` requests, and the terminals allowed control, whose end the windows hear of. */
+/** `loxel --browser-use` requests, and the terminals allowed control, whose end the windows hear of. */
 const browserControl = new BrowserControlRequests({
   liveTerminals: () => terminalManager.running().map(({ id }) => id),
   onTerminalEnded: (terminalId) =>

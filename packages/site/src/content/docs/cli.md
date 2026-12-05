@@ -31,33 +31,31 @@ Each [release](https://github.com/bizimind/loxel/releases) also lists the CLI on
 
 ```
 loxel [open flags] [--incognito] <file-path | folder-path | url>...
-loxel --control [open flags] [--incognito] [--ws] <url>
-loxel --control [--worktree <path>] [--focus | --no-focus] [--ws] --tab <tab>
-loxel browser open [open flags] [--incognito] <url>
-loxel browser open [--worktree <path>] [--focus | --no-focus] --tab <tab>
-loxel browser [--endpoint <http endpoint>] <command> [args...]
+loxel --browser-use [open flags] [--incognito] <url>
+loxel --browser-use [--worktree <path>] [--focus | --no-focus] --tab <tab>
+loxel browser-use <page> <command> [args...]
 loxel terminal [--cwd <dir>] [--title <name>] [open flags] [--] [command...]
 loxel --version
 
 open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree <path>] [--focus | --no-focus]
 ```
 
-| Invocation                              | Behavior                                                  |
-| --------------------------------------- | --------------------------------------------------------- |
-| `loxel`                                 | Launch Loxel if not running, or focus the existing window |
-| `loxel src/app.ts`                      | Open a file in an editor (see below)                      |
-| `loxel ~/notes`                         | Reveal a folder in the file tree (see below)              |
-| `loxel https://...`                     | Open a URL in Loxel's browser panel                       |
-| `loxel docs/*.md`                       | Open every file the shell expands the pattern to          |
-| `loxel terminal`                        | Open a terminal panel in the current directory            |
-| `loxel terminal -- claude "Fix the CI"` | Open a terminal and run a command in it (see below)       |
-| `loxel --split right src/app.ts`        | Open a file in a new split beside the active tab          |
-| `loxel terminal --group server`         | Open a terminal in the same group as the `server` tab     |
-| `loxel --no-focus src/app.ts`           | Open a file in the background, leaving your view as it is |
-| `loxel --worktree ../other https://...` | Open a URL in another worktree                            |
-| `loxel --incognito https://...`         | Open a URL in an incognito tab                            |
-| `loxel --control http://localhost:5173` | Ask to control a new tab and print its CDP address        |
-| `loxel browser snapshot`                | Show the page of the tab this terminal controls           |
+| Invocation                                  | Behavior                                                  |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `loxel`                                     | Launch Loxel if not running, or focus the existing window |
+| `loxel src/app.ts`                          | Open a file in an editor (see below)                      |
+| `loxel ~/notes`                             | Reveal a folder in the file tree (see below)              |
+| `loxel https://...`                         | Open a URL in Loxel's browser panel                       |
+| `loxel docs/*.md`                           | Open every file the shell expands the pattern to          |
+| `loxel terminal`                            | Open a terminal panel in the current directory            |
+| `loxel terminal -- claude "Fix the CI"`     | Open a terminal and run a command in it (see below)       |
+| `loxel --split right src/app.ts`            | Open a file in a new split beside the active tab          |
+| `loxel terminal --group server`             | Open a terminal in the same group as the `server` tab     |
+| `loxel --no-focus src/app.ts`               | Open a file in the background, leaving your view as it is |
+| `loxel --worktree ../other https://...`     | Open a URL in another worktree                            |
+| `loxel --incognito https://...`             | Open a URL in an incognito tab                            |
+| `loxel --browser-use http://localhost:5173` | Ask to control a new tab and print its page id            |
+| `loxel browser-use "$page" snapshot`        | Show the elements of a page you control                   |
 
 ---
 
@@ -91,28 +89,35 @@ An agent that runs its commands in a sandbox can use `loxel` only if the sandbox
 
 ## Browser control
 
-`loxel --control <url>` asks you for control of a new browser tab on `<url>`, for a browser automation tool to drive (see [Browser](/docs/browser#letting-an-agent-control-a-tab)). The tab opens as `loxel <url>` would, with the same flags, and its bar asks you. The command waits for your answer. On **Allow**, it prints the tab's Chrome DevTools Protocol address on its own line and exits 0. On **Deny**, it prints why and exits 1. A request nobody answers is withdrawn after 5 minutes. `--tab <tab>` asks for a tab that is already open, matched by its title or address as `--group` matches tabs. `--ws` prints the WebSocket address instead, for tools that only take that form, such as older Puppeteer. A request needs an open Loxel window: with none, it fails instead of waiting for the next window.
+`loxel --browser-use <url>` asks you for control of a new browser tab on `<url>`, for an agent or a browser automation tool to drive (see [Browser](/docs/browser#letting-an-agent-control-a-tab)). The tab opens as `loxel <url>` would, with the same flags, and its bar asks you. The command waits for your answer. On **Allow**, it prints the page's id on its own line and exits 0. On **Deny**, it prints why and exits 1. A request nobody answers is withdrawn after 5 minutes. `--tab <tab>` asks for a tab that is already open, matched by its title or address as `--group` matches tabs. A request needs an open Loxel window: with none, it fails instead of waiting for the next window. Control asked for from a Loxel terminal ends when that terminal closes.
+
+The page id names the page and is the key to it: every `loxel browser-use` command takes it first, from any terminal, so keep it out of logs and commits. It works until control of the page ends.
+
+### Driving a page with `loxel browser-use`
+
+`loxel browser-use <page> <command>` drives a page you control without installing a browser automation tool:
 
 ```sh
-endpoint=$(loxel --control http://localhost:5173)
-playwright-cli attach --cdp="$endpoint"
+page=$(loxel --browser-use http://localhost:5173)
+loxel browser-use "$page" snapshot   # the page's elements, each with a ref such as e12
+loxel browser-use "$page" click e12
+loxel browser-use "$page" fill e7 "hello"
+loxel browser-use "$page" screenshot # saves a PNG and prints its path
 ```
 
-Pass the address to the tool's CDP option: Playwright MCP's `--cdp-endpoint`, chrome-devtools-mcp's `--browserUrl`, agent-browser's `--cdp`, Playwright's `connectOverCDP()` or Puppeteer's `connect({ browserURL })`. The address holds a secret: anything that has it can use the tab while no other tool is connected, so keep it out of logs and commits.
+Run `loxel browser-use` alone for the list of commands, with their arguments. A command's arguments are passed as typed; put `--` before one that starts with a dash and should not be read as a flag. `screenshot [--full] [<file>]` saves the visible page, or with `--full` the whole page, to `<file>`, or else to a new file in the temporary folder, and prints the path. A command that fails prints why and exits 1. Once control ends (`loxel browser-use <page> stop`, you end it in Loxel, or the terminal that asked closes), commands say the page is no longer controlled, and you ask again with `loxel --browser-use`.
 
-### Driving a tab with `loxel browser`
+`new-tab [<url>]` opens a page in a new tab next to this one, under the same control, and prints its id. `pages` lists the page and the pages it opened, with their ids. `close` closes the page's tab.
 
-`loxel browser` lets an agent drive a tab without installing a browser automation tool. `loxel browser open <url>` asks for control exactly as `loxel --control <url>` does, with the same flags (except `--ws`), and on **Allow** prints `Controlling <url> from this terminal.` instead of the address. The terminal then remembers its tab, so every other command acts on it:
+### Using your own browser automation tool
+
+`loxel browser-use <page> endpoint` prints a Chrome DevTools Protocol address for the page and the pages it opened, for a tool of your own; `--ws` prints the WebSocket form instead, for tools that only take that, such as older Puppeteer.
 
 ```sh
-loxel browser open http://localhost:5173
-loxel browser snapshot          # the page's elements, each with a ref such as e12
-loxel browser click e12
-loxel browser fill e7 "hello"
-loxel browser screenshot        # saves a PNG and prints its path
+playwright-cli attach --cdp="$(loxel browser-use "$page" endpoint)"
 ```
 
-Run `loxel browser` alone for the list of commands, with their arguments. A command's arguments are passed as typed; put `--` before one that starts with a dash and should not be read as a flag. `screenshot [--full] [<file>]` saves the visible page, or with `--full` the whole page, to `<file>`, or else to a new file in the temporary folder, and prints the path. A command that fails prints why and exits 1. Once control ends (`loxel browser stop`, you end it in Loxel, or the terminal closes), commands say the terminal controls no browser tab. To drive a tab from outside the terminal that asked for it, pass the address `loxel --control` printed with `--endpoint <address>`, or set it in `LOXEL_BROWSER_ENDPOINT`.
+Pass the address to the tool's CDP option: Playwright MCP's `--cdp-endpoint`, chrome-devtools-mcp's `--browserUrl`, agent-browser's `--cdp`, Playwright's `connectOverCDP()` or Puppeteer's `connect({ browserURL })`. The address holds a secret too: anything that has it can use the pages while no other tool is connected, so keep it out of logs and commits.
 
 ---
 

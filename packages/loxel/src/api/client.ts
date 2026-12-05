@@ -777,7 +777,7 @@ export async function clearAgentTerminalWorktrees(server: ServerId): Promise<voi
 
 // --- Browser control API ---
 
-/** Tell `server` how its `loxel --control` request ended, for the CLI waiting on it. */
+/** Tell `server` how its `loxel --browser-use` request ended, for the CLI waiting on it. */
 export async function answerBrowserControl(
   server: ServerId,
   answer: BrowserControlAnswer,

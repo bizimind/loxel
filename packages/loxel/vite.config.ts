@@ -236,7 +236,7 @@ export default defineConfig(({ mode }) => {
                         const src = path.join(import.meta.dirname, "src/electron", file);
                         copyFileSync(src, path.join(outDir, file));
                       }
-                      // playwright-core for `loxel browser` (src/electron/browser-use.ts), which
+                      // playwright-core for `loxel browser-use` (src/electron/browser-use.ts), which
                       // main.js imports from here. Its trace viewer and recorder UI stay out.
                       const playwright = realpathSync(
                         path.join(import.meta.dirname, "node_modules/playwright-core"),

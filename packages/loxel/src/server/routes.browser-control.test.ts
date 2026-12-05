@@ -11,10 +11,7 @@ import { BrowserControlRequests } from "./browser-control-requests";
 import type { ActiveWindow, RouteContext } from "./routes";
 import { handleRequest } from "./routes";
 
-const ALLOWED: BrowserControlResult = {
-  status: "allowed",
-  endpoint: { http: "http://127.0.0.1:1/t/", ws: "ws://127.0.0.1:1/t/devtools/browser/b" },
-};
+const ALLOWED: BrowserControlResult = { status: "allowed", page: "lxp_1_abcdefghijklmnop" };
 
 describe("browser control routes", () => {
   let root: string;
@@ -219,26 +216,6 @@ describe("browser control routes", () => {
     const requestId = await requestIdOf(await ask({ tab: "Docs", terminalId: "gone" }));
     await answer({ requestId, result: ALLOWED });
     expect(ended).toEqual(["gone"]);
-  });
-
-  test("answers a terminal's grant endpoint once it is allowed", async () => {
-    const endpointOf = (terminalId: string) =>
-      handleRequest(
-        new Request(`http://127.0.0.1:7434/api/browser-control/terminal/${terminalId}`),
-        ctx,
-      );
-    const none = await endpointOf("t1");
-    expect(none.status).toBe(404);
-    expect(await none.json()).toEqual({ error: "This terminal controls no browser tab" });
-
-    const requestId = await requestIdOf(await ask({ tab: "Docs", terminalId: "t1" }));
-    expect((await endpointOf("t1")).status).toBe(404);
-    await answer({ requestId, result: ALLOWED });
-    const found = await endpointOf("t1");
-    expect(found.status).toBe(200);
-    expect(await found.json()).toEqual({ endpoint: "http://127.0.0.1:1/t/" });
-    expect((await endpointOf("t2")).status).toBe(404);
-    expect((await endpointOf("%E0%A4%A")).status).toBe(400);
   });
 
   test("says what is wrong with a malformed request", async () => {

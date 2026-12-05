@@ -52,7 +52,7 @@ export type PendingOpen = (
       url: string;
       incognito?: true;
       /**
-       * Browser control waits on the tab (`loxel --control`): its panel gets id `panelId`, chosen
+       * Browser control waits on the tab (`loxel --browser-use`): its panel gets id `panelId`, chosen
        * ahead so its page loads at once, before the panel exists when the open is queued.
        */
       control?: { panelId: string; intent: BrowserControlIntent };

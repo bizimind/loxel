@@ -208,7 +208,6 @@ describe("checkRequest: principals", () => {
     const json = { "Content-Type": "application/json" };
     expect(cli("POST", "/api/browser-control", json)).toBeNull();
     expect(cli("GET", "/api/browser-control/0b6e8c1e-41a3-4f0c-9d6c-1b0c6b4a2f10")).toBeNull();
-    expect(cli("GET", "/api/browser-control/terminal/t1")).toBeNull();
   });
 
   test("the CLI cannot answer a browser control request: a client could approve its own", () => {
@@ -216,8 +215,7 @@ describe("checkRequest: principals", () => {
     expect(cli("POST", "/api/browser-control/answer", json)).toBe(403);
     expect(cli("POST", "/api/browser-control/some-id", json)).toBe(403);
     expect(cli("GET", "/api/browser-control/a/b")).toBe(403);
-    expect(cli("GET", "/api/browser-control/terminal/t1/x")).toBe(403);
-    expect(cli("POST", "/api/browser-control/terminal/t1", json)).toBe(403);
+    expect(cli("GET", "/api/browser-control/terminal/t1")).toBe(403);
     expect(cli("GET", "/api/browser-control/")).toBe(403);
     const answer = request("POST", json, "/api/browser-control/answer");
     expect(status(answer)).toBeNull();

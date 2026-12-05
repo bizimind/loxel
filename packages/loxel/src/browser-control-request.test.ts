@@ -1,17 +1,11 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 
 import type { BrowserControlResult } from "./api/browser-control-model";
-import {
-  requestBrowserControl,
-  sendBrowserCommand,
-  terminalBrowserEndpoint,
-} from "./browser-control-request";
+import { pageCommandUrl } from "./api/browser-page-id";
+import { requestBrowserControl, sendBrowserCommand } from "./browser-control-request";
 
 const SERVER = "http://localhost";
-const ALLOWED: BrowserControlResult = {
-  status: "allowed",
-  endpoint: { http: "http://127.0.0.1:1/t/", ws: "ws://127.0.0.1:1/t/devtools/browser/b" },
-};
+const ALLOWED: BrowserControlResult = { status: "allowed", page: "lxp_1_abcdefghijklmnop" };
 
 describe("requestBrowserControl", () => {
   let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">> | null = null;
@@ -87,7 +81,7 @@ describe("requestBrowserControl", () => {
   });
 });
 
-describe("loxel browser requests", () => {
+describe("loxel browser-use requests", () => {
   let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">> | null = null;
 
   afterEach(() => {
@@ -112,37 +106,33 @@ describe("loxel browser requests", () => {
     return asked;
   }
 
-  test("finds the terminal's endpoint on the server, or none", async () => {
-    const asked = answer({ status: 200, body: { endpoint: "http://127.0.0.1:1/t/" } });
-    expect(await terminalBrowserEndpoint(SERVER, "t 1")).toBe("http://127.0.0.1:1/t/");
-    expect(asked[0]?.url).toBe(`GET ${SERVER}/api/browser-control/terminal/t%201`);
-    answer({ status: 404, body: { error: "This terminal controls no browser tab" } });
-    expect(await terminalBrowserEndpoint(SERVER, "t1")).toBeNull();
-  });
+  const PAGE = { port: 1, secret: "abcdefghijklmnop" };
 
-  test("posts the command to the endpoint and reads the reply", async () => {
+  test("posts the command to the page's address and reads the reply", async () => {
     const asked = answer({ status: 200, body: { output: "Clicked e1" } });
     const request = { command: "click" as const, args: ["e1"] };
-    expect(await sendBrowserCommand("http://127.0.0.1:1/t", request)).toEqual({
+    expect(await sendBrowserCommand(PAGE, request)).toEqual({
       status: "done",
       reply: { output: "Clicked e1" },
     });
-    expect(asked).toEqual([{ url: "POST http://127.0.0.1:1/t/loxel/command", body: request }]);
+    expect(pageCommandUrl(PAGE)).toBe("http://127.0.0.1:1/page/abcdefghijklmnop/command");
+    expect(asked).toEqual([{ url: `POST ${pageCommandUrl(PAGE)}`, body: request }]);
   });
 
-  test("a 400 is the command's error, and a 404 or a closed port an ended grant", async () => {
+  test("a 400 is the command's error, and a 404 or a closed port a page no longer controlled", async () => {
     const request = { command: "snapshot" as const, args: [] };
     answer({ status: 400, body: { error: "No tab to act on" } });
-    expect(await sendBrowserCommand("http://127.0.0.1:1/t/", request)).toEqual({
+    expect(await sendBrowserCommand(PAGE, request)).toEqual({
       status: "failed",
       message: "No tab to act on",
     });
     answer({ status: 404, body: { error: "Not found" } });
-    expect(await sendBrowserCommand("http://127.0.0.1:1/t/", request)).toEqual({ status: "ended" });
+    expect(await sendBrowserCommand(PAGE, request)).toEqual({ status: "ended" });
     answer(Object.assign(new TypeError("Unable to connect"), { code: "ECONNREFUSED" }));
-    expect(await sendBrowserCommand("http://127.0.0.1:1/t/", request)).toEqual({ status: "ended" });
-    await expect(sendBrowserCommand("ws://127.0.0.1:1/t/", request)).rejects.toThrow(
-      "must be the http:// endpoint",
+    expect(await sendBrowserCommand(PAGE, request)).toEqual({ status: "ended" });
+    answer(new TypeError("socket hang up"));
+    await expect(sendBrowserCommand(PAGE, request)).rejects.toThrow(
+      "Lost contact with Loxel's browser control",
     );
   });
 });
