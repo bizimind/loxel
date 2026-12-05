@@ -286,19 +286,25 @@ async function runOnPage(
 }
 
 /** A target that went away under a command is a tab that paused or closed: say what to do. */
-function explain(error: unknown): Error {
-  const message = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
+/** A command's failure, worded for the client: the only error text the endpoint sends back. */
+export class BrowserUseError extends Error {}
+
+function explain(error: unknown): BrowserUseError {
+  const message =
+    error instanceof Error ? (error.message.split("\n")[0] ?? "") : "The command failed";
   if (
     /Target page, context or browser has been closed|Target closed|has been closed/.test(message)
   ) {
-    return new Error(
+    return new BrowserUseError(
       "The tab paused or closed: if it went to another site, the user is asked about it in Loxel. Run `loxel browser tabs`.",
     );
   }
   if (/\b409\b|in use by another client/.test(message)) {
-    return new Error("Another program is connected to this tab's control. Close it first.");
+    return new BrowserUseError(
+      "Another program is connected to this tab's control. Close it first.",
+    );
   }
-  return new Error(message);
+  return new BrowserUseError(message);
 }
 
 /** Run a `loxel browser` command on the grant reached at `endpoint`. */

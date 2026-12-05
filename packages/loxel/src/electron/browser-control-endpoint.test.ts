@@ -26,7 +26,7 @@ function fakeGrant() {
     list: () => [{ id: "T1", title: "App", url: "http://localhost:5173/" }],
     connected: () => open,
     refused: () => refusals++,
-    command: (request) => Promise.resolve({ output: JSON.stringify(request) }),
+    command: (request) => Promise.resolve({ ok: true, reply: { output: JSON.stringify(request) } }),
     connect: (socket) => {
       open = true;
       return {

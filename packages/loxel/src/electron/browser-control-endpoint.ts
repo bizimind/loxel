@@ -11,6 +11,14 @@ import type { Duplex } from "node:stream";
 
 import { wsServer as WebSocketServer } from "playwright-core/lib/utilsBundle";
 
+import type { BrowserUseReply } from "../api/browser-use-model";
+
+/**
+ * How a `loxel browser` command ended: the reply, or the failure worded for the client (never a
+ * raw error, which could carry a stack or internal detail).
+ */
+export type BrowserUseOutcome = { ok: true; reply: BrowserUseReply } | { ok: false; error: string };
+
 /** What the endpoint needs from a grant. */
 export interface EndpointGrant {
   /** The id in the browser WebSocket's path. */
@@ -22,8 +30,8 @@ export interface EndpointGrant {
   connected: () => boolean;
   /** A second client was turned away. */
   refused: () => void;
-  /** Run a `loxel browser` command (the request body, unparsed); rejects with what to print. */
-  command: (request: unknown) => Promise<unknown>;
+  /** Run a `loxel browser` command (the request body, unparsed). */
+  command: (request: unknown) => Promise<BrowserUseOutcome>;
   /** Take a client connection: its messages and its end. */
   connect: (socket: { send: (data: string) => void; close: () => void }) => {
     message: (data: string) => void;
@@ -109,11 +117,9 @@ export async function startControlEndpoint(
     if (req.method === "POST" && route === "/loxel/command") {
       void readJson(req).then(async (body) => {
         if (body === undefined) return json(400, { error: "Expected a JSON command" });
-        try {
-          json(200, await grant.command(body));
-        } catch (error) {
-          json(400, { error: error instanceof Error ? error.message : String(error) });
-        }
+        const outcome = await grant.command(body);
+        if (outcome.ok) json(200, outcome.reply);
+        else json(400, { error: outcome.error });
       });
       return;
     }

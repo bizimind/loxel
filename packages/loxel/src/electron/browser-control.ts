@@ -16,7 +16,11 @@ import { type IpcMainEvent, type WebContents, app, safeStorage, session } from "
 import { BROWSER_CONTROL_ANSWER_MS, type BrowserControlResult } from "../api/browser-control-model";
 import { browserUseRequestSchema } from "../api/browser-use-model";
 import { onAppWindowMessage, handleAppWindowInvoke } from "./app-windows";
-import { type ControlEndpoint, startControlEndpoint } from "./browser-control-endpoint";
+import {
+  type BrowserUseOutcome,
+  type ControlEndpoint,
+  startControlEndpoint,
+} from "./browser-control-endpoint";
 import {
   type BrowserControlPrompt,
   type BrowserControlPromptAnswer,
@@ -29,7 +33,7 @@ import {
 import { ControlConnection, type ControlTab } from "./browser-control-session";
 import { BROWSER_PARTITION, isIncognitoSession } from "./browser-partition";
 import { isWebUrl, siteFromPage, siteLabel, urlInSites } from "./browser-site";
-import { closeBrowserUse, runBrowserUse } from "./browser-use";
+import { BrowserUseError, closeBrowserUse, runBrowserUse } from "./browser-use";
 import { dispatchingControlInput } from "./control-input";
 import {
   acquireDebugger,
@@ -683,14 +687,20 @@ function endpointGrant(grant: Grant) {
       grant.refusedConnection = true;
       sendGrantState(grant);
     },
-    command: async (value: unknown) => {
+    command: async (value: unknown): Promise<BrowserUseOutcome> => {
       const parsed = browserUseRequestSchema.safeParse(value);
-      if (!parsed.success) throw new Error("Unknown browser command");
+      if (!parsed.success) return { ok: false, error: "Unknown browser command" };
       if (parsed.data.command === "stop") {
         endGrant(grant);
-        return { output: "Stopped controlling the tabs" };
+        return { ok: true, reply: { output: "Stopped controlling the tabs" } };
       }
-      return runBrowserUse(grant.http, parsed.data);
+      try {
+        return { ok: true, reply: await runBrowserUse(grant.http, parsed.data) };
+      } catch (error) {
+        if (error instanceof BrowserUseError) return { ok: false, error: error.message };
+        console.warn("[browser-control] A browser command failed:", error);
+        return { ok: false, error: "The command failed" };
+      }
     },
     connect: (socket: { send: (data: string) => void; close: () => void }) => {
       if (grant.idle) clearTimeout(grant.idle);
