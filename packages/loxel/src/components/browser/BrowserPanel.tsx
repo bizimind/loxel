@@ -248,7 +248,11 @@ export function BrowserPanel({
   // A request in a tab the user isn't looking at also goes to the notification center.
   const controlPromptId = controlPrompt?.id;
   useEffect(() => {
-    if (!controlPrompt || (panelApiRef.current && document.hasFocus())) return;
+    if (!controlPrompt) return;
+    // Shown means the active tab of its group: browser panels render even as background tabs,
+    // so having a panel API only says the layout is on screen.
+    const shown = panelApiRef.current?.group.activePanel?.id === panelId;
+    if (shown && document.hasFocus()) return;
     notifyBrowserControlPrompt(server, panelId, worktreePath, pageUrl, controlPrompt);
     // Once per prompt: its id changes whenever what it asks changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps

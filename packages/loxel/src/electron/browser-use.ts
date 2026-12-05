@@ -285,9 +285,10 @@ async function runOnPage(
   }
 }
 
-/** A target that went away under a command is a tab that paused or closed: say what to do. */
 /** A command's failure, worded for the client: the only error text the endpoint sends back. */
 export class BrowserUseError extends Error {}
+
+/** A target that went away under a command is a tab that paused or closed: say what to do. */
 
 function explain(error: unknown): BrowserUseError {
   const message =

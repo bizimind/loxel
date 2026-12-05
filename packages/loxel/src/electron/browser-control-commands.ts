@@ -36,7 +36,6 @@ const PAGE_COMMANDS = new Set(
   [
     "Accessibility.disable enable getAXNodeAndAncestors getChildAXNodes getFullAXTree getPartialAXTree getRootAXNode queryAXTree",
     "Animation.disable enable getCurrentTime getPlaybackRate releaseAnimations resolveAnimation seekAnimations setPaused setPlaybackRate setTiming",
-    "Audits.checkContrast disable enable",
     "CSS.addRule createStyleSheet disable enable forcePseudoState getBackgroundColors getComputedStyleForNode getInlineStylesForNode getMatchedStylesForNode getMediaQueries getPlatformFontsForNode setEffectivePropertyValueForNode setKeyframeKey setMediaText setRuleSelector setStyleSheetText setStyleTexts startRuleUsageTracking stopRuleUsageTracking takeComputedStyleUpdates takeCoverageDelta trackComputedStyleUpdates",
     "Console.clearMessages disable enable",
     "DOM.collectClassNamesFromSubtree copyTo describeNode disable discardSearchResults enable focus getAttributes getBoxModel getContainerForNode getContentQuads getDocument getFileInfo getFlattenedDocument getFrameOwner getNodeForLocation getNodesForSubtreeByStyle getOuterHTML getQueryingDescendantsForContainer getRelayoutBoundary getSearchResults getTopLayerElements hideHighlight highlightNode highlightRect markUndoableState moveTo performSearch pushNodeByPathToFrontend pushNodesByBackendIdsToFrontend querySelector querySelectorAll redo removeAttribute removeNode requestChildNodes requestNode resolveNode scrollIntoViewIfNeeded setAttributeValue setAttributesAsText setInspectedNode setNodeName setNodeValue setOuterHTML undo",
@@ -51,7 +50,7 @@ const PAGE_COMMANDS = new Set(
     "LayerTree.compositingReasons disable enable loadSnapshot makeSnapshot profileSnapshot releaseSnapshot replaySnapshot snapshotCommandLog",
     "Log.clear disable enable startViolationsReport stopViolationsReport",
     "Overlay.disable enable getHighlightObjectForTest hideHighlight highlightNode highlightQuad highlightRect setInspectMode setPausedInDebuggerMessage setShowDebugBorders setShowFPSCounter setShowGridOverlays setShowLayoutShiftRegions setShowPaintRects setShowScrollBottleneckRects setShowViewportSizeOnResize",
-    "Page.addScriptToEvaluateOnNewDocument captureScreenshot createIsolatedWorld disable enable getAppManifest getFrameTree getLayoutMetrics getResourceTree handleJavaScriptDialog navigateToHistoryEntry printToPDF reload removeScriptToEvaluateOnNewDocument resetNavigationHistory screencastFrameAck setBypassCSP setDocumentContent setFontFamilies setFontSizes setInterceptFileChooserDialog setLifecycleEventsEnabled startScreencast stopLoading stopScreencast",
+    "Page.addScriptToEvaluateOnNewDocument captureScreenshot createIsolatedWorld disable enable getAppManifest getLayoutMetrics getResourceTree handleJavaScriptDialog navigateToHistoryEntry printToPDF reload removeScriptToEvaluateOnNewDocument resetNavigationHistory screencastFrameAck setBypassCSP setDocumentContent setFontFamilies setFontSizes setInterceptFileChooserDialog setLifecycleEventsEnabled startScreencast stopLoading stopScreencast",
     "Performance.disable enable getMetrics",
     "PerformanceTimeline.enable",
     "Profiler.disable enable getBestEffortCoverage setSamplingInterval start startPreciseCoverage stop stopPreciseCoverage takePreciseCoverage",
@@ -123,6 +122,14 @@ const STORAGE_ENABLE_COMMANDS = new Set([
   "Storage.getStorageKeyForFrame",
 ]);
 
+/** Page events naming a frame's URL, blanked for other sites' embedded frames. */
+const FRAME_URL_EVENTS = new Set([
+  "Page.frameNavigated",
+  "Page.navigatedWithinDocument",
+  "Page.frameRequestedNavigation",
+  "Page.frameScheduledNavigation",
+]);
+
 /** Commands reading a stylesheet's or script's text, given out only for those of the grant's sites. */
 const STYLE_SHEET_COMMANDS = new Set(["CSS.collectClassNames", "CSS.getStyleSheetText"]);
 const SCRIPT_COMMANDS = new Set(["Debugger.getScriptSource", "Debugger.searchInContent"]);
@@ -192,6 +199,55 @@ export class SessionLedger {
     return this.#scripts.has(id);
   }
 
+  /** The page's main frame, whose URL pausing already keeps on the grant's sites. */
+  #mainFrameId: string | null = null;
+
+  /**
+   * A frame event, with another site's URL blanked for frames other than the main one: an embedded
+   * frame's address can carry what the page itself may not read (its location is cross-origin).
+   */
+  #blankFrameEvent(method: string, params: Params): Params {
+    if (method === "Page.frameNavigated" && isObject(params.frame)) {
+      const frame = params.frame;
+      if (frame.parentId === undefined && typeof frame.id === "string")
+        this.#mainFrameId = frame.id;
+      return frame.parentId === undefined ? params : { ...params, frame: this.#blankFrame(frame) };
+    }
+    const frameId = stringParam(params, "frameId");
+    const url = stringParam(params, "url");
+    if (frameId === this.#mainFrameId || url === undefined || this.allowsUrl(url)) return params;
+    return { ...params, url: "about:blank" };
+  }
+
+  #blankFrame(frame: Params): Params {
+    const url = stringParam(frame, "url") ?? "";
+    if (this.allowsUrl(url)) return frame;
+    return {
+      ...frame,
+      url: "about:blank",
+      urlFragment: undefined,
+      securityOrigin: "null",
+      domainAndRegistry: "",
+    };
+  }
+
+  /** A `Page.getFrameTree` answer with other sites' embedded frames blanked. */
+  blankFrameTree(result: unknown): unknown {
+    if (!isObject(result) || !isObject(result.frameTree)) return result;
+    const walk = (node: Params, root: boolean): Params => {
+      const frame = isObject(node.frame) ? node.frame : {};
+      const children = Array.isArray(node.childFrames) ? node.childFrames : [];
+      return {
+        ...node,
+        frame: root ? frame : this.#blankFrame(frame),
+        childFrames: children.map((child: unknown) =>
+          isObject(child) ? walk(child, false) : child,
+        ),
+      };
+    };
+    return { ...result, frameTree: walk(result.frameTree, true) };
+  }
+
   /** A loaded stylesheet's or script's URL: empty for one the page made itself (inline, eval). */
   #allowsSource(url: string): boolean {
     return url === "" || this.allowsUrl(url);
@@ -243,6 +299,18 @@ export class SessionLedger {
         this.#scripts.add(id);
       return pass;
     }
+    if (method === "Log.entryAdded") {
+      // A network entry names another site's request, and its status, which the page can't read.
+      const entry = isObject(params.entry) ? params.entry : {};
+      const requestId = stringParam(entry, "networkRequestId");
+      const url = stringParam(entry, "url") ?? "";
+      const allowed =
+        (requestId === undefined || this.allowsRequest(requestId)) &&
+        (url === "" || this.allowsUrl(url));
+      return allowed ? pass : drop;
+    }
+    if (FRAME_URL_EVENTS.has(method))
+      return { events: [{ method, params: this.#blankFrameEvent(method, params) }], commands: [] };
     if (!method.startsWith("Network.")) return pass;
     const id = stringParam(params, "requestId");
     if (id === undefined) return pass;
@@ -394,11 +462,6 @@ export function decidePageCommand(
   if (RESOURCE_COMMANDS.has(method)) {
     return ledger.allowsUrl(stringParam(params, "url") ?? "") ? FORWARD : offGrant("This resource");
   }
-  if (method === "Audits.getEncodedResponse") {
-    return ledger.allowsRequest(stringParam(params, "requestId") ?? "")
-      ? FORWARD
-      : offGrant("This request");
-  }
   if (NETWORK_REQUEST_COMMANDS.has(method)) {
     return ledger.allowsRequest(stringParam(params, "requestId") ?? "")
       ? FORWARD
@@ -448,6 +511,8 @@ export function decidePageCommand(
     }
     case "Page.getNavigationHistory":
       return { action: "forward", result: filterHistory(ledger) };
+    case "Page.getFrameTree":
+      return { action: "forward", result: (result) => ledger.blankFrameTree(result) };
     case "Target.setAutoAttach":
       return params.flatten === true
         ? FORWARD

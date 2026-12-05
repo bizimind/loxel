@@ -6,15 +6,20 @@
  */
 import type { DockviewApi } from "dockview-react";
 
-import { type BrowserControlResult, browserControlResultSchema } from "@/api/browser-control-model";
+import {
+  type BrowserControlResult,
+  MAX_REFUSAL_MESSAGE,
+  browserControlResultSchema,
+} from "@/api/browser-control-model";
 import * as api from "@/api/client";
 import type { RunningTerminal } from "@/api/running-terminals-model";
 import type { ServerId } from "@/api/worktree-ref";
 import type { BrowserControlRequestData } from "@/api/ws-protocol";
 import { browserPanelParamsSchema } from "@/components/browser/BrowserPanel";
-import type {
-  BrowserControlOpenTab,
-  BrowserControlTerminal,
+import {
+  type BrowserControlOpenTab,
+  type BrowserControlTerminal,
+  MAX_TERMINAL_LABEL,
 } from "@/electron/browser-control-protocol";
 import { layoutWorktree } from "@/store/active-worktree";
 import {
@@ -47,9 +52,6 @@ import { newBrowserPanelId, openBrowserTab } from "./panel-creators";
 
 const log = frontendLog.child("ui");
 
-/** The largest label `browserControlTerminalSchema` takes. */
-const MAX_LABEL_LENGTH = 200;
-
 /**
  * The asking terminal as the prompt names it: by the title of this window's tab for terminal
  * `terminalId`, which the program in it can set, so it is a hint, not an identity.
@@ -59,15 +61,12 @@ function askingTerminal(terminalId: string | undefined): BrowserControlTerminal 
   const title = getCenterApi()?.getPanel(`terminal-${terminalId}`)?.title?.trim();
   return {
     id: terminalId,
-    label: title ? title.slice(0, MAX_LABEL_LENGTH) : UNKNOWN_TERMINAL_LABEL,
+    label: title ? title.slice(0, MAX_TERMINAL_LABEL) : UNKNOWN_TERMINAL_LABEL,
   };
 }
 
-/** The largest message `browserControlResultSchema` takes. */
-const MAX_MESSAGE_LENGTH = 500;
-
 function failed(message: string): BrowserControlResult {
-  return { status: "refused", reason: "failed", message: message.slice(0, MAX_MESSAGE_LENGTH) };
+  return { status: "refused", reason: "failed", message: message.slice(0, MAX_REFUSAL_MESSAGE) };
 }
 
 /** Tell `server` how its request `requestId` ended. */

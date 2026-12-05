@@ -11,7 +11,7 @@ import type { Duplex } from "node:stream";
 
 import { wsServer as WebSocketServer } from "playwright-core/lib/utilsBundle";
 
-import type { BrowserUseReply } from "../api/browser-use-model";
+import { BROWSER_USE_PATH, type BrowserUseReply } from "../api/browser-use-model";
 
 /**
  * How a `loxel browser` command ended: the reply, or the failure worded for the client (never a
@@ -114,7 +114,7 @@ export async function startControlEndpoint(
     if (!grant) return json(404, { error: "Not found" });
     const { token, path, inHeader } = parseRequest(req);
     const route = path.replace(/\/+$/, "");
-    if (req.method === "POST" && route === "/loxel/command") {
+    if (req.method === "POST" && route === `/${BROWSER_USE_PATH}`) {
       void readJson(req).then(async (body) => {
         if (body === undefined) return json(400, { error: "Expected a JSON command" });
         const outcome = await grant.command(body);

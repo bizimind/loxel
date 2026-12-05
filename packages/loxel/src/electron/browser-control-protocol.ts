@@ -6,11 +6,14 @@
  */
 import { z } from "zod";
 
+/** The longest terminal label a request carries. */
+export const MAX_TERMINAL_LABEL = 200;
+
 /** Who asks: the terminal (by `LOXEL_TERMINAL_ID`, unverified) and how the prompt names it. */
 export const browserControlTerminalSchema = z.object({
   id: z.string().min(1).max(100).optional(),
   /** The terminal's tab title, or a phrase for a program outside Loxel. */
-  label: z.string().min(1).max(200),
+  label: z.string().min(1).max(MAX_TERMINAL_LABEL),
 });
 export type BrowserControlTerminal = z.infer<typeof browserControlTerminalSchema>;
 

@@ -71,6 +71,65 @@ describe("decidePageCommand", () => {
     );
   });
 
+  test("keeps other sites' requests out of log entries, and their frames' addresses out of frame events", () => {
+    const l = ledger();
+    l.event("Network.requestWillBeSent", {
+      requestId: "own",
+      request: { url: "http://localhost:5173/api" },
+    });
+    l.event("Network.requestWillBeSent", {
+      requestId: "bank",
+      request: { url: "https://bank.test/me" },
+    });
+    const log = (entry: Record<string, unknown>) =>
+      l.event("Log.entryAdded", { entry }).events.length;
+    expect(
+      log({
+        source: "network",
+        networkRequestId: "own",
+        url: "http://localhost:5173/api",
+        text: "500",
+      }),
+    ).toBe(1);
+    expect(
+      log({
+        source: "network",
+        networkRequestId: "bank",
+        url: "https://bank.test/me",
+        text: "401",
+      }),
+    ).toBe(0);
+    expect(log({ source: "javascript", text: "hello" })).toBe(1);
+
+    l.event("Page.frameNavigated", { frame: { id: "main", url: "http://localhost:5173/" } });
+    const child = l.event("Page.frameNavigated", {
+      frame: {
+        id: "f",
+        parentId: "main",
+        url: "https://bank.test/inbox?token=x",
+        securityOrigin: "https://bank.test",
+      },
+    });
+    expect(child.events[0]?.params).toMatchObject({
+      frame: { url: "about:blank", securityOrigin: "null" },
+    });
+    const tree = decide("Page.getFrameTree", {}, l);
+    if (tree.action !== "forward" || !tree.result) throw new Error("expected a filter");
+    expect(
+      tree.result({
+        frameTree: {
+          frame: { id: "main", url: "http://localhost:5173/" },
+          childFrames: [{ frame: { id: "f", url: "https://bank.test/inbox?token=x" } }],
+        },
+      }),
+    ).toMatchObject({
+      frameTree: {
+        frame: { url: "http://localhost:5173/" },
+        childFrames: [{ frame: { url: "about:blank" } }],
+      },
+    });
+  });
+
   test("reads no local files", () => {
     expect(decide("DOM.setFileInputFiles", { files: ["/etc/hosts"] }).action).toBe("refuse");
     expect(

@@ -13,7 +13,11 @@ import path from "node:path";
 
 import { type IpcMainEvent, type WebContents, app, safeStorage, session } from "electron";
 
-import { BROWSER_CONTROL_ANSWER_MS, type BrowserControlResult } from "../api/browser-control-model";
+import {
+  BROWSER_CONTROL_ANSWER_MS,
+  type BrowserControlRefusal,
+  type BrowserControlResult,
+} from "../api/browser-control-model";
 import { browserUseRequestSchema } from "../api/browser-use-model";
 import { onAppWindowMessage, handleAppWindowInvoke } from "./app-windows";
 import {
@@ -104,6 +108,8 @@ interface ControlPrompt extends PanelPrompt {
 const grants = new Map<string, Grant>();
 /** Each controlled guest's grant. */
 const grantOfGuest = new Map<number, Grant>();
+/** Guests a grant is being made on, or that are joining one: one at a time per tab. */
+const claimed = new Set<number>();
 const listening = createListeningRenderers();
 let endpoint: Promise<ControlEndpoint> | null = null;
 
@@ -303,10 +309,11 @@ async function committedSite(guest: WebContents): Promise<string | null> {
   return siteFromPage(url, domain);
 }
 
-const refused = (
-  reason: "denied" | "timeout" | "held" | "failed",
-  message: string,
-): BrowserControlResult => ({ status: "refused", reason, message });
+const refused = (reason: BrowserControlRefusal, message: string): BrowserControlResult => ({
+  status: "refused",
+  reason,
+  message,
+});
 
 /** Whether the user always allows control on `site` here (never in an incognito tab). */
 const alwaysAllowed = (guest: WebContents, site: string) =>
@@ -320,9 +327,13 @@ async function askForGrant(host: WebContents, value: unknown): Promise<BrowserCo
   if (!guest) return refused("failed", "The tab is gone");
   const holder = grantOfGuest.get(guest.id);
   if (holder) return refused("held", `${holder.terminal.label} already controls this tab`);
-  if (!(await waitForWebPage(guest)))
-    return refused("failed", "The tab has no web page to control");
+  if (claimed.has(guest.id)) return refused("held", "Another terminal is asking for this tab");
+  // Claimed before the first wait, so two requests for one tab can't both end in a grant.
+  claimed.add(guest.id);
   try {
+    if (!(await waitForWebPage(guest))) {
+      return refused("failed", "The tab has no web page to control");
+    }
     await holdForControl(guest);
     const site = await committedSite(guest);
     if (!site) return refused("failed", "The tab has no web page to control");
@@ -332,6 +343,7 @@ async function askForGrant(host: WebContents, value: unknown): Promise<BrowserCo
     return refused("failed", "Loxel could not attach to the tab");
   } finally {
     releaseUnjoined(guest);
+    claimed.delete(guest.id);
   }
 }
 
@@ -411,11 +423,30 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
   };
   guest.on("did-start-navigation", onNavigationStart);
   guest.on("did-redirect-navigation", onNavigationStart);
+  // A navigation that pauses the tab may never commit: it became a download, failed, or was
+  // stopped. The tab then still shows its page, or an error page that holds no site's data.
+  const onLoadStopped = () => {
+    if (tab?.paused && onGrant(guest, grant.sites)) resume(grant, tab);
+  };
+  const onLoadFailed = (
+    _event: unknown,
+    _code: number,
+    _description: string,
+    _url: string,
+    isMainFrame: boolean,
+  ) => {
+    if (!isMainFrame || !tab?.paused) return;
+    if (guest.mainFrame.origin === "null" || onGrant(guest, grant.sites)) resume(grant, tab);
+  };
   guest.on("did-navigate", onNavigated);
+  guest.on("did-stop-loading", onLoadStopped);
+  guest.on("did-fail-load", onLoadFailed);
   const dropNavigationListeners = () => {
     guest.off("did-start-navigation", onNavigationStart);
     guest.off("did-redirect-navigation", onNavigationStart);
     guest.off("did-navigate", onNavigated);
+    guest.off("did-stop-loading", onLoadStopped);
+    guest.off("did-fail-load", onLoadFailed);
   };
 
   let targetId: string | undefined;
@@ -470,6 +501,10 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
   guest.debugger.on("detach", onDetach);
   guest.once("destroyed", onGone);
 
+  if (grantOfGuest.has(guest.id)) {
+    tab.release();
+    throw new Error("Another grant took the tab");
+  }
   grant.tabs.set(guest.id, tab);
   grantOfGuest.set(guest.id, grant);
   // The page may already be off the grant: a redirect or a navigation while the bar asked.
@@ -488,7 +523,7 @@ function leaveTab(grant: Grant, tab: Tab): void {
   if (grant.tabs.get(tab.guest.id) !== tab) return;
   tab.release();
   grant.tabs.delete(tab.guest.id);
-  grantOfGuest.delete(tab.guest.id);
+  if (grantOfGuest.get(tab.guest.id) === grant) grantOfGuest.delete(tab.guest.id);
   grant.connection?.tabGone(tab.targetId);
   if (!tab.guest.isDestroyed()) {
     releaseDebugger(tab.guest, "control");
@@ -588,9 +623,10 @@ async function admitTab(
   timeoutMs: number | null,
 ): Promise<Tab | null> {
   const open = () => grants.has(grant.token) && !guest.isDestroyed() && !grantOfGuest.has(guest.id);
-  if (!open()) return null;
-  if (webPage && !(await waitForWebPage(guest))) return null;
+  if (!open() || claimed.has(guest.id)) return null;
+  claimed.add(guest.id);
   try {
+    if (webPage && !(await waitForWebPage(guest))) return null;
     await holdForControl(guest);
     if (webPage && !urlInSites(guest.getURL(), grant.sites)) {
       const site = await committedSite(guest);
@@ -614,6 +650,7 @@ async function admitTab(
     return open() ? await joinTab(grant, guest, host) : null;
   } finally {
     releaseUnjoined(guest);
+    claimed.delete(guest.id);
   }
 }
 

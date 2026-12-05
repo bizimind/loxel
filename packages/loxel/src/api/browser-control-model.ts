@@ -24,13 +24,16 @@ export type BrowserControlEndpoint = z.infer<typeof browserControlEndpointSchema
 export const browserControlRefusalSchema = z.enum(["denied", "timeout", "held", "failed"]);
 export type BrowserControlRefusal = z.infer<typeof browserControlRefusalSchema>;
 
+/** The longest refusal message a result carries. */
+export const MAX_REFUSAL_MESSAGE = 500;
+
 /** How a request ended, as the window reports it and the CLI reads it. */
 export const browserControlResultSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("allowed"), endpoint: browserControlEndpointSchema }),
   z.object({
     status: z.literal("refused"),
     reason: browserControlRefusalSchema,
-    message: z.string().max(500),
+    message: z.string().max(MAX_REFUSAL_MESSAGE),
   }),
 ]);
 export type BrowserControlResult = z.infer<typeof browserControlResultSchema>;
