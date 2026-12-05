@@ -119,6 +119,33 @@ describe("decidePageCommand", () => {
       reason: "scriptInitiated",
     });
     expect(going.events[0]?.params).toMatchObject({ url: "about:blank" });
+    expect(
+      l.event("Page.downloadWillBegin", {
+        frameId: "main",
+        guid: "g",
+        url: "https://x.test/f",
+        suggestedFilename: "f",
+      }).events,
+    ).toEqual([]);
+    expect(
+      l.event("Page.backForwardCacheNotUsed", {
+        loaderId: "l",
+        frameId: "main",
+        notRestoredExplanations: [],
+      }).events,
+    ).toEqual([]);
+    expect(
+      l.event("Network.webTransportCreated", { transportId: "t", url: "https://bank.test/wt" })
+        .events,
+    ).toEqual([]);
+    expect(
+      l.event("Network.webTransportCreated", { transportId: "u", url: "https://localhost/wt" })
+        .events,
+    ).toEqual([]);
+    expect(
+      l.event("Network.webTransportCreated", { transportId: "v", url: "http://localhost:4433/wt" })
+        .events,
+    ).toHaveLength(1);
     const tree = decide("Page.getFrameTree", {}, l);
     if (tree.action !== "forward" || !tree.result) throw new Error("expected a filter");
     expect(

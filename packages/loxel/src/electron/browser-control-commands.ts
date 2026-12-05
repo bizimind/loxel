@@ -122,14 +122,26 @@ const STORAGE_ENABLE_COMMANDS = new Set([
   "Storage.getStorageKeyForFrame",
 ]);
 
-/** Page events naming a frame's URL, blanked for other sites' embedded frames. */
+/**
+ * Page events naming a frame's URL or where a navigation goes, blanked when it is another site's
+ * (an embedded frame's, or a destination that is about to pause the tab).
+ */
 const FRAME_URL_EVENTS = new Set([
   "Page.frameNavigated",
   "Page.navigatedWithinDocument",
   "Page.frameRequestedNavigation",
   "Page.frameScheduledNavigation",
   "Page.frameStartedNavigating",
+]);
+
+/**
+ * Page events never relayed: downloads go through Loxel's own handling (clients get no download
+ * events), and the back/forward cache report lists every frame's URL.
+ */
+const DROPPED_EVENTS = new Set([
   "Page.downloadWillBegin",
+  "Page.downloadProgress",
+  "Page.backForwardCacheNotUsed",
 ]);
 
 /** Commands reading a stylesheet's or script's text, given out only for those of the grant's sites. */
@@ -319,6 +331,11 @@ export class SessionLedger {
         (requestId === undefined || this.allowsRequest(requestId)) &&
         (url === "" || this.allowsUrl(url));
       return allowed ? pass : drop;
+    }
+    if (DROPPED_EVENTS.has(method)) return drop;
+    if (method === "Network.webTransportCreated") {
+      // Named by `transportId`, not `requestId`, and nothing later names its URL.
+      return this.allowsUrl(stringParam(params, "url") ?? "") ? pass : drop;
     }
     if (FRAME_URL_EVENTS.has(method))
       return { events: [{ method, params: this.#blankFrameEvent(method, params) }], commands: [] };
