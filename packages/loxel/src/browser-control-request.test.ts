@@ -5,7 +5,7 @@ import { pageCommandUrl } from "./api/browser-page-id";
 import { requestBrowserControl, sendBrowserCommand } from "./browser-control-request";
 
 const SERVER = "http://localhost";
-const ALLOWED: BrowserControlResult = { status: "allowed", page: "lxp_1_abcdefghijklmnop" };
+const ALLOWED: BrowserControlResult = { status: "allowed", page: "lxp_1_cccccccccccccccccccccccc" };
 
 describe("requestBrowserControl", () => {
   let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">> | null = null;

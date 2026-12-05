@@ -13,6 +13,7 @@ import type { Duplex } from "node:stream";
 
 import { wsServer as WebSocketServer } from "playwright-core/lib/utilsBundle";
 
+import { PAGE_COMMAND_PATH, pagePath, parsePagePath } from "../api/browser-page-id";
 import type { BrowserUseReply } from "../api/browser-use-model";
 
 /**
@@ -98,12 +99,12 @@ function parseRequest(req: IncomingMessage): {
   const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
   const auth = req.headers.authorization;
   const bearer = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  const prefixed = /^\/page\/([^/]+)(\/.*)?$/.exec(pathname);
+  const prefixed = parsePagePath(pathname);
   if (bearer) {
-    const path = prefixed?.[1] === bearer ? (prefixed[2] ?? "/") : pathname;
+    const path = prefixed?.secret === bearer ? prefixed.rest : pathname;
     return { secret: bearer, path, inHeader: true };
   }
-  return { secret: prefixed?.[1] ?? null, path: prefixed?.[2] ?? "/", inHeader: false };
+  return { secret: prefixed?.secret ?? null, path: prefixed?.rest ?? "/", inHeader: false };
 }
 
 /** Only loopback names reach the endpoint (a page on another name that resolves here can't). */
@@ -126,9 +127,9 @@ export async function startControlEndpoint(
   };
 
   const urlsFor = (secret: string, page: EndpointPage): PageUrls => ({
-    http: `http://127.0.0.1:${port}/page/${secret}/`,
-    ws: `ws://127.0.0.1:${port}/page/${secret}/devtools/browser/${page.browserId}`,
-    pageWs: `ws://127.0.0.1:${port}/page/${secret}/devtools/page/${page.browserId}`,
+    http: `http://127.0.0.1:${port}${pagePath(secret)}`,
+    ws: `ws://127.0.0.1:${port}${pagePath(secret, `devtools/browser/${page.browserId}`)}`,
+    pageWs: `ws://127.0.0.1:${port}${pagePath(secret, `devtools/page/${page.browserId}`)}`,
   });
 
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -140,7 +141,7 @@ export async function startControlEndpoint(
     if (!page) return json(404, { error: "Not found" });
     const { secret, path, inHeader } = parseRequest(req);
     const route = path.replace(/\/+$/, "");
-    if (req.method === "POST" && route === "/command") {
+    if (req.method === "POST" && route === `/${PAGE_COMMAND_PATH}`) {
       void readJson(req).then(async (body) => {
         if (body === undefined) return json(400, { error: "Expected a JSON command" });
         const outcome = await page.command(body);

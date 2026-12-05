@@ -377,7 +377,7 @@ describe("planOpens", () => {
 });
 
 describe("parseBrowserUseArgs", () => {
-  const ADDRESS = { port: 51_234, secret: "abcdefghijklmnop" };
+  const ADDRESS = { port: 51_234, secret: "cccccccccccccccccccccccc" };
   const ID = formatPageId(ADDRESS);
   const PAGE = { id: ID, ...ADDRESS };
 

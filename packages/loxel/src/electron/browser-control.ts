@@ -1,7 +1,8 @@
 /**
  * Browser control: a terminal, with the user's approval, controls browser panel tabs through a
- * standard CDP endpoint (`browser-control-endpoint.ts`). A grant is a secret token, a set of tabs
- * and a set of approved sites, and belongs to the terminal that asked. This module asks the user
+ * standard CDP endpoint (`browser-control-endpoint.ts`). A grant is a set of tabs and a set of
+ * approved sites, and belongs to the terminal that asked; each tab has its own secret, carried by
+ * its page id (`api/browser-page-id.ts`). This module asks the user
  * (a bar in the tab, through the shared permission prompts), keeps the grants, pauses a tab that
  * navigates to a site its grant doesn't cover, joins tabs a controlled page or its client opens,
  * tells the window what each tab's indicator shows, and keeps the sites the user always allows,
@@ -18,7 +19,7 @@ import {
   type BrowserControlRefusal,
   type BrowserControlResult,
 } from "../api/browser-control-model";
-import { formatPageId } from "../api/browser-page-id";
+import { PAGE_SECRET_BYTES, formatPageId } from "../api/browser-page-id";
 import {
   type BrowserUseReply,
   type BrowserUseRequest,
@@ -509,7 +510,7 @@ async function joinTab(
     if (tab) leaveTab(grant, tab);
   };
 
-  const secret = randomBytes(18).toString("base64url");
+  const secret = randomBytes(PAGE_SECRET_BYTES).toString("base64url");
   tab = {
     targetId: id,
     guest,

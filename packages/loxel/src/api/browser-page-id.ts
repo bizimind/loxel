@@ -7,7 +7,24 @@
  */
 
 const PREFIX = "lxp_";
-const SECRET = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** A page secret's random bytes, and its length as base64url, which the generator and parser share. */
+export const PAGE_SECRET_BYTES = 18;
+const SECRET = new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((PAGE_SECRET_BYTES * 4) / 3)}}$`);
+
+/** The endpoint path under which a page's URLs live: `/page/<secret>/<rest>`. */
+export function pagePath(secret: string, rest = ""): string {
+  return `/page/${secret}/${rest}`;
+}
+
+/** The secret and the rest of a path under `/page/<secret>/`, or null for any other path. */
+export function parsePagePath(pathname: string): { secret: string; rest: string } | null {
+  const match = /^\/page\/([^/]+)(\/.*)?$/.exec(pathname);
+  return match?.[1] ? { secret: match[1], rest: match[2] ?? "/" } : null;
+}
+
+/** The path, under a page's, that takes `loxel browser-use` commands. */
+export const PAGE_COMMAND_PATH = "command";
 
 export interface PageAddress {
   port: number;
@@ -32,5 +49,5 @@ export function parsePageId(id: string): PageAddress | null {
 
 /** Where a page's `loxel browser-use` commands go. */
 export function pageCommandUrl({ port, secret }: PageAddress): string {
-  return `http://127.0.0.1:${port}/page/${secret}/command`;
+  return `http://127.0.0.1:${port}${pagePath(secret, PAGE_COMMAND_PATH)}`;
 }
