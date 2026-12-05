@@ -52,6 +52,7 @@ export function stubElectronAPI(overrides: Partial<ElectronAPI> = {}): ElectronA
     dismissBrowserControlNotice: () => {},
     browserControlTabOpened: () => {},
     browserControlTerminalEnded: () => {},
+    browserControlLiveTerminals: () => {},
     getBrowserControlSites: () => Promise.resolve([]),
     revokeBrowserControlSite: () => {},
     quitEndingTerminals: () => {},

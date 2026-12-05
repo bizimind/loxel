@@ -9,7 +9,7 @@
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { type WebSocket, WebSocketServer } from "ws";
+import { wsServer as WebSocketServer } from "playwright-core/lib/utilsBundle";
 
 /** What the endpoint needs from a grant. */
 export interface EndpointGrant {
@@ -22,6 +22,8 @@ export interface EndpointGrant {
   connected: () => boolean;
   /** A second client was turned away. */
   refused: () => void;
+  /** Run a `loxel browser` command (the request body, unparsed); rejects with what to print. */
+  command: (request: unknown) => Promise<unknown>;
   /** Take a client connection: its messages and its end. */
   connect: (socket: { send: (data: string) => void; close: () => void }) => {
     message: (data: string) => void;
@@ -37,6 +39,25 @@ export interface ControlEndpoint {
 }
 
 const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+const MAX_COMMAND_BYTES = 1024 * 1024;
+
+/** A request's body as JSON, or undefined if it is too large or not JSON. */
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    size += buffer.length;
+    if (size > MAX_COMMAND_BYTES) return undefined;
+    chunks.push(buffer);
+  }
+  try {
+    const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The token a request carries, from its `Authorization: Bearer` header or else its path prefix,
@@ -82,9 +103,21 @@ export async function startControlEndpoint(
       res.writeHead(status, { "Content-Type": "application/json; charset=UTF-8" });
       res.end(JSON.stringify(body));
     };
-    if (!grant || req.method !== "GET") return json(404, { error: "Not found" });
+    if (!grant) return json(404, { error: "Not found" });
     const { token, path, inHeader } = parseRequest(req);
     const route = path.replace(/\/+$/, "");
+    if (req.method === "POST" && route === "/loxel/command") {
+      void readJson(req).then(async (body) => {
+        if (body === undefined) return json(400, { error: "Expected a JSON command" });
+        try {
+          json(200, await grant.command(body));
+        } catch (error) {
+          json(400, { error: error instanceof Error ? error.message : String(error) });
+        }
+      });
+      return;
+    }
+    if (req.method !== "GET") return json(404, { error: "Not found" });
     if (route === "/json/version") {
       const ws = inHeader
         ? `ws://127.0.0.1:${port}/devtools/browser/${grant.browserId}`
@@ -129,7 +162,7 @@ export async function startControlEndpoint(
       );
       return;
     }
-    sockets.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+    sockets.handleUpgrade(req, socket, head, (ws) => {
       const client = grant.connect({
         send: (data) => {
           if (ws.readyState === ws.OPEN) ws.send(data);

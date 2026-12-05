@@ -15,19 +15,28 @@ loxel --incognito http://localhost:5173          # a signed-out tab, its data in
 
 ## Controlling a tab
 
-To test a web app yourself (click through it, read the console, take screenshots), ask for control of a tab and drive it with any Chrome DevTools Protocol (CDP) tool. The user approves each tab and site in a bar on the tab, and your tool acts with their logins on that site.
+To test a web app yourself (click through it, fill forms, read the console, take screenshots), ask for control of a tab and drive it with `loxel browser`. The user approves each tab and site in a bar on the tab, and you act with their logins on that site.
 
 ```sh
-endpoint=$(loxel --control http://localhost:5173)   # waits for the user's answer
-playwright-cli attach --cdp="$endpoint"
+loxel browser open http://localhost:5173   # asks the user; waits for the answer
+loxel browser snapshot                     # the page as an accessibility tree, refs like [ref=e12]
+loxel browser click e12
+loxel browser fill e15 "user@example.com"
+loxel browser press Enter
+loxel browser screenshot                   # prints the PNG's path
+loxel browser console                      # console messages since the last call
+loxel browser stop                         # done
 ```
 
-- `loxel --control <url>` opens the page in a new tab and waits until the user answers. On Allow, it prints the endpoint (`http://127.0.0.1:<port>/<token>/`) alone on stdout and exits 0. On Deny, or after 5 minutes with no answer, it prints `loxel: <reason>` and exits 1: tell the user what you wanted to test and don't retry unless they ask.
-- `loxel --control --tab <tab>` asks for a tab that is already open, matched by its title or URL. `--ws` prints the WebSocket form (`ws://...`) for tools that need it, such as Puppeteer before 25.13.
-- Pass the endpoint to the tool: Playwright MCP `--cdp-endpoint`, Playwright CLI `attach --cdp=`, chrome-devtools-mcp `--browserUrl`, agent-browser `--cdp`, `chromium.connectOverCDP()`, or `puppeteer.connect({ browserURL })`. MCP servers read it only at startup, so pass it when starting one.
-- The tool sees an ordinary browser whose only tabs are the ones you control. New pages you open (`newPage()`, `Target.createTarget`) open as Loxel tabs; one on another site waits for the user to allow it. Closing a page closes the Loxel tab. Don't create browser contexts: they're refused.
-- Control covers the approved sites (a site is a domain with its subdomains, on one scheme; `localhost` covers every port). If the tab navigates to another site, the page detaches from your tool until the user allows that site; it then comes back as a new page.
-- Commands that reach beyond the tab are refused with an error naming Loxel: other sites' cookies and storage, browser-wide settings, permissions and download folders, and frames from other sites inside the page. Requests to other sites don't show up in network events.
-- Page dialogs (`alert`, `confirm`, `prompt`) wait for the user, not your tool: avoid triggering them, or ask the user to answer.
-- One tool connection at a time: a second one is refused while the first is open. Reconnecting after a disconnect works. Control ends when your terminal ends, the user presses Stop, the tab closes, or no tool has been connected for 10 minutes; ask again with `loxel --control --tab <tab>`.
-- The endpoint is a secret: keep it out of logs, commits and files.
+- `loxel browser open <url>` opens the page in a new tab and waits until the user answers. On Deny, or after 5 minutes with no answer, it prints `loxel: <reason>` and exits 1: tell the user what you wanted to test and don't retry unless they ask. `--tab <tab>` asks for a tab that is already open, matched by its title or URL.
+- Take a `snapshot` before acting and again after anything that changes the page: refs come from the latest snapshot. Other commands: `dblclick`, `hover`, `select <ref> <value>...`, `check`, `uncheck`, `type <text>`, `goto <url>`, `back`, `forward`, `reload`, `wait <text | seconds>`, `eval <expression>`, `network`, `tabs`, `tab <index>`, `new-tab [<url>]`, `close-tab`. `loxel browser` alone lists them.
+- Control covers the approved sites (a site is a domain with its subdomains, on one scheme; `localhost` covers every port). If the tab goes to another site, a command says it paused while the user is asked; run `loxel browser tabs` after they allow it.
+- Control ends when your terminal ends, the user presses Stop, the tab closes, or nothing used it for 10 minutes. Then `open` again.
+- Page dialogs (`alert`, `confirm`, `prompt`) wait for the user, and file uploads aren't supported: ask the user for those steps.
+
+### With another CDP tool
+
+`loxel --control <url>` asks the same way, but prints a Chrome DevTools Protocol endpoint (`http://127.0.0.1:<port>/<token>/`) instead, for a tool of your own: Playwright CLI `attach --cdp=`, Playwright MCP `--cdp-endpoint`, chrome-devtools-mcp `--browserUrl`, agent-browser `--cdp`, `chromium.connectOverCDP()`, or `puppeteer.connect({ browserURL })`. `--ws` prints the WebSocket form for tools that need it, such as Puppeteer before 25.13.
+
+- The tool sees an ordinary browser whose only tabs are the ones you control. New pages open as Loxel tabs (one on another site waits for the user); closing a page closes the tab. Browser contexts, other sites' cookies, storage and frames, and browser-wide settings are refused with an error naming Loxel. A tab that goes to another site detaches from the tool and comes back as a new page once allowed.
+- One connection at a time: a second one, or `loxel browser` while a tool is connected, is refused. The endpoint is a secret: keep it out of logs, commits and files.

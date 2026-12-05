@@ -179,6 +179,8 @@ export const BROWSER_CONTROL_CLOSE_TAB = "browser-control:close-tab";
 export const BROWSER_CONTROL_TAB_OPENED = "browser-control:tab-opened";
 /** Renderer → main: a terminal ended, and the grants it holds with it. */
 export const BROWSER_CONTROL_TERMINAL_ENDED = "browser-control:terminal-ended";
+/** Renderer → main: the server's live terminal ids; grants of any other terminal end. */
+export const BROWSER_CONTROL_LIVE_TERMINALS = "browser-control:live-terminals";
 /** Renderer → main (invoke): the sites control is always allowed on, for Settings. */
 export const BROWSER_CONTROL_SITES_GET = "browser-control:sites-get";
 /** Renderer → main: stop always allowing control on a site. */

@@ -5,7 +5,7 @@
  * few answers are cut down to them. Browser-level commands (no session) are the endpoint's own
  * (`browser-control-endpoint.ts`). See docs/BROWSER_CONTROL_SPEC.md#commands.
  */
-import { cookieDomainInSites, siteOf } from "./browser-site";
+import { cookieDomainInSites, urlInSites } from "./browser-site";
 
 type Params = Record<string, unknown>;
 
@@ -36,22 +36,22 @@ const PAGE_COMMANDS = new Set(
   [
     "Accessibility.disable enable getAXNodeAndAncestors getChildAXNodes getFullAXTree getPartialAXTree getRootAXNode queryAXTree",
     "Animation.disable enable getCurrentTime getPlaybackRate releaseAnimations resolveAnimation seekAnimations setPaused setPlaybackRate setTiming",
-    "Audits.checkContrast disable enable getEncodedResponse",
-    "CSS.addRule collectClassNames createStyleSheet disable enable forcePseudoState getBackgroundColors getComputedStyleForNode getInlineStylesForNode getMatchedStylesForNode getMediaQueries getPlatformFontsForNode getStyleSheetText setEffectivePropertyValueForNode setKeyframeKey setMediaText setRuleSelector setStyleSheetText setStyleTexts startRuleUsageTracking stopRuleUsageTracking takeComputedStyleUpdates takeCoverageDelta trackComputedStyleUpdates",
+    "Audits.checkContrast disable enable",
+    "CSS.addRule createStyleSheet disable enable forcePseudoState getBackgroundColors getComputedStyleForNode getInlineStylesForNode getMatchedStylesForNode getMediaQueries getPlatformFontsForNode setEffectivePropertyValueForNode setKeyframeKey setMediaText setRuleSelector setStyleSheetText setStyleTexts startRuleUsageTracking stopRuleUsageTracking takeComputedStyleUpdates takeCoverageDelta trackComputedStyleUpdates",
     "Console.clearMessages disable enable",
-    "DOM.collectClassNamesFromSubtree copyTo describeNode disable discardSearchResults enable focus getAttributes getBoxModel getContainerForNode getContentQuads getDocument getFileInfo getFlattenedDocument getFrameOwner getNodeForLocation getNodesForSubtreeByStyle getOuterHTML getQueryingDescendantsForContainer getRelayoutBoundary getSearchResults getTopLayerElements hideHighlight highlightNode highlightRect markUndoableState moveTo performSearch pushNodeByPathToFrontend pushNodesByBackendIdsToFrontend querySelector querySelectorAll redo removeAttribute removeNode requestChildNodes requestNode resolveNode scrollIntoViewIfNeeded setAttributeValue setAttributesAsText setFileInputFiles setInspectedNode setNodeName setNodeValue setOuterHTML undo",
+    "DOM.collectClassNamesFromSubtree copyTo describeNode disable discardSearchResults enable focus getAttributes getBoxModel getContainerForNode getContentQuads getDocument getFileInfo getFlattenedDocument getFrameOwner getNodeForLocation getNodesForSubtreeByStyle getOuterHTML getQueryingDescendantsForContainer getRelayoutBoundary getSearchResults getTopLayerElements hideHighlight highlightNode highlightRect markUndoableState moveTo performSearch pushNodeByPathToFrontend pushNodesByBackendIdsToFrontend querySelector querySelectorAll redo removeAttribute removeNode requestChildNodes requestNode resolveNode scrollIntoViewIfNeeded setAttributeValue setAttributesAsText setInspectedNode setNodeName setNodeValue setOuterHTML undo",
     "DOMDebugger.getEventListeners removeDOMBreakpoint removeEventListenerBreakpoint removeXHRBreakpoint setDOMBreakpoint setEventListenerBreakpoint setXHRBreakpoint",
     "DOMSnapshot.captureSnapshot disable enable getSnapshot",
-    "Debugger.continueToLocation disable enable evaluateOnCallFrame getPossibleBreakpoints getScriptSource pause removeBreakpoint restartFrame resume searchInContent setAsyncCallStackDepth setBlackboxPatterns setBlackboxedRanges setBreakpoint setBreakpointByUrl setBreakpointOnFunctionCall setBreakpointsActive setInstrumentationBreakpoint setPauseOnExceptions setReturnValue setScriptSource setSkipAllPauses setVariableValue stepInto stepOut stepOver",
+    "Debugger.continueToLocation disable enable evaluateOnCallFrame getPossibleBreakpoints pause removeBreakpoint restartFrame resume setAsyncCallStackDepth setBlackboxPatterns setBlackboxedRanges setBreakpoint setBreakpointByUrl setBreakpointOnFunctionCall setBreakpointsActive setInstrumentationBreakpoint setPauseOnExceptions setReturnValue setScriptSource setSkipAllPauses setVariableValue stepInto stepOut stepOver",
     "Emulation.clearDeviceMetricsOverride clearGeolocationOverride clearIdleOverride resetPageScaleFactor setAutoDarkModeOverride setAutomationOverride setCPUThrottlingRate setDefaultBackgroundColorOverride setDeviceMetricsOverride setDocumentCookieDisabled setEmitTouchEventsForMouse setEmulatedMedia setEmulatedVisionDeficiency setFocusEmulationEnabled setGeolocationOverride setHardwareConcurrencyOverride setIdleOverride setLocaleOverride setPageScaleFactor setScriptExecutionDisabled setScrollbarsHidden setTimezoneOverride setTouchEmulationEnabled setUserAgentOverride",
     "HeapProfiler.addInspectedHeapObject collectGarbage disable enable getHeapObjectId getObjectByHeapObjectId getSamplingProfile startSampling startTrackingHeapObjects stopSampling stopTrackingHeapObjects takeHeapSnapshot",
     "IO.close read resolveBlob",
-    "Input.dispatchDragEvent dispatchKeyEvent dispatchMouseEvent dispatchTouchEvent emulateTouchFromMouseEvent imeSetComposition insertText setInterceptDrags synthesizePinchGesture synthesizeScrollGesture synthesizeTapGesture",
+    "Input.dispatchKeyEvent dispatchMouseEvent dispatchTouchEvent emulateTouchFromMouseEvent imeSetComposition insertText setInterceptDrags synthesizePinchGesture synthesizeScrollGesture synthesizeTapGesture",
     "Inspector.disable enable",
     "LayerTree.compositingReasons disable enable loadSnapshot makeSnapshot profileSnapshot releaseSnapshot replaySnapshot snapshotCommandLog",
     "Log.clear disable enable startViolationsReport stopViolationsReport",
     "Overlay.disable enable getHighlightObjectForTest hideHighlight highlightNode highlightQuad highlightRect setInspectMode setPausedInDebuggerMessage setShowDebugBorders setShowFPSCounter setShowGridOverlays setShowLayoutShiftRegions setShowPaintRects setShowScrollBottleneckRects setShowViewportSizeOnResize",
-    "Page.addScriptToEvaluateOnNewDocument captureScreenshot createIsolatedWorld disable enable getAppManifest getFrameTree getLayoutMetrics getResourceContent getResourceTree handleJavaScriptDialog navigateToHistoryEntry printToPDF reload removeScriptToEvaluateOnNewDocument resetNavigationHistory screencastFrameAck searchInResource setBypassCSP setDocumentContent setFontFamilies setFontSizes setInterceptFileChooserDialog setLifecycleEventsEnabled startScreencast stopLoading stopScreencast",
+    "Page.addScriptToEvaluateOnNewDocument captureScreenshot createIsolatedWorld disable enable getAppManifest getFrameTree getLayoutMetrics getResourceTree handleJavaScriptDialog navigateToHistoryEntry printToPDF reload removeScriptToEvaluateOnNewDocument resetNavigationHistory screencastFrameAck setBypassCSP setDocumentContent setFontFamilies setFontSizes setInterceptFileChooserDialog setLifecycleEventsEnabled startScreencast stopLoading stopScreencast",
     "Performance.disable enable getMetrics",
     "PerformanceTimeline.enable",
     "Profiler.disable enable getBestEffortCoverage setSamplingInterval start startPreciseCoverage stop stopPreciseCoverage takePreciseCoverage",
@@ -123,6 +123,12 @@ const STORAGE_ENABLE_COMMANDS = new Set([
   "Storage.getStorageKeyForFrame",
 ]);
 
+/** Commands reading a stylesheet's or script's text, given out only for those of the grant's sites. */
+const STYLE_SHEET_COMMANDS = new Set(["CSS.collectClassNames", "CSS.getStyleSheetText"]);
+const SCRIPT_COMMANDS = new Set(["Debugger.getScriptSource", "Debugger.searchInContent"]);
+/** Commands reading a resource the page loaded, by its URL. */
+const RESOURCE_COMMANDS = new Set(["Page.getResourceContent", "Page.searchInResource"]);
+
 /** A cache's `cacheId`, given out only for caches of the grant's sites. */
 const CACHE_ID_COMMANDS = new Set([
   "CacheStorage.deleteCache",
@@ -136,11 +142,6 @@ const isObject = (value: unknown): value is Params =>
 const stringParam = (params: Params, key: string): string | undefined =>
   typeof params[key] === "string" ? params[key] : undefined;
 
-/** The site of a URL CDP reports, a WebSocket's counted as its HTTP scheme's. */
-function siteOfAny(url: string): string | null {
-  return siteOf(url.replace(/^ws(s?):/, "http$1:"));
-}
-
 /**
  * The requests and caches a page's session has reported, and whether each is on the grant's
  * sites. A request counts as another site's if any hop of its redirect chain is: CDP keeps one
@@ -150,6 +151,9 @@ export class SessionLedger {
   readonly #requests = new Map<string, boolean>();
   readonly #fetches = new Map<string, boolean>();
   readonly #caches = new Set<string>();
+  /** Stylesheets and scripts of the grant's sites (or inline), by id, from their events. */
+  readonly #styleSheets = new Set<string>();
+  readonly #scripts = new Set<string>();
   /** Events of requests not reported yet (their extra info can come first), held in order. */
   readonly #held = new Map<string, { method: string; params: Params }[]>();
   #heldCount = 0;
@@ -159,8 +163,7 @@ export class SessionLedger {
   /** Whether a URL a page loads is on the grant's sites; `data:`, `blob:` and `about:` are local. */
   allowsUrl(url: string): boolean {
     if (/^(data|blob|about):/i.test(url)) return true;
-    const site = siteOfAny(url);
-    return site !== null && this.sites.has(site);
+    return urlInSites(url, this.sites);
   }
 
   allowsOrigin(origin: string): boolean {
@@ -179,6 +182,19 @@ export class SessionLedger {
 
   allowsCache(id: string): boolean {
     return this.#caches.has(id);
+  }
+
+  allowsStyleSheet(id: string): boolean {
+    return this.#styleSheets.has(id);
+  }
+
+  allowsScript(id: string): boolean {
+    return this.#scripts.has(id);
+  }
+
+  /** A loaded stylesheet's or script's URL: empty for one the page made itself (inline, eval). */
+  #allowsSource(url: string): boolean {
+    return url === "" || this.allowsUrl(url);
   }
 
   rememberCaches(ids: readonly string[]): void {
@@ -210,6 +226,22 @@ export class SessionLedger {
             }
           : { method: "Fetch.continueRequest", params: { requestId: id } };
       return { events: [], commands: [command] };
+    }
+    if (method === "CSS.styleSheetAdded" && isObject(params.header)) {
+      const { styleSheetId, sourceURL } = params.header;
+      if (
+        typeof styleSheetId === "string" &&
+        this.#allowsSource(typeof sourceURL === "string" ? sourceURL : "")
+      ) {
+        this.#styleSheets.add(styleSheetId);
+      }
+      return pass;
+    }
+    if (method === "Debugger.scriptParsed") {
+      const id = stringParam(params, "scriptId");
+      if (id !== undefined && this.#allowsSource(stringParam(params, "url") ?? ""))
+        this.#scripts.add(id);
+      return pass;
     }
     if (!method.startsWith("Network.")) return pass;
     const id = stringParam(params, "requestId");
@@ -343,6 +375,30 @@ export function decidePageCommand(
   if (PAGE_COMMANDS.has(method)) return FORWARD;
   if (NO_OP_COMMANDS.has(method)) return NO_OP;
 
+  if (method === "Input.dispatchDragEvent") {
+    // Dropping files reads them from this machine, past a sandbox that hides them from the client.
+    const data = isObject(params.data) ? params.data : {};
+    const files = Array.isArray(data.files) ? data.files : [];
+    return files.length === 0 ? FORWARD : refuse("Loxel's browser control drops no local files");
+  }
+  if (STYLE_SHEET_COMMANDS.has(method)) {
+    return ledger.allowsStyleSheet(stringParam(params, "styleSheetId") ?? "")
+      ? FORWARD
+      : offGrant("This stylesheet");
+  }
+  if (SCRIPT_COMMANDS.has(method)) {
+    return ledger.allowsScript(stringParam(params, "scriptId") ?? "")
+      ? FORWARD
+      : offGrant("This script");
+  }
+  if (RESOURCE_COMMANDS.has(method)) {
+    return ledger.allowsUrl(stringParam(params, "url") ?? "") ? FORWARD : offGrant("This resource");
+  }
+  if (method === "Audits.getEncodedResponse") {
+    return ledger.allowsRequest(stringParam(params, "requestId") ?? "")
+      ? FORWARD
+      : offGrant("This request");
+  }
   if (NETWORK_REQUEST_COMMANDS.has(method)) {
     return ledger.allowsRequest(stringParam(params, "requestId") ?? "")
       ? FORWARD

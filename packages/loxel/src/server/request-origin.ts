@@ -38,12 +38,13 @@ const ROUTE_PRINCIPALS: ReadonlyMap<string, readonly Principal[]> = new Map([
   // sends: src/cli.ts, src/find-server.ts and src/open-request.ts.
   ["GET /api/version", ["app", "anonymous", "cli"]],
   ["POST /api/open", ["app", "cli"]],
-  // `loxel --control`: src/browser-control-request.ts.
+  // `loxel --control` and `loxel browser`: src/browser-control-request.ts.
   ["POST /api/browser-control", ["app", "cli"]],
 ]);
 /** Like {@link ROUTE_PRINCIPALS}, for routes with a path parameter, matched on `METHOD /path`. */
 const PARAM_ROUTE_PRINCIPALS: ReadonlyArray<readonly [RegExp, readonly Principal[]]> = [
   [/^GET \/api\/browser-control\/[^/]+$/, ["app", "cli"]],
+  [/^GET \/api\/browser-control\/terminal\/[^/]+$/, ["app", "cli"]],
 ];
 const ENDPOINT_PRINCIPALS: readonly Principal[] = ["app"];
 const STATIC_FILE_PRINCIPALS: readonly Principal[] = ["app", "anonymous"];

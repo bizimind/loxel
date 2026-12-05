@@ -116,7 +116,7 @@ describe("ControlConnection", () => {
     expect(calls).toEqual(["create http://localhost:5173/new", "close T1"]);
   });
 
-  test("keeps another site's frame to itself, and passes one on the grant's sites", async () => {
+  test("keeps frames to itself, and passes a worker on the grant's sites", async () => {
     const { connection, call, events, sentToGuest, attachedSession } = setup();
     await call("Target.setAutoAttach", {
       autoAttach: true,
@@ -139,7 +139,7 @@ describe("ControlConnection", () => {
 
     connection.guestEvent("T1", "Target.attachedToTarget", {
       sessionId: "CHILD-OWN",
-      targetInfo: { targetId: "F2", type: "iframe", url: "http://localhost:8080/widget" },
+      targetInfo: { targetId: "W1", type: "worker", url: "http://localhost:8080/worker.js" },
       waitingForDebugger: true,
     });
     expect(events("Target.attachedToTarget").at(-1)).toMatchObject({ sessionId: pageSession });

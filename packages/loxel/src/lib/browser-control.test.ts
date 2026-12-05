@@ -5,14 +5,23 @@ import type { DockviewApi } from "dockview-react";
 import type { BrowserControlAnswer } from "@/api/browser-control-model";
 import * as api from "@/api/client";
 import { localRef, localServerId } from "@/api/local-server";
+import type { RunningTerminal } from "@/api/running-terminals-model";
 import type { BrowserControlRequestData } from "@/api/ws-protocol";
 import { layoutKeyOf } from "@/store/active-worktree";
-import { resetBrowserControlStore, takeBrowserControlIntent } from "@/store/browser-control";
+import {
+  resetBrowserControlStore,
+  setBrowserControlState,
+  takeBrowserControlIntent,
+} from "@/store/browser-control";
 import { closeBrowserPage, useBrowserPages } from "@/store/browser-pages";
 import { setCenterApi } from "@/store/tools-bar";
 import { stubElectronAPI } from "@/test/electron-api-stub";
 
-import { requestBrowserControl, runBrowserControlIntent } from "./browser-control";
+import {
+  requestBrowserControl,
+  runBrowserControlIntent,
+  syncBrowserControlTerminals,
+} from "./browser-control";
 
 const SERVER = localServerId();
 const LAYOUT = layoutKeyOf(localRef("/wt/a"));
@@ -177,5 +186,67 @@ describe("browser control requests", () => {
       [{ webContentsId: 9, requestId: 4 }],
       [{ webContentsId: 10, openerWebContentsId: 8 }],
     ]);
+  });
+});
+
+describe("syncing the live terminals with main", () => {
+  const terminal = (id: string): RunningTerminal => ({
+    id,
+    worktreePath: null,
+    cwd: "/",
+    otherHostBuild: false,
+  });
+  const control = {
+    terminalLabel: "pnpm dev",
+    paused: false,
+    clientConnected: true,
+    refusedConnection: false,
+  };
+
+  let liveTerminals: ReturnType<typeof mock<(ids: string[]) => void>>;
+  beforeEach(() => {
+    liveTerminals = mock((_ids: string[]) => {});
+    window.electronAPI = stubElectronAPI({ browserControlLiveTerminals: liveTerminals });
+  });
+
+  test("without a controlled tab, fetch nothing", async () => {
+    const getRunningTerminals = spyOn(api, "getRunningTerminals");
+    await syncBrowserControlTerminals(SERVER);
+    expect(getRunningTerminals).not.toHaveBeenCalled();
+    expect(liveTerminals).not.toHaveBeenCalled();
+  });
+
+  test("with a controlled tab, send main every terminal the server has", async () => {
+    setBrowserControlState({ webContentsId: 9, control });
+    spyOn(api, "getRunningTerminals").mockResolvedValue([terminal("t1"), terminal("t2")]);
+    await syncBrowserControlTerminals(SERVER);
+    expect(liveTerminals).toHaveBeenCalledTimes(1);
+    expect(liveTerminals).toHaveBeenCalledWith(["t1", "t2"]);
+  });
+
+  test("a failed fetch sends nothing, rather than a list that would end every grant", async () => {
+    setBrowserControlState({ webContentsId: 9, control });
+    spyOn(api, "getRunningTerminals").mockRejectedValue(new Error("server restarting"));
+    await syncBrowserControlTerminals(SERVER);
+    expect(liveTerminals).not.toHaveBeenCalled();
+  });
+
+  test("a sync a newer one overtook sends nothing", async () => {
+    setBrowserControlState({ webContentsId: 9, control });
+    const fetches: ((terminals: RunningTerminal[]) => void)[] = [];
+    spyOn(api, "getRunningTerminals").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          fetches.push(resolve);
+        }),
+    );
+    const older = syncBrowserControlTerminals(SERVER);
+    const newer = syncBrowserControlTerminals(SERVER);
+    fetches[1]?.([terminal("t1"), terminal("t2")]);
+    await newer;
+    fetches[0]?.([terminal("t1")]);
+    await older;
+    expect(liveTerminals).toHaveBeenCalledTimes(1);
+    expect(liveTerminals).toHaveBeenCalledWith(["t1", "t2"]);
   });
 });

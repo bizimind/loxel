@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
-import { parseOpenArgs, parseTerminalArgs, planOpens } from "./cli-args";
+import { BROWSER_USE_COMMANDS } from "./api/browser-use-model";
+import {
+  BROWSER_USAGE,
+  type BrowserArgs,
+  parseBrowserArgs,
+  parseOpenArgs,
+  parseTerminalArgs,
+  planOpens,
+} from "./cli-args";
 
 const BASE = "/home/me/repo";
 
@@ -362,5 +370,108 @@ describe("planOpens", () => {
     expect(plan(["a.md", "b.md"], {}, { group: { name: "x" } })[0]!.request?.placement).toEqual({
       group: { name: "x" },
     });
+  });
+});
+
+describe("parseBrowserArgs", () => {
+  const ENDPOINT = "http://127.0.0.1:9222/token/";
+
+  test("no command, help or --help asks for the usage", () => {
+    expect(parseBrowserArgs([], BASE)).toEqual({ help: true });
+    expect(parseBrowserArgs(["help"], BASE)).toEqual({ help: true });
+    expect(parseBrowserArgs(["--help"], BASE)).toEqual({ help: true });
+    expect(parseBrowserArgs(["-h", "snapshot"], BASE)).toEqual({ help: true });
+  });
+
+  test("the usage lists every command with its arguments and help", () => {
+    for (const [name, { args, help }] of Object.entries(BROWSER_USE_COMMANDS)) {
+      expect(BROWSER_USAGE).toContain(args ? `${name} ${args}` : name);
+      expect(BROWSER_USAGE).toContain(help);
+    }
+    expect(BROWSER_USAGE).toContain("loxel browser open");
+  });
+
+  test("an unknown command fails with the usage", () => {
+    expect(() => parseBrowserArgs(["scroll"], BASE)).toThrow(
+      "unknown browser command scroll\nusage: loxel browser open",
+    );
+    expect(() => parseBrowserArgs(["--bogus", "snapshot"], BASE)).toThrow("unknown option --bogus");
+  });
+
+  test("open takes the arguments of --control, without --ws", () => {
+    expect(parseBrowserArgs(["open", "--split", "right", "https://x.dev"], BASE)).toEqual({
+      open: { control: { url: "https://x.dev" }, placement: { split: "right" } },
+    });
+    expect(parseBrowserArgs(["open", "--incognito", "--no-focus", "https://x.dev"], BASE)).toEqual({
+      open: { control: { url: "https://x.dev" }, incognito: true, focus: false },
+    });
+    expect(parseBrowserArgs(["open", "--tab", "Docs", "--worktree", "/wt"], BASE)).toEqual({
+      open: { control: { tab: "Docs" }, worktree: "/wt" },
+    });
+    expect(() => parseBrowserArgs(["open"], BASE)).toThrow("open needs a URL or --tab <tab>");
+    expect(() => parseBrowserArgs(["open", "a.md"], BASE)).toThrow(
+      "open opens http and https URLs only",
+    );
+    expect(() => parseBrowserArgs(["open", "--tab", "Docs", "--replace"], BASE)).toThrow(
+      "--tab names an open tab",
+    );
+    expect(() => parseBrowserArgs(["open", "--ws", "https://x.dev"], BASE)).toThrow(
+      "unknown option --ws",
+    );
+    expect(() => parseBrowserArgs(["--endpoint", ENDPOINT, "open", "https://x.dev"], BASE)).toThrow(
+      "--endpoint does not apply to open",
+    );
+  });
+
+  test("a command's arguments are passed as they are", () => {
+    expect(parseBrowserArgs(["snapshot"], BASE)).toEqual({
+      request: { command: "snapshot", args: [] },
+    });
+    expect(parseBrowserArgs(["fill", "e3", "--not-a-flag", "-1"], BASE)).toEqual({
+      request: { command: "fill", args: ["e3", "--not-a-flag", "-1"] },
+    });
+    expect(parseBrowserArgs(["select", "e4", "a", "b"], BASE)).toEqual({
+      request: { command: "select", args: ["e4", "a", "b"] },
+    });
+    // `--full` is screenshot's only.
+    expect(parseBrowserArgs(["type", "--full"], BASE)).toEqual({
+      request: { command: "type", args: ["--full"] },
+    });
+  });
+
+  test("--endpoint goes before or after the command, until --", () => {
+    const sent: BrowserArgs = { request: { command: "click", args: ["e1"] }, endpoint: ENDPOINT };
+    expect(parseBrowserArgs(["--endpoint", ENDPOINT, "click", "e1"], BASE)).toEqual(sent);
+    expect(parseBrowserArgs([`--endpoint=${ENDPOINT}`, "click", "e1"], BASE)).toEqual(sent);
+    expect(parseBrowserArgs(["click", "e1", "--endpoint", ENDPOINT], BASE)).toEqual(sent);
+    expect(parseBrowserArgs(["click", `--endpoint=${ENDPOINT}`, "e1"], BASE)).toEqual(sent);
+    expect(parseBrowserArgs(["type", "--", "--endpoint", "x"], BASE)).toEqual({
+      request: { command: "type", args: ["--endpoint", "x"] },
+    });
+    expect(() => parseBrowserArgs(["click", "e1", "--endpoint"], BASE)).toThrow(
+      "--endpoint needs a value",
+    );
+    for (const endpoint of ["ws://127.0.0.1:9222/token/devtools/browser/b", "token"]) {
+      expect(() => parseBrowserArgs(["--endpoint", endpoint, "snapshot"], BASE)).toThrow(
+        "--endpoint takes the http:// endpoint",
+      );
+    }
+  });
+
+  test("screenshot keeps its file to itself, resolved, and takes --full", () => {
+    expect(parseBrowserArgs(["screenshot"], BASE)).toEqual({
+      request: { command: "screenshot", args: [] },
+    });
+    expect(parseBrowserArgs(["screenshot", "--full", "shots/a.png"], BASE)).toEqual({
+      request: { command: "screenshot", args: [], full: true },
+      file: "/home/me/repo/shots/a.png",
+    });
+    expect(parseBrowserArgs(["screenshot", "--", "--full"], BASE)).toEqual({
+      request: { command: "screenshot", args: [] },
+      file: "/home/me/repo/--full",
+    });
+    expect(() => parseBrowserArgs(["screenshot", "a.png", "b.png"], BASE)).toThrow(
+      "screenshot takes one file, got 2",
+    );
   });
 });

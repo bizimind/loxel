@@ -22,6 +22,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 
 import type { ServerId } from "@/api/worktree-ref";
 import { FindBar } from "@/components/ui/find-bar";
@@ -92,11 +93,12 @@ function isBlankPage(url: string): boolean {
  * A browser panel's params, saved with the layout. An incognito tab's are a placeholder: an empty
  * `url` and `incognito`, its page's URL, title and favicon kept in memory only (`IncognitoTab`).
  */
-export interface BrowserPanelParams {
-  url: string;
-  faviconUrl?: string;
-  incognito?: true;
-}
+export const browserPanelParamsSchema = z.object({
+  url: z.string(),
+  faviconUrl: z.string().optional(),
+  incognito: z.literal(true).optional(),
+});
+export type BrowserPanelParams = z.infer<typeof browserPanelParamsSchema>;
 
 interface BrowserPanelProps {
   url: string;

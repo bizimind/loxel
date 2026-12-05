@@ -1,15 +1,14 @@
 import { useEffect } from "react";
 
 import * as api from "@/api/client";
-import type { WsClient } from "@/api/client";
 import { HOME_KEY } from "@/api/home-model";
 import { localServerId } from "@/api/local-server";
-import { connections, isFileMissingError } from "@/api/server-connection";
+import { type ServerConnection, connections, isFileMissingError } from "@/api/server-connection";
 import { isToolchainChangedMessage } from "@/api/toolchain-status-model";
 import { toolchainStatuses } from "@/api/toolchain-statuses";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import type { WsMessage } from "@/api/ws-protocol";
-import { requestBrowserControl } from "@/lib/browser-control";
+import { requestBrowserControl, syncBrowserControlTerminals } from "@/lib/browser-control";
 import { frontendLog } from "@/lib/frontend-logger";
 import { dispatchLoxelEvent } from "@/lib/loxel-events";
 import { dropInboxOpen, openFromInbox, openRequest } from "@/lib/open-path";
@@ -195,7 +194,7 @@ async function applyFetchedContent(
  */
 export function useWsBridge(): void {
   useEffect(() => {
-    const ends = connections().map((connection) => bridgeConnection(connection.ws));
+    const ends = connections().map((connection) => bridgeConnection(connection));
     return () => {
       for (const end of ends) end();
     };
@@ -203,7 +202,7 @@ export function useWsBridge(): void {
 }
 
 /** Connect one connection's socket and route what it delivers; returns the teardown. */
-function bridgeConnection(ws: WsClient): () => void {
+function bridgeConnection({ server: connectionServer, ws }: ServerConnection): () => void {
   ws.connect();
 
   const getLogsIsActive = (): boolean => {
@@ -506,6 +505,8 @@ function bridgeConnection(ws: WsClient): () => void {
 
       case "terminals_changed":
         void queryClient.invalidateQueries({ queryKey: queryKeys.runningTerminals(server) });
+        // Main's grants are the window's own server's terminals'.
+        if (fromWindowServer) void syncBrowserControlTerminals(server);
         break;
 
       case "server_hello": // handled by the WsClient itself
@@ -525,7 +526,11 @@ function bridgeConnection(ws: WsClient): () => void {
     }
   });
 
-  const unsubscribeReconnect = ws.onReconnect(() => void resyncAfterReconnect());
+  const unsubscribeReconnect = ws.onReconnect(() => {
+    void resyncAfterReconnect();
+    // A terminal that ended while the server restarted ended unreported.
+    if (connectionServer === localServerId()) void syncBrowserControlTerminals(connectionServer);
+  });
 
   return () => {
     unsubscribe();

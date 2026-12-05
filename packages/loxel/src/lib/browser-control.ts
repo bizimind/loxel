@@ -8,9 +8,10 @@ import type { DockviewApi } from "dockview-react";
 
 import { type BrowserControlResult, browserControlResultSchema } from "@/api/browser-control-model";
 import * as api from "@/api/client";
+import type { RunningTerminal } from "@/api/running-terminals-model";
 import type { ServerId } from "@/api/worktree-ref";
 import type { BrowserControlRequestData } from "@/api/ws-protocol";
-import type { BrowserPanelParams } from "@/components/browser/BrowserPanel";
+import { browserPanelParamsSchema } from "@/components/browser/BrowserPanel";
 import type {
   BrowserControlOpenTab,
   BrowserControlTerminal,
@@ -19,6 +20,7 @@ import { layoutWorktree } from "@/store/active-worktree";
 import {
   type BrowserControlIntent,
   hasBrowserControlIntent,
+  hasControlledTabs,
   onBrowserControlIntentDropped,
   setBrowserControlIntent,
   takeBrowserControlIntent,
@@ -126,7 +128,8 @@ function browserTabs(cApi: DockviewApi) {
   const { pages } = useBrowserPages.getState();
   return cApi.panels.flatMap((panel) => {
     if (panel.api.component !== "browser") return [];
-    const params = panel.params as BrowserPanelParams | undefined;
+    const parsed = browserPanelParamsSchema.safeParse(panel.params);
+    const params = parsed.success ? parsed.data : undefined;
     const incognito = params?.incognito === true;
     const incognitoTab = incognito ? getIncognitoTab(panel.id) : undefined;
     const page: BrowserPage | undefined = pages[panel.id];
@@ -263,4 +266,31 @@ export function closeTabForControl(webContentsId: number): void {
   const panel = shownPanelOf(page);
   if (panel) closeCenterTab(panel.api);
   else closeBrowserPage(page.id);
+}
+
+/** How many terminal syncs started, so only the latest one's list reaches main. */
+let terminalSyncs = 0;
+
+/**
+ * Tell main every terminal `server` (the window's own) has, so the grants of terminals that ended
+ * unreported (while the server restarted) end too. Only while this window shows a controlled tab.
+ * A failed fetch sends nothing, since a wrong empty list would end every grant, and so does one a
+ * newer sync overtook, whose list may lack a terminal started since.
+ */
+export async function syncBrowserControlTerminals(server: ServerId): Promise<void> {
+  const electron = window.electronAPI;
+  if (!electron || !hasControlledTabs()) return;
+  terminalSyncs += 1;
+  const sync = terminalSyncs;
+  let terminals: RunningTerminal[];
+  try {
+    terminals = await api.getRunningTerminals(server, { programs: false });
+  } catch (error) {
+    log.warn("Could not list the terminals to end browser control of ended ones", {
+      error: error instanceof Error ? error : undefined,
+    });
+    return;
+  }
+  if (sync !== terminalSyncs) return;
+  electron.browserControlLiveTerminals(terminals.map(({ id }) => id));
 }

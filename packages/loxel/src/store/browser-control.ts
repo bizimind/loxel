@@ -103,6 +103,11 @@ export function isWebContentsControlled(webContentsId: number | null): boolean {
   return webContentsId !== null && webContentsId in useBrowserControlStore.getState().controls;
 }
 
+/** Whether this window shows any controlled tab, read outside React. */
+export function hasControlledTabs(): boolean {
+  return Object.keys(useBrowserControlStore.getState().controls).length > 0;
+}
+
 /**
  * Whether panel `id`'s page must keep running in the background: it waits to act on an intent, or
  * it is controlled (a frozen or unloaded page stops answering its client).

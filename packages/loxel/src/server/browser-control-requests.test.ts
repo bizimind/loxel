@@ -116,4 +116,29 @@ describe("BrowserControlRequests", () => {
     requests.answer(id, ALLOWED);
     expect(ended).toEqual(["gone"]);
   });
+
+  test("remembers each allowed terminal's latest endpoint until it ends", () => {
+    expect(requests.endpointOf("t1")).toBeNull();
+    requests.answer(create("t1"), ALLOWED);
+    expect(requests.endpointOf("t1")).toBe("http://127.0.0.1:1/t/");
+
+    const later: BrowserControlResult = {
+      status: "allowed",
+      endpoint: { http: "http://127.0.0.1:1/u/", ws: "ws://127.0.0.1:1/u/devtools/browser/b" },
+    };
+    requests.answer(create("t1"), later);
+    expect(requests.endpointOf("t1")).toBe("http://127.0.0.1:1/u/");
+    // A refusal leaves the grant the terminal holds.
+    requests.answer(create("t1"), DENIED);
+    expect(requests.endpointOf("t1")).toBe("http://127.0.0.1:1/u/");
+
+    live = new Set(["t2"]);
+    requests.sessionsChanged();
+    expect(requests.endpointOf("t1")).toBeNull();
+  });
+
+  test("a request from outside a terminal leaves no endpoint", () => {
+    requests.answer(create(), ALLOWED);
+    expect(requests.endpointOf("")).toBeNull();
+  });
 });

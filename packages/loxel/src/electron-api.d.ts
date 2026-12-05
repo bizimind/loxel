@@ -195,6 +195,11 @@ interface Window {
     browserControlTabOpened: (opened: unknown) => void;
     /** A terminal ended: end the browser control grants it holds. */
     browserControlTerminalEnded: (terminalId: string) => void;
+    /**
+     * Every terminal session the server has: grants held by any other terminal end (one that
+     * ended while the server restarted, which no `browser_control_terminal_ended` reports).
+     */
+    browserControlLiveTerminals: (terminalIds: string[]) => void;
     /** The sites control is always allowed on (`string[]`). */
     getBrowserControlSites: () => Promise<unknown>;
     /** Stop always allowing control on `site`. */

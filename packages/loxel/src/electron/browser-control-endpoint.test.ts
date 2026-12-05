@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { request } from "node:http";
 
-import { WebSocket } from "ws";
+import { ws as WebSocket } from "playwright-core/lib/utilsBundle";
 
 import {
   type ControlEndpoint,
@@ -26,6 +26,7 @@ function fakeGrant() {
     list: () => [{ id: "T1", title: "App", url: "http://localhost:5173/" }],
     connected: () => open,
     refused: () => refusals++,
+    command: (request) => Promise.resolve({ output: JSON.stringify(request) }),
     connect: (socket) => {
       open = true;
       return {
@@ -67,7 +68,10 @@ async function start() {
   return { ...fake, endpoint, base: `http://127.0.0.1:${endpoint.port}` };
 }
 
-function connect(url: string, headers: Record<string, string> = {}): Promise<WebSocket | number> {
+function connect(
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<InstanceType<typeof WebSocket> | number> {
   return new Promise((resolve) => {
     const ws = new WebSocket(url, { headers });
     ws.once("open", () => resolve(ws));
@@ -107,6 +111,29 @@ describe("browser control endpoint", () => {
     expect((version as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl).toBe(
       `ws://127.0.0.1:${ep.port}/devtools/browser/B1`,
     );
+  });
+
+  test("takes loxel browser commands under the token, from no web page", async () => {
+    const { base } = await start();
+    const post = (path: string, body: string, headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = request(`${base}${path}`, { method: "POST", headers }, (res) => {
+          let data = "";
+          res.on("data", (chunk) => (data += String(chunk)));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: data }));
+        });
+        req.on("error", reject);
+        req.end(body);
+      });
+    const command = JSON.stringify({ command: "snapshot", args: [] });
+    const ok = await post(`/${TOKEN}/loxel/command`, command);
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toEqual({ output: command });
+    expect((await post(`/${TOKEN}/loxel/command`, "not json")).status).toBe(400);
+    expect((await post("/wrong/loxel/command", command)).status).toBe(404);
+    expect(
+      (await post(`/${TOKEN}/loxel/command`, command, { Origin: "https://evil.test" })).status,
+    ).toBe(404);
   });
 
   test("serves one client at a time and refuses the second", async () => {

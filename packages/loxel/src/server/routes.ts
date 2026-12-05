@@ -35,7 +35,11 @@ import {
   AgentTerminalAnswerSchema,
   type AgentTerminalPolicy,
 } from "@/api/agent-terminal-model";
-import { browserControlAnswerSchema } from "@/api/browser-control-model";
+import {
+  type BrowserControlTerminalReply,
+  browserControlAnswerSchema,
+  browserControlRequestBodySchema,
+} from "@/api/browser-control-model";
 import type { DiffInfo } from "@/api/diff-model";
 import type { EditorConfigResponse } from "@/api/editorconfig-model";
 import type { FileOperationResult } from "@/api/file-operations-model";
@@ -3535,40 +3539,15 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
   return queue ? error(NO_WINDOW_FOR_FOLDER, 409) : error(NO_WINDOW, 503);
 }
 
-/** Longest `--tab` name, and `LOXEL_TERMINAL_ID`, a browser control request takes. */
-const MAX_CONTROL_TAB = 200;
-const MAX_CONTROL_TERMINAL_ID = 100;
-
 // POST /api/browser-control — `loxel --control`: hand one window a page to open (`url`) or an open
 // tab to find (`tab`) and ask the user about. Never kept in the open inbox: it needs an answer now.
 async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Promise<Response> {
-  const body = await parseBody(req);
+  const parsed = browserControlRequestBodySchema.safeParse(await parseBody(req));
+  if (!parsed.success) {
+    return error(parsed.error.issues[0]?.message ?? "Invalid browser control request", 400);
+  }
+  const body = parsed.data;
   const { url, tab, wtPath: rawWtPath, windowId, focus, incognito, terminalId } = body;
-  if ((url === undefined) === (tab === undefined)) return error("Give one of url or tab", 400);
-  if (url !== undefined && (typeof url !== "string" || !isHttpUrl(url))) {
-    return error("Invalid URL — only http and https URLs are supported", 400);
-  }
-  if (tab !== undefined && (typeof tab !== "string" || tab.length === 0)) {
-    return error("tab must be a tab title or URL", 400);
-  }
-  if (typeof tab === "string" && tab.length > MAX_CONTROL_TAB) {
-    return error(`tab must be at most ${MAX_CONTROL_TAB} characters`, 400);
-  }
-  if (windowId !== undefined && typeof windowId !== "string") {
-    return error("windowId must be a string", 400);
-  }
-  if (focus !== undefined && typeof focus !== "boolean") {
-    return error("focus must be a boolean", 400);
-  }
-  if (incognito !== undefined && typeof incognito !== "boolean") {
-    return error("incognito must be a boolean", 400);
-  }
-  if (
-    terminalId !== undefined &&
-    (typeof terminalId !== "string" || terminalId.length > MAX_CONTROL_TERMINAL_ID)
-  ) {
-    return error(`terminalId must be a string of at most ${MAX_CONTROL_TERMINAL_ID} characters`);
-  }
   let placement: PanelPlacement | undefined;
   try {
     placement = await canonicalPlacement(parsePanelPlacement(body.placement));
@@ -3583,15 +3562,15 @@ async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Pro
   const data: BrowserControlRequestData = {
     requestId,
     wtPath,
-    ...(typeof url === "string" ? { url } : {}),
-    ...(typeof tab === "string" ? { tab } : {}),
+    ...(url === undefined ? {} : { url }),
+    ...(tab === undefined ? {} : { tab }),
     ...(incognito === true ? { incognito } : {}),
     ...(terminalId ? { terminalId } : {}),
     ...(placement ? { placement } : {}),
     ...(focus === false ? { focus } : {}),
   };
   const message: WsMessage = { type: "browser_control_request", data };
-  const inUse = typeof windowId === "string" ? windowId : null;
+  const inUse = windowId ?? null;
   // One window asks: the one in use among those showing the worktree, else the one in use. An
   // incognito tab opens in the window in use only, as `POST /api/open` opens one.
   const sent =
@@ -3609,6 +3588,21 @@ function handleBrowserControlStatus(ctx: RouteContext, requestId: string): Respo
   const status = ctx.browserControl.status(requestId);
   if (!status) return error("No such browser control request; Loxel may have restarted", 404);
   return json(status);
+}
+
+// GET /api/browser-control/terminal/:terminalId — the endpoint of the terminal's latest grant, for
+// `loxel browser <command>`
+function handleBrowserControlTerminal(ctx: RouteContext, rawTerminalId: string): Response {
+  let terminalId: string;
+  try {
+    terminalId = decodeURIComponent(rawTerminalId);
+  } catch {
+    return error("Invalid terminal ID", 400);
+  }
+  const endpoint = ctx.browserControl.endpointOf(terminalId);
+  if (!endpoint) return error("This terminal controls no browser tab", 404);
+  const reply: BrowserControlTerminalReply = { endpoint };
+  return json(reply);
 }
 
 // POST /api/browser-control/answer — how a request ended, from the window that asked
@@ -4107,6 +4101,12 @@ export async function handleRequest(req: Request, ctx: RouteContext): Promise<Re
       const message = err instanceof Error ? err.message : "Unknown error";
       return error(message, 500);
     }
+  }
+
+  // Dynamic route: /api/browser-control/terminal/:terminalId (a terminal's grant endpoint, if any)
+  const controlTerminalMatch = pathname.match(/^\/api\/browser-control\/terminal\/([^/]+)$/);
+  if (controlTerminalMatch?.[1] && method === "GET") {
+    return handleBrowserControlTerminal(ctx, controlTerminalMatch[1]);
   }
 
   // Dynamic route: /api/browser-control/:id (a `loxel --control` request's answer, if any)

@@ -30,10 +30,16 @@ extraResources:
 
 asar: true
 
-# Browser panels keep their cookies encrypted at rest under the keychain key, which browser
-# control's threat model needs (docs/BROWSER_CONTROL_SPEC.md#threat-model).
+# Hardening browser control's threat model relies on (docs/BROWSER_CONTROL_SPEC.md#threat-model):
+# browser panels' cookies encrypted at rest under the keychain key, and no way to run the signed app
+# as plain Node or attach Node's inspector to its main process, which would reach every session.
 electronFuses:
   enableCookieEncryption: true
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
 
 generateUpdatesFilesForAllChannels: false
 

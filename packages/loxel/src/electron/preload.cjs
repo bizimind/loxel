@@ -66,6 +66,7 @@ const BROWSER_CONTROL_OPEN_TAB = "browser-control:open-tab";
 const BROWSER_CONTROL_CLOSE_TAB = "browser-control:close-tab";
 const BROWSER_CONTROL_TAB_OPENED = "browser-control:tab-opened";
 const BROWSER_CONTROL_TERMINAL_ENDED = "browser-control:terminal-ended";
+const BROWSER_CONTROL_LIVE_TERMINALS = "browser-control:live-terminals";
 const BROWSER_CONTROL_SITES_GET = "browser-control:sites-get";
 const BROWSER_CONTROL_SITE_REVOKE = "browser-control:site-revoke";
 const APP_QUIT_ENDING_TERMINALS = "app:quit-ending-terminals";
@@ -252,6 +253,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   browserControlTabOpened: (opened) => ipcRenderer.send(BROWSER_CONTROL_TAB_OPENED, opened),
   browserControlTerminalEnded: (terminalId) =>
     ipcRenderer.send(BROWSER_CONTROL_TERMINAL_ENDED, terminalId),
+  browserControlLiveTerminals: (terminalIds) =>
+    ipcRenderer.send(BROWSER_CONTROL_LIVE_TERMINALS, terminalIds),
   getBrowserControlSites: () => ipcRenderer.invoke(BROWSER_CONTROL_SITES_GET),
   revokeBrowserControlSite: (site) => ipcRenderer.send(BROWSER_CONTROL_SITE_REVOKE, site),
   quitEndingTerminals: () => ipcRenderer.send(APP_QUIT_ENDING_TERMINALS),

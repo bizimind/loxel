@@ -33,6 +33,9 @@ Each [release](https://github.com/bizimind/loxel/releases) also lists the CLI on
 loxel [open flags] [--incognito] <file-path | folder-path | url>...
 loxel --control [open flags] [--incognito] [--ws] <url>
 loxel --control [--worktree <path>] [--focus | --no-focus] [--ws] --tab <tab>
+loxel browser open [open flags] [--incognito] <url>
+loxel browser open [--worktree <path>] [--focus | --no-focus] --tab <tab>
+loxel browser [--endpoint <http endpoint>] <command> [args...]
 loxel terminal [--cwd <dir>] [--title <name>] [open flags] [--] [command...]
 loxel --version
 
@@ -54,6 +57,7 @@ open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree
 | `loxel --worktree ../other https://...` | Open a URL in another worktree                            |
 | `loxel --incognito https://...`         | Open a URL in an incognito tab                            |
 | `loxel --control http://localhost:5173` | Ask to control a new tab and print its CDP address        |
+| `loxel browser snapshot`                | Show the page of the tab this terminal controls           |
 
 ---
 
@@ -95,6 +99,20 @@ playwright-cli attach --cdp="$endpoint"
 ```
 
 Pass the address to the tool's CDP option: Playwright MCP's `--cdp-endpoint`, chrome-devtools-mcp's `--browserUrl`, agent-browser's `--cdp`, Playwright's `connectOverCDP()` or Puppeteer's `connect({ browserURL })`. The address holds a secret: anything that has it can use the tab while no other tool is connected, so keep it out of logs and commits.
+
+### Driving a tab with `loxel browser`
+
+`loxel browser` lets an agent drive a tab without installing a browser automation tool. `loxel browser open <url>` asks for control exactly as `loxel --control <url>` does, with the same flags (except `--ws`), and on **Allow** prints `Controlling <url> from this terminal.` instead of the address. The terminal then remembers its tab, so every other command acts on it:
+
+```sh
+loxel browser open http://localhost:5173
+loxel browser snapshot          # the page's elements, each with a ref such as e12
+loxel browser click e12
+loxel browser fill e7 "hello"
+loxel browser screenshot        # saves a PNG and prints its path
+```
+
+Run `loxel browser` alone for the list of commands, with their arguments. A command's arguments are passed as typed; put `--` before one that starts with a dash and should not be read as a flag. `screenshot [--full] [<file>]` saves the visible page, or with `--full` the whole page, to `<file>`, or else to a new file in the temporary folder, and prints the path. A command that fails prints why and exits 1. Once control ends (`loxel browser stop`, you end it in Loxel, or the terminal closes), commands say the terminal controls no browser tab. To drive a tab from outside the terminal that asked for it, pass the address `loxel --control` printed with `--endpoint <address>`, or set it in `LOXEL_BROWSER_ENDPOINT`.
 
 ---
 

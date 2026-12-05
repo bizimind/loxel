@@ -1,28 +1,34 @@
 import { describe, expect, test } from "bun:test";
 
 import { SessionLedger, decidePageCommand } from "./browser-control-commands";
-import { cookieDomainInSites, siteOf } from "./browser-site";
+import { cookieDomainInSites, siteFromPage, urlInSites } from "./browser-site";
 
 const sites = new Set(["http://localhost", "https://example.com"]);
 const ledger = () => new SessionLedger(sites);
 const decide = (method: string, params: Record<string, unknown> = {}, l = ledger()) =>
   decidePageCommand(method, params, l, sites);
 
-describe("siteOf", () => {
-  test("groups subdomains and ports into one site", () => {
-    expect(siteOf("https://app.example.com:8443/x")).toBe("https://example.com");
-    expect(siteOf("http://localhost:5173/")).toBe("http://localhost");
-    expect(siteOf("https://user.github.io/")).toBe("https://user.github.io");
-    expect(siteOf("http://127.0.0.1:3000")).toBe("http://127.0.0.1");
+describe("sites", () => {
+  test("come from Chromium's registrable domain, or the host when there is none", () => {
+    expect(siteFromPage("https://app.example.com:8443/x", "example.com")).toBe(
+      "https://example.com",
+    );
+    expect(siteFromPage("http://localhost:5173/", "")).toBe("http://localhost");
+    expect(siteFromPage("http://127.0.0.1:3000", "")).toBe("http://127.0.0.1");
+    expect(siteFromPage("about:blank", "")).toBeNull();
+    expect(siteFromPage("file:///etc/passwd", "")).toBeNull();
   });
 
-  test("tells schemes apart and refuses non-web URLs", () => {
-    expect(siteOf("https://localhost")).toBe("https://localhost");
-    expect(siteOf("about:blank")).toBeNull();
-    expect(siteOf("file:///etc/passwd")).toBeNull();
+  test("cover subdomains and every port, on one scheme", () => {
+    expect(urlInSites("https://app.example.com/", sites)).toBe(true);
+    expect(urlInSites("http://localhost:3000/api", sites)).toBe(true);
+    expect(urlInSites("ws://localhost:5173/hmr", sites)).toBe(true);
+    expect(urlInSites("http://example.com/", sites)).toBe(false);
+    expect(urlInSites("https://notexample.com/", sites)).toBe(false);
+    expect(urlInSites("https://example.com.evil.test/", sites)).toBe(false);
   });
 
-  test("matches cookie domains by registrable host", () => {
+  test("match cookie domains by domain", () => {
     expect(cookieDomainInSites(".app.example.com", sites)).toBe(true);
     expect(cookieDomainInSites("localhost", sites)).toBe(true);
     expect(cookieDomainInSites(".mail.google.com", sites)).toBe(false);
@@ -40,6 +46,49 @@ describe("decidePageCommand", () => {
     expect(decide("Network.loadNetworkResource").action).toBe("refuse");
     expect(decide("Target.attachToTarget").action).toBe("refuse");
     expect(decide("Some.futureCommand").action).toBe("refuse");
+  });
+
+  test("reads stylesheets, scripts and resources only of the grant's sites", () => {
+    const l = ledger();
+    l.event("CSS.styleSheetAdded", {
+      header: { styleSheetId: "own", sourceURL: "http://localhost:5173/app.css" },
+    });
+    l.event("CSS.styleSheetAdded", {
+      header: { styleSheetId: "bank", sourceURL: "https://bank.test/s.css" },
+    });
+    l.event("Debugger.scriptParsed", { scriptId: "1", url: "" });
+    l.event("Debugger.scriptParsed", { scriptId: "2", url: "https://bank.test/jsonp?cb=x" });
+    expect(decide("CSS.getStyleSheetText", { styleSheetId: "own" }, l).action).toBe("forward");
+    expect(decide("CSS.getStyleSheetText", { styleSheetId: "bank" }, l).action).toBe("refuse");
+    expect(decide("Debugger.getScriptSource", { scriptId: "1" }, l).action).toBe("forward");
+    expect(decide("Debugger.getScriptSource", { scriptId: "2" }, l).action).toBe("refuse");
+    expect(
+      decide("Page.getResourceContent", { frameId: "F", url: "https://bank.test/me.png" }, l)
+        .action,
+    ).toBe("refuse");
+    expect(decide("Audits.getEncodedResponse", { requestId: "9", encoding: "png" }, l).action).toBe(
+      "refuse",
+    );
+  });
+
+  test("reads no local files", () => {
+    expect(decide("DOM.setFileInputFiles", { files: ["/etc/hosts"] }).action).toBe("refuse");
+    expect(
+      decide("Input.dispatchDragEvent", {
+        type: "drop",
+        x: 1,
+        y: 1,
+        data: { items: [], files: ["/etc/hosts"], dragOperationsMask: 1 },
+      }).action,
+    ).toBe("refuse");
+    expect(
+      decide("Input.dispatchDragEvent", {
+        type: "dragEnter",
+        x: 1,
+        y: 1,
+        data: { items: [], dragOperationsMask: 1 },
+      }).action,
+    ).toBe("forward");
   });
 
   test("answers commands Loxel can't honor with success", () => {

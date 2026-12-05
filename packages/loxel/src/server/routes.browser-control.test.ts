@@ -220,4 +220,42 @@ describe("browser control routes", () => {
     await answer({ requestId, result: ALLOWED });
     expect(ended).toEqual(["gone"]);
   });
+
+  test("answers a terminal's grant endpoint once it is allowed", async () => {
+    const endpointOf = (terminalId: string) =>
+      handleRequest(
+        new Request(`http://127.0.0.1:7434/api/browser-control/terminal/${terminalId}`),
+        ctx,
+      );
+    const none = await endpointOf("t1");
+    expect(none.status).toBe(404);
+    expect(await none.json()).toEqual({ error: "This terminal controls no browser tab" });
+
+    const requestId = await requestIdOf(await ask({ tab: "Docs", terminalId: "t1" }));
+    expect((await endpointOf("t1")).status).toBe(404);
+    await answer({ requestId, result: ALLOWED });
+    const found = await endpointOf("t1");
+    expect(found.status).toBe(200);
+    expect(await found.json()).toEqual({ endpoint: "http://127.0.0.1:1/t/" });
+    expect((await endpointOf("t2")).status).toBe(404);
+    expect((await endpointOf("%E0%A4%A")).status).toBe(400);
+  });
+
+  test("says what is wrong with a malformed request", async () => {
+    const message = async (body: unknown) => {
+      const res = await ask(body);
+      expect(res.status).toBe(400);
+      const reply: unknown = await res.json();
+      return typeof reply === "object" && reply !== null && "error" in reply ? reply.error : null;
+    };
+    expect(await message({})).toBe("Give one of url or tab");
+    expect(await message({ url: "https://example.com", tab: "Docs" })).toBe(
+      "Give one of url or tab",
+    );
+    expect(await message({ url: "file:///etc/passwd" })).toBe(
+      "Invalid URL — only http and https URLs are supported",
+    );
+    expect(await message({ tab: "x".repeat(201) })).toBe("tab must be at most 200 characters");
+    expect(await message({ tab: "Docs", focus: "no" })).toBe("focus must be a boolean");
+  });
 });

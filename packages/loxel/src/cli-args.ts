@@ -1,6 +1,6 @@
 /**
- * Arguments of the `loxel` CLI: `loxel <target>...`, `loxel --control` and `loxel terminal`, all
- * with the open flags: the layout flags that place the new panel, the worktree it goes to, and
+ * Arguments of the `loxel` CLI: `loxel <target>...`, `loxel --control`, `loxel browser` and
+ * `loxel terminal`, with the open flags: the layout flags that place the new panel, the worktree it goes to, and
  * whether it takes focus. Shared by the CLI and its tests; the requests themselves are in
  * open-request.ts and browser-control-request.ts.
  */
@@ -8,6 +8,11 @@ import { resolve } from "node:path";
 
 import { shellQuote } from "@bizimind/wt/lib";
 
+import {
+  BROWSER_USE_COMMANDS,
+  type BrowserUseRequest,
+  browserUseCommandSchema,
+} from "./api/browser-use-model";
 import type { PanelOpenOptions, PanelPlacement } from "./api/panel-placement-model";
 import { SPLIT_DIRECTIONS, isSplitDirection } from "./api/panel-placement-model";
 import type { OpenRequest, OpenTerminalRequest } from "./open-request";
@@ -29,7 +34,24 @@ const TERMINAL_SYNOPSIS = `loxel terminal [--cwd <dir>] [--title <name>] ${OPEN_
 
 const CONTROL_SYNOPSIS = `loxel --control ${OPEN_FLAGS} [--incognito] [--ws] <url>\n       loxel --control [--worktree <path>] [--focus | --no-focus] [--ws] --tab <tab>`;
 
-export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${CONTROL_SYNOPSIS}\n       ${TERMINAL_SYNOPSIS}\n       loxel --version`;
+const BROWSER_SYNOPSIS = `loxel browser open ${OPEN_FLAGS} [--incognito] <url>\n       loxel browser open [--worktree <path>] [--focus | --no-focus] --tab <tab>\n       loxel browser [--endpoint <http endpoint>] <command> [args...]`;
+
+export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${CONTROL_SYNOPSIS}\n       loxel browser <command> [args...]\n       ${TERMINAL_SYNOPSIS}\n       loxel --version`;
+
+/** Each `loxel browser` command with its arguments, padded to line up their help. */
+function browserCommandLines(): string {
+  const commands: Array<[string, string]> = [
+    ["open <url> | --tab <tab>", "Ask the user for control of a new tab, or of an open one"],
+    ...Object.entries(BROWSER_USE_COMMANDS).map(([name, { args, help }]): [string, string] => [
+      args ? `${name} ${args}` : name,
+      help,
+    ]),
+  ];
+  const width = Math.max(...commands.map(([synopsis]) => synopsis.length));
+  return commands.map(([synopsis, help]) => `  ${synopsis.padEnd(width)}  ${help}`).join("\n");
+}
+
+export const BROWSER_USAGE = `usage: ${BROWSER_SYNOPSIS}\n\nCommands act on the tab this terminal controls:\n${browserCommandLines()}`;
 
 export const TERMINAL_USAGE = `usage: ${TERMINAL_SYNOPSIS}`;
 
@@ -155,6 +177,29 @@ function openFlags(baseDir: string, usage: string) {
   };
 }
 
+/** `--incognito` and `--tab`, which `loxel --control` and `loxel browser open` read. */
+function controlFlags(usage: string) {
+  let incognito = false;
+  let tab: string | undefined;
+  return {
+    read(flag: Flag): boolean {
+      switch (flag.name) {
+        case "--incognito":
+          flag.noValue();
+          incognito = true;
+          return true;
+        case "--tab":
+          tab = flag.value();
+          if (tab === "") throw usageError("--tab needs a tab title or URL", usage);
+          return true;
+        default:
+          return false;
+      }
+    },
+    result: () => ({ incognito, tab }),
+  };
+}
+
 /** What `loxel <target>...` opens: files, folders and URLs as typed, and how. */
 export interface OpenArgs extends OpenFlags {
   targets: string[];
@@ -180,16 +225,11 @@ export interface ControlArgs extends OpenFlags {
  */
 export function parseOpenArgs(args: string[], baseDir: string): OpenArgs | ControlArgs {
   const flags = openFlags(baseDir, OPEN_USAGE);
-  let incognito = false;
+  const controls = controlFlags(OPEN_USAGE);
   let control = false;
   let ws = false;
-  let tab: string | undefined;
   const positional = scanArgs(args, OPEN_USAGE, false, (flag) => {
     switch (flag.name) {
-      case "--incognito":
-        flag.noValue();
-        incognito = true;
-        return true;
       case "--control":
         flag.noValue();
         control = true;
@@ -198,15 +238,19 @@ export function parseOpenArgs(args: string[], baseDir: string): OpenArgs | Contr
         flag.noValue();
         ws = true;
         return true;
-      case "--tab":
-        tab = flag.value();
-        if (tab === "") throw usageError("--tab needs a tab title or URL", OPEN_USAGE);
-        return true;
       default:
-        return flags.read(flag);
+        return controls.read(flag) || flags.read(flag);
     }
   });
-  if (control) return controlArgs(positional, tab, flags.result(), { incognito, ws });
+  const { incognito, tab } = controls.result();
+  if (control) {
+    return controlArgs(positional, tab, flags.result(), {
+      incognito,
+      ws,
+      name: "--control",
+      usage: OPEN_USAGE,
+    });
+  }
   if (tab !== undefined || ws) throw usageError("--tab and --ws need --control", OPEN_USAGE);
   if (positional.length === 0) throw usageError("missing file, folder or URL", OPEN_USAGE);
   const result = flags.result();
@@ -220,37 +264,125 @@ export function parseOpenArgs(args: string[], baseDir: string): OpenArgs | Contr
 }
 
 /**
- * `loxel --control`: exactly one http(s) URL, or `--tab`. A tab that is already open takes no
- * layout flags or `--incognito`, which say how a new one opens.
+ * `loxel --control` and `loxel browser open`: exactly one http(s) URL, or `--tab`. A tab that is
+ * already open takes no layout flags or `--incognito`, which say how a new one opens. `name` is how
+ * messages call the command.
  */
 function controlArgs(
   positional: string[],
   tab: string | undefined,
   flags: OpenFlags,
-  { incognito, ws }: { incognito: boolean; ws: boolean },
+  { incognito, ws, name, usage }: { incognito: boolean; ws: boolean; name: string; usage: string },
 ): ControlArgs {
   const options = { ...flags, ...(ws ? { ws: true as const } : {}) };
   if (tab !== undefined) {
-    if (positional.length > 0) {
-      throw usageError("--control takes a URL or --tab, not both", OPEN_USAGE);
-    }
+    if (positional.length > 0) throw usageError(`${name} takes a URL or --tab, not both`, usage);
     if (flags.placement || incognito) {
-      throw usageError(
-        "--tab names an open tab: layout flags and --incognito do not apply",
-        OPEN_USAGE,
-      );
+      throw usageError("--tab names an open tab: layout flags and --incognito do not apply", usage);
     }
     return { control: { tab }, ...options };
   }
   const [url, ...rest] = positional;
-  if (url === undefined) throw usageError("--control needs a URL or --tab <tab>", OPEN_USAGE);
-  if (rest.length > 0) {
-    throw usageError(`--control takes one URL, got ${positional.length}`, OPEN_USAGE);
-  }
+  if (url === undefined) throw usageError(`${name} needs a URL or --tab <tab>`, usage);
+  if (rest.length > 0) throw usageError(`${name} takes one URL, got ${positional.length}`, usage);
   if (!isHttpUrl(url)) {
-    throw usageError("--control opens http and https URLs only, not files or folders", OPEN_USAGE);
+    throw usageError(`${name} opens http and https URLs only, not files or folders`, usage);
   }
   return { control: { url }, ...options, ...(incognito ? { incognito: true } : {}) };
+}
+
+/** A `loxel browser` command for the tab the terminal controls. */
+export interface BrowserCommandArgs {
+  request: BrowserUseRequest;
+  /** `--endpoint`: the grant's HTTP endpoint, instead of the terminal's. */
+  endpoint?: string;
+  /** `screenshot`'s file, resolved against the base directory; never sent to Loxel. */
+  file?: string;
+}
+
+/** What `loxel browser` does: print its usage, ask for control (`open`), or run a command. */
+export type BrowserArgs = { help: true } | { open: ControlArgs } | BrowserCommandArgs;
+
+const ENDPOINT_NEEDS_HTTP = "--endpoint takes the http:// endpoint `loxel --control` prints";
+
+/**
+ * Parse the arguments after `browser`. Flags before the command: `--endpoint` and `--help`. `open`
+ * takes those of `loxel --control` but `--ws`. Any other command's arguments are passed as they
+ * are, except `--endpoint` and `screenshot`'s `--full`, until `--`, which ends the flags.
+ */
+export function parseBrowserArgs(args: string[], baseDir: string): BrowserArgs {
+  let endpoint: string | undefined;
+  let help = false;
+  const [name, ...rest] = scanArgs(args, BROWSER_USAGE, true, (flag) => {
+    if (flag.name === "--help" || flag.name === "-h") {
+      flag.noValue();
+      help = true;
+      return true;
+    }
+    if (flag.name !== "--endpoint") return false;
+    endpoint = flag.value();
+    return true;
+  });
+  if (help || name === undefined || name === "help") return { help: true };
+  if (name === "open") {
+    if (endpoint !== undefined)
+      throw usageError("--endpoint does not apply to open", BROWSER_USAGE);
+    return { open: parseBrowserOpenArgs(rest, baseDir) };
+  }
+  const command = browserUseCommandSchema.safeParse(name);
+  if (!command.success) throw usageError(`unknown browser command ${name}`, BROWSER_USAGE);
+
+  const passed: string[] = [];
+  let full = false;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    if (arg === "--") {
+      passed.push(...rest.slice(i + 1));
+      break;
+    }
+    if (command.data === "screenshot" && arg === "--full") full = true;
+    else if (arg.startsWith("--endpoint=")) endpoint = arg.slice("--endpoint=".length);
+    else if (arg === "--endpoint") {
+      endpoint = rest[i + 1];
+      if (endpoint === undefined) throw usageError("--endpoint needs a value", BROWSER_USAGE);
+      i++;
+    } else passed.push(arg);
+  }
+  if (endpoint !== undefined && !isHttpUrl(endpoint)) {
+    throw usageError(ENDPOINT_NEEDS_HTTP, BROWSER_USAGE);
+  }
+  const given = endpoint === undefined ? {} : { endpoint };
+  if (command.data !== "screenshot") {
+    return { request: { command: command.data, args: passed }, ...given };
+  }
+  if (passed.length > 1) {
+    throw usageError(`screenshot takes one file, got ${passed.length}`, BROWSER_USAGE);
+  }
+  const [file] = passed;
+  return {
+    request: { command: "screenshot", args: [], ...(full ? { full } : {}) },
+    ...given,
+    ...(file === undefined ? {} : { file: resolve(baseDir, file) }),
+  };
+}
+
+/** `loxel browser open`: the arguments of `loxel --control`, without `--ws`. */
+function parseBrowserOpenArgs(args: string[], baseDir: string): ControlArgs {
+  const flags = openFlags(baseDir, BROWSER_USAGE);
+  const controls = controlFlags(BROWSER_USAGE);
+  const positional = scanArgs(
+    args,
+    BROWSER_USAGE,
+    false,
+    (flag) => controls.read(flag) || flags.read(flag),
+  );
+  const { incognito, tab } = controls.result();
+  return controlArgs(positional, tab, flags.result(), {
+    incognito,
+    ws: false,
+    name: "open",
+    usage: BROWSER_USAGE,
+  });
 }
 
 /** What `loxel terminal` opens, and how. */

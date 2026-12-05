@@ -14,6 +14,7 @@ import path from "node:path";
 import { type IpcMainEvent, type WebContents, app, safeStorage, session } from "electron";
 
 import { BROWSER_CONTROL_ANSWER_MS, type BrowserControlResult } from "../api/browser-control-model";
+import { browserUseRequestSchema } from "../api/browser-use-model";
 import { onAppWindowMessage, handleAppWindowInvoke } from "./app-windows";
 import { type ControlEndpoint, startControlEndpoint } from "./browser-control-endpoint";
 import {
@@ -27,7 +28,8 @@ import {
 } from "./browser-control-protocol";
 import { ControlConnection, type ControlTab } from "./browser-control-session";
 import { BROWSER_PARTITION, isIncognitoSession } from "./browser-partition";
-import { siteLabel, siteOf } from "./browser-site";
+import { isWebUrl, siteFromPage, siteLabel, urlInSites } from "./browser-site";
+import { closeBrowserUse, runBrowserUse } from "./browser-use";
 import { dispatchingControlInput } from "./control-input";
 import {
   acquireDebugger,
@@ -42,6 +44,7 @@ import {
   BROWSER_CONTROL_CLOSE_TAB,
   BROWSER_CONTROL_DISMISS_NOTICE,
   BROWSER_CONTROL_LISTEN,
+  BROWSER_CONTROL_LIVE_TERMINALS,
   BROWSER_CONTROL_OPEN_TAB,
   BROWSER_CONTROL_PROMPT,
   BROWSER_CONTROL_RESPOND,
@@ -83,6 +86,8 @@ interface Grant {
   closeClient: (() => void) | null;
   refusedConnection: boolean;
   idle: ReturnType<typeof setTimeout> | null;
+  /** The grant's HTTP endpoint, once it has one: where `loxel browser` connects. */
+  http: string;
 }
 
 interface ControlPrompt extends PanelPrompt {
@@ -124,7 +129,7 @@ function savedSites(): Set<string> {
       const parsed: unknown = JSON.parse(safeStorage.decryptString(readFileSync(sitesFile())));
       if (Array.isArray(parsed)) {
         for (const site of parsed)
-          if (typeof site === "string" && siteOf(site) === site) alwaysSites.add(site);
+          if (typeof site === "string" && /^https?:\/\/\S+$/.test(site)) alwaysSites.add(site);
       }
     }
   } catch (error) {
@@ -188,6 +193,8 @@ function ask(
       settled = true;
       if (timer) clearTimeout(timer);
       guest.off("did-start-navigation", onNavigation);
+      guest.off("did-redirect-navigation", onNavigation);
+      guest.off("did-navigate", onCommit);
       guest.off("destroyed", onGone);
       prompts.withdraw(id);
       resolve(answer);
@@ -197,11 +204,22 @@ function ask(
       isSameDocument: boolean;
       url: string;
     }) => {
-      if (details.isMainFrame && !details.isSameDocument && siteOf(details.url) !== site)
+      if (
+        details.isMainFrame &&
+        !details.isSameDocument &&
+        !urlInSites(details.url, new Set([site]))
+      )
         settle("deny");
+    };
+    // A page that leaves the site while the bar asks, by a redirect or a commit included, takes
+    // the question with it: an answer only ever covers the site the bar named.
+    const onCommit = (_event: unknown, url: string) => {
+      if (!urlInSites(url, new Set([site]))) settle("deny");
     };
     const onGone = () => settle("deny");
     guest.on("did-start-navigation", onNavigation);
+    guest.on("did-redirect-navigation", onNavigation);
+    guest.on("did-navigate", onCommit);
     guest.once("destroyed", onGone);
     if (timeoutMs !== null) timer = setTimeout(() => settle("timeout"), timeoutMs);
     id = prompts.show({
@@ -215,26 +233,70 @@ function ask(
   });
 }
 
-/** The site of the guest's page, waiting for its first web page if it has none yet. */
-function pageSite(guest: WebContents): Promise<string | null> {
-  const now = siteOf(guest.getURL());
-  if (now) return Promise.resolve(now);
+/** Whether the guest shows a web page, waiting for its first one (up to 30 seconds) if not yet. */
+function waitForWebPage(guest: WebContents): Promise<boolean> {
+  if (isWebUrl(guest.getURL())) return Promise.resolve(true);
   return new Promise((resolve) => {
-    const done = (site: string | null) => {
+    const done = (shown: boolean) => {
       clearTimeout(timer);
       guest.off("did-navigate", onNavigate);
       guest.off("destroyed", onGone);
-      resolve(site);
+      resolve(shown);
     };
     const onNavigate = (_event: unknown, url: string) => {
-      const site = siteOf(url);
-      if (site) done(site);
+      if (isWebUrl(url)) done(true);
     };
-    const onGone = () => done(null);
-    const timer = setTimeout(() => done(null), FIRST_PAGE_MS);
+    const onGone = () => done(false);
+    const timer = setTimeout(() => done(false), FIRST_PAGE_MS);
     guest.on("did-navigate", onNavigate);
     guest.once("destroyed", onGone);
   });
+}
+
+/** Whether a page at `url` may be controlled under `sites`: on one of them, or a blank page. */
+const allowedUrl = (url: string, sites: ReadonlySet<string>) =>
+  url === "about:blank" || urlInSites(url, sites);
+
+/**
+ * Whether the guest's committed page is one the grant covers: by its URL, and by the origin its
+ * document runs as, since an `about:blank` or `blob:` page runs as the page that made it.
+ */
+function onGrant(guest: WebContents, sites: ReadonlySet<string>): boolean {
+  const { origin } = guest.mainFrame;
+  return allowedUrl(guest.getURL(), sites) && (origin === "null" || urlInSites(origin, sites));
+}
+
+/** Hold the guest's debugger for control, waking the page first if the budget froze it. */
+async function holdForControl(guest: WebContents): Promise<void> {
+  if (holdsDebugger(guest, "freeze")) {
+    // A frozen background page answers nothing.
+    await guest.debugger
+      .sendCommand("Page.setWebLifecycleState", { state: "active" })
+      .catch(() => {});
+    releaseDebugger(guest, "freeze");
+  }
+  acquireDebugger(guest, "control");
+}
+
+/** Let go of a guest held for control that didn't join a grant. */
+function releaseUnjoined(guest: WebContents): void {
+  if (!guest.isDestroyed() && !grantOfGuest.has(guest.id)) releaseDebugger(guest, "control");
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+/**
+ * The site of the guest's current page, from the registrable domain Chromium reports for it
+ * (`Page.Frame.domainAndRegistry`). Needs the guest held for control.
+ */
+async function committedSite(guest: WebContents): Promise<string | null> {
+  const result: unknown = await guest.debugger.sendCommand("Page.getFrameTree");
+  const tree = isRecord(result) && isRecord(result.frameTree) ? result.frameTree : {};
+  const frame = isRecord(tree.frame) ? tree.frame : {};
+  const url = typeof frame.url === "string" ? frame.url : "";
+  const domain = typeof frame.domainAndRegistry === "string" ? frame.domainAndRegistry : "";
+  return siteFromPage(url, domain);
 }
 
 const refused = (
@@ -254,9 +316,28 @@ async function askForGrant(host: WebContents, value: unknown): Promise<BrowserCo
   if (!guest) return refused("failed", "The tab is gone");
   const holder = grantOfGuest.get(guest.id);
   if (holder) return refused("held", `${holder.terminal.label} already controls this tab`);
-  const site = await pageSite(guest);
-  if (!site || guest.isDestroyed()) return refused("failed", "The tab has no web page to control");
+  if (!(await waitForWebPage(guest)))
+    return refused("failed", "The tab has no web page to control");
+  try {
+    await holdForControl(guest);
+    const site = await committedSite(guest);
+    if (!site) return refused("failed", "The tab has no web page to control");
+    return await grantFor(guest, host, terminal, site);
+  } catch (error) {
+    console.warn("[browser-control] Could not attach to a tab:", error);
+    return refused("failed", "Loxel could not attach to the tab");
+  } finally {
+    releaseUnjoined(guest);
+  }
+}
 
+/** Ask about `site` (unless always allowed) and start a grant on the guest's tab. */
+async function grantFor(
+  guest: WebContents,
+  host: WebContents,
+  terminal: BrowserControlTerminal,
+  site: string,
+): Promise<BrowserControlResult> {
   if (!alwaysAllowed(guest, site)) {
     const answer = await ask(
       guest,
@@ -287,70 +368,84 @@ async function askForGrant(host: WebContents, value: unknown): Promise<BrowserCo
     closeClient: null,
     refusedConnection: false,
     idle: null,
+    http: "",
   };
-  try {
-    await joinTab(grant, guest, host);
-  } catch (error) {
-    console.warn("[browser-control] Could not attach to a tab:", error);
-    return refused("failed", "Loxel could not attach to the tab");
-  }
+  // The endpoint first: a grant exists only once a client can reach it.
+  const { urls } = await ensureEndpoint();
+  const endpointUrls = urls(grant.token, endpointGrant(grant));
+  grant.http = endpointUrls.http;
+  await joinTab(grant, guest, host);
   grants.set(grant.token, grant);
   startIdle(grant);
-  const { urls } = await ensureEndpoint();
-  return { status: "allowed", endpoint: urls(grant.token, endpointGrant(grant)) };
+  return { status: "allowed", endpoint: endpointUrls };
 }
 
 // --- Tabs ---
 
 async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Promise<Tab> {
-  if (holdsDebugger(guest, "freeze")) {
-    // A frozen background page answers nothing: wake it first.
-    await guest.debugger
-      .sendCommand("Page.setWebLifecycleState", { state: "active" })
-      .catch(() => {});
-    releaseDebugger(guest, "freeze");
-  }
-  acquireDebugger(guest, "control");
-  const info = (await guest.debugger.sendCommand("Target.getTargetInfo")) as {
-    targetInfo?: { targetId?: string };
-  };
-  const targetId = info.targetInfo?.targetId;
-  if (!targetId) {
-    releaseDebugger(guest, "control");
-    throw new Error("No target id");
-  }
-
-  const onMessage = (_event: unknown, method: string, params: unknown, sessionId?: string) => {
-    if (tab.paused) return;
-    grant.connection?.guestEvent(
-      targetId,
-      method,
-      (params ?? {}) as Params,
-      sessionId || undefined,
-    );
-  };
-  const onDetach = () => {
-    // Chromium dropped the attachment (the page is closing): the tab leaves the grant. Attaching
-    // again here would be dropped again at once.
-    if (!detachingDebugger(guest)) leaveTab(grant, tab);
-  };
+  // Navigation listeners go on before any wait, so a navigation that starts meanwhile (a redirect,
+  // the page the panel is loading) is seen; until the tab exists, it only marks the tab off-grant.
+  let tab: Tab | null = null;
+  let leftGrant = false;
   const onNavigationStart = (details: {
     isMainFrame: boolean;
     isSameDocument: boolean;
     url: string;
   }) => {
     if (!details.isMainFrame || details.isSameDocument) return;
-    const site = siteOf(details.url);
-    if (site && !grant.sites.has(site)) pause(grant, tab, site);
+    if (allowedUrl(details.url, grant.sites)) return;
+    if (tab) pause(grant, tab);
+    else leftGrant = true;
   };
-  const onNavigated = (_event: unknown, url: string) => {
-    const site = siteOf(url);
-    if (tab.paused && (!site || grant.sites.has(site))) resume(grant, tab);
+  const onNavigated = () => {
+    if (!tab) return;
+    if (onGrant(guest, grant.sites)) resume(grant, tab);
+    else {
+      pause(grant, tab);
+      if (isWebUrl(guest.getURL())) void askForSite(grant, tab);
+    }
   };
-  const onGone = () => leaveTab(grant, tab);
+  guest.on("did-start-navigation", onNavigationStart);
+  guest.on("did-redirect-navigation", onNavigationStart);
+  guest.on("did-navigate", onNavigated);
+  const dropNavigationListeners = () => {
+    guest.off("did-start-navigation", onNavigationStart);
+    guest.off("did-redirect-navigation", onNavigationStart);
+    guest.off("did-navigate", onNavigated);
+  };
 
-  const tab: Tab = {
-    targetId,
+  let targetId: string | undefined;
+  try {
+    await holdForControl(guest);
+    const info: unknown = await guest.debugger.sendCommand("Target.getTargetInfo");
+    const target = isRecord(info) && isRecord(info.targetInfo) ? info.targetInfo : {};
+    targetId = typeof target.targetId === "string" ? target.targetId : undefined;
+  } finally {
+    if (!targetId) dropNavigationListeners();
+  }
+  if (!targetId) throw new Error("No target id");
+  const id = targetId;
+
+  const onMessage = (_event: unknown, method: string, params: unknown, sessionId?: string) => {
+    if (!tab || tab.paused) return;
+    grant.connection?.guestEvent(
+      id,
+      method,
+      isRecord(params) ? params : {},
+      sessionId || undefined,
+    );
+  };
+  const onDetach = () => {
+    // Chromium dropped the attachment (the page is closing): the tab leaves the grant. Attaching
+    // again here would be dropped again at once.
+    if (tab && !detachingDebugger(guest)) leaveTab(grant, tab);
+  };
+  const onGone = () => {
+    if (tab) leaveTab(grant, tab);
+  };
+
+  tab = {
+    targetId: id,
     guest,
     host,
     paused: false,
@@ -363,22 +458,24 @@ async function joinTab(grant: Grant, guest: WebContents, host: WebContents): Pro
     release: () => {
       guest.debugger.off("message", onMessage);
       guest.debugger.off("detach", onDetach);
-      guest.off("did-start-navigation", onNavigationStart);
-      guest.off("did-redirect-navigation", onNavigationStart);
-      guest.off("did-navigate", onNavigated);
+      dropNavigationListeners();
       guest.off("destroyed", onGone);
     },
   };
   guest.debugger.on("message", onMessage);
   guest.debugger.on("detach", onDetach);
-  guest.on("did-start-navigation", onNavigationStart);
-  guest.on("did-redirect-navigation", onNavigationStart);
-  guest.on("did-navigate", onNavigated);
   guest.once("destroyed", onGone);
 
   grant.tabs.set(guest.id, tab);
   grantOfGuest.set(guest.id, grant);
-  grant.connection?.tabAvailable(tab);
+  // The page may already be off the grant: a redirect or a navigation while the bar asked.
+  if (leftGrant || !onGrant(guest, grant.sites)) {
+    tab.paused = true;
+    resetDebugger(guest);
+    if (isWebUrl(guest.getURL())) void askForSite(grant, tab);
+  } else {
+    grant.connection?.tabAvailable(tab);
+  }
   sendState(tab, grant);
   return tab;
 }
@@ -399,34 +496,40 @@ function leaveTab(grant: Grant, tab: Tab): void {
   if (grant.tabs.size === 0) endGrant(grant);
 }
 
-/** The tab left the grant's sites: the client loses it, and its state, until the user allows the new site. */
-function pause(grant: Grant, tab: Tab, site: string): void {
-  if (!tab.paused) {
-    tab.paused = true;
-    grant.connection?.tabGone(tab.targetId);
-    resetDebugger(tab.guest);
-  }
+/**
+ * The tab started loading a page off the grant's sites: the client loses it, and what it set on it,
+ * before the page commits. Once the page commits, the bar asks about its site (`askForSite`).
+ */
+function pause(grant: Grant, tab: Tab): void {
+  if (tab.paused) return;
+  tab.paused = true;
+  grant.connection?.tabGone(tab.targetId);
+  resetDebugger(tab.guest);
   sendState(tab, grant);
-  if (alwaysAllowed(tab.guest, site)) {
-    grant.sites.add(site);
-    return;
-  }
-  void ask(
-    tab.guest,
-    tab.host,
-    site,
-    { kind: "site", terminalLabel: grant.terminal.label },
-    null,
-  ).then((answer) => {
-    if ((answer !== "allow" && answer !== "always") || !grantOfGuest.has(tab.guest.id)) return;
-    grant.sites.add(site);
+}
+
+/** A paused tab committed a page off the grant's sites: ask whether to add the site. */
+async function askForSite(grant: Grant, tab: Tab): Promise<void> {
+  const site = await committedSite(tab.guest).catch(() => null);
+  if (!site || !tab.paused || grantOfGuest.get(tab.guest.id) !== grant) return;
+  if (!alwaysAllowed(tab.guest, site)) {
+    const answer = await ask(
+      tab.guest,
+      tab.host,
+      site,
+      { kind: "site", terminalLabel: grant.terminal.label },
+      null,
+    );
+    if ((answer !== "allow" && answer !== "always") || grantOfGuest.get(tab.guest.id) !== grant) {
+      return;
+    }
     if (answer === "always" && !isIncognitoSession(tab.guest.session)) {
       savedSites().add(site);
       saveSites();
     }
-    const current = siteOf(tab.guest.getURL());
-    if (!current || grant.sites.has(current)) resume(grant, tab);
-  });
+  }
+  grant.sites.add(site);
+  if (onGrant(tab.guest, grant.sites)) resume(grant, tab);
 }
 
 function resume(grant: Grant, tab: Tab): void {
@@ -441,6 +544,9 @@ let nextOpenRequest = 1;
 const openRequests = new Map<number, (guest: WebContents, host: WebContents) => void>();
 
 function createClientTab(grant: Grant, url: string): Promise<string> {
+  if (url !== "about:blank" && !isWebUrl(url)) {
+    return Promise.reject(new Error("Loxel's browser control opens only web pages"));
+  }
   const [first] = grant.tabs.values();
   if (!first) return Promise.reject(new Error("The grant has no tab to open a tab next to"));
   const requestId = nextOpenRequest++;
@@ -451,7 +557,7 @@ function createClientTab(grant: Grant, url: string): Promise<string> {
     }, FIRST_PAGE_MS);
     openRequests.set(requestId, (guest, host) => {
       clearTimeout(timer);
-      void admitTab(grant, guest, host, siteOf(url), CLIENT_TAB_ANSWER_MS).then((tab) => {
+      void admitTab(grant, guest, host, isWebUrl(url), CLIENT_TAB_ANSWER_MS).then((tab) => {
         if (tab) return resolve(tab.targetId);
         closeTab(guest);
         reject(new Error(`The user did not allow control of ${url}`));
@@ -466,34 +572,45 @@ function createClientTab(grant: Grant, url: string): Promise<string> {
 }
 
 /**
- * Join a new tab to `grant`: at once on one of its sites (or a blank page), after asking on another
- * (`timeoutMs`, or until the page leaves). Resolves null when it didn't join.
+ * Join a new tab to `grant`: at once on one of its sites (or a blank page, when `webPage` is
+ * false), after asking on another (`timeoutMs`, or until the page leaves). Resolves null when it
+ * didn't join.
  */
 async function admitTab(
   grant: Grant,
   guest: WebContents,
   host: WebContents,
-  site: string | null,
+  webPage: boolean,
   timeoutMs: number | null,
 ): Promise<Tab | null> {
-  if (!grants.has(grant.token) || grantOfGuest.has(guest.id)) return null;
-  if (site && !grant.sites.has(site) && !alwaysAllowed(guest, site)) {
-    const answer = await ask(
-      guest,
-      host,
-      site,
-      { kind: "site", terminalLabel: grant.terminal.label },
-      timeoutMs,
-    );
-    if (answer !== "allow" && answer !== "always") return null;
-    if (answer === "always" && !isIncognitoSession(guest.session)) {
-      savedSites().add(site);
-      saveSites();
+  const open = () => grants.has(grant.token) && !guest.isDestroyed() && !grantOfGuest.has(guest.id);
+  if (!open()) return null;
+  if (webPage && !(await waitForWebPage(guest))) return null;
+  try {
+    await holdForControl(guest);
+    if (webPage && !urlInSites(guest.getURL(), grant.sites)) {
+      const site = await committedSite(guest);
+      if (!site) return null;
+      if (!alwaysAllowed(guest, site)) {
+        const answer = await ask(
+          guest,
+          host,
+          site,
+          { kind: "site", terminalLabel: grant.terminal.label },
+          timeoutMs,
+        );
+        if (answer !== "allow" && answer !== "always") return null;
+        if (answer === "always" && !isIncognitoSession(guest.session)) {
+          savedSites().add(site);
+          saveSites();
+        }
+      }
+      grant.sites.add(site);
     }
+    return open() ? await joinTab(grant, guest, host) : null;
+  } finally {
+    releaseUnjoined(guest);
   }
-  if (site) grant.sites.add(site);
-  if (guest.isDestroyed() || !grants.has(grant.token) || grantOfGuest.has(guest.id)) return null;
-  return joinTab(grant, guest, host);
 }
 
 function closeTab(guest: WebContents): void {
@@ -512,14 +629,16 @@ function tabOpened(event: IpcMainEvent, value: unknown): void {
   if (parsed.data.requestId !== undefined) {
     const open = openRequests.get(parsed.data.requestId);
     openRequests.delete(parsed.data.requestId);
-    open?.(guest, host);
+    // A tab that came after its request gave up is nobody's: close it.
+    if (open) open(guest, host);
+    else closeTab(guest);
     return;
   }
   const opener = hostedWebview(host, parsed.data.openerWebContentsId);
   const grant = opener ? grantOfGuest.get(opener.id) : undefined;
   if (!grant) return;
   // A tab the controlled page opened joins on the grant's sites; on another site it asks.
-  void pageSite(guest).then((site) => admitTab(grant, guest, host, site, null));
+  void admitTab(grant, guest, host, true, null);
 }
 
 // --- Grants and their client ---
@@ -532,6 +651,7 @@ function startIdle(grant: Grant): void {
 function endGrant(grant: Grant): void {
   if (!grants.delete(grant.token)) return;
   if (grant.idle) clearTimeout(grant.idle);
+  closeBrowserUse(grant.http);
   grant.closeClient?.();
   grant.connection = null;
   for (const tab of [...grant.tabs.values()]) leaveTab(grant, tab);
@@ -562,6 +682,15 @@ function endpointGrant(grant: Grant) {
     refused: () => {
       grant.refusedConnection = true;
       sendGrantState(grant);
+    },
+    command: async (value: unknown) => {
+      const parsed = browserUseRequestSchema.safeParse(value);
+      if (!parsed.success) throw new Error("Unknown browser command");
+      if (parsed.data.command === "stop") {
+        endGrant(grant);
+        return { output: "Stopped controlling the tabs" };
+      }
+      return runBrowserUse(grant.http, parsed.data);
     },
     connect: (socket: { send: (data: string) => void; close: () => void }) => {
       if (grant.idle) clearTimeout(grant.idle);
@@ -609,6 +738,10 @@ function ensureEndpoint(): Promise<ControlEndpoint> {
   endpoint ??= startControlEndpoint((token) => {
     const grant = grants.get(token);
     return grant ? endpointGrant(grant) : undefined;
+  }).catch((error: unknown) => {
+    // The next request tries again.
+    endpoint = null;
+    throw error;
   });
   return endpoint;
 }
@@ -643,6 +776,13 @@ export function installBrowserControl(): void {
   onAppWindowMessage(BROWSER_CONTROL_TERMINAL_ENDED, (_event, terminalId) => {
     if (typeof terminalId !== "string") return;
     for (const grant of [...grants.values()]) if (grant.terminal.id === terminalId) endGrant(grant);
+  });
+  onAppWindowMessage(BROWSER_CONTROL_LIVE_TERMINALS, (_event, ids) => {
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) return;
+    const live = new Set(ids);
+    for (const grant of [...grants.values()]) {
+      if (grant.terminal.id !== undefined && !live.has(grant.terminal.id)) endGrant(grant);
+    }
   });
   handleAppWindowInvoke(BROWSER_CONTROL_SITES_GET, () => [...savedSites()].toSorted());
   onAppWindowMessage(BROWSER_CONTROL_SITE_REVOKE, (_event, site) => {

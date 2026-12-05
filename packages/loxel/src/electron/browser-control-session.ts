@@ -63,8 +63,13 @@ const isObject = (value: unknown): value is Params =>
 
 const newSessionId = () => randomBytes(16).toString("hex").toUpperCase();
 
-/** Child target types that may pass, when on the grant's sites. */
-const CHILD_TYPES = new Set(["iframe", "worker", "shared_worker", "service_worker"]);
+/**
+ * Child target types that may pass, when on the grant's sites: the page's workers, which can't
+ * navigate. Frame targets never pass. Chromium isolates sites in processes, so a frame of the
+ * page's own site lives in the page's process and is reached through the page's session; a frame
+ * target is another site's, or one that may navigate to another site before its target says so.
+ */
+const CHILD_TYPES = new Set(["worker", "shared_worker", "service_worker"]);
 
 export class ControlConnection {
   #autoAttach = false;
@@ -297,7 +302,8 @@ export class ControlConnection {
         const url = typeof info.url === "string" ? info.url : "";
         const targetId = typeof info.targetId === "string" ? info.targetId : "";
         if (!CHILD_TYPES.has(type) || !page.ledger.allowsUrl(url)) {
-          // Another site's frame (or a target kind clients get no session for): let it run, unseen.
+          // A frame, another site's worker, or a target kind clients get no session for: let it run,
+          // unseen.
           void page.tab.send("Runtime.runIfWaitingForDebugger", {}, childSessionId).catch(() => {});
           void page.tab
             .send("Target.detachFromTarget", { sessionId: childSessionId }, parentGuestSessionId)

@@ -133,9 +133,9 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
 
 /**
  * A browser panel's content in dockview: the slot its page is shown over. The page loads on `url`
- * the first time the panel is shown, unless browser control loaded it earlier (`loadBrowserPage`); an incognito tab's on the URL kept in memory for it, and one
- * with none kept (a placeholder from before a restart, or another window's) is closed: incognito
- * tabs don't come back, as in Chrome.
+ * the first time the panel is shown, unless browser control loaded it earlier (`loadBrowserPage`);
+ * an incognito tab's on the URL kept in memory for it, and one with none kept (a placeholder from
+ * before a restart, or another window's) is closed: incognito tabs don't come back, as in Chrome.
  */
 export function BrowserPageSlot({
   url,

@@ -1,8 +1,27 @@
 #!/usr/bin/env bun
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { AgentOrigin } from "./api/agent-terminal-model";
-import type { BrowserControlRequestBody } from "./api/browser-control-model";
-import { requestBrowserControl } from "./browser-control-request";
-import { type ControlArgs, parseOpenArgs, parseTerminalArgs, planOpens } from "./cli-args";
+import type {
+  BrowserControlEndpoint,
+  BrowserControlRequestBody,
+} from "./api/browser-control-model";
+import {
+  requestBrowserControl,
+  sendBrowserCommand,
+  terminalBrowserEndpoint,
+} from "./browser-control-request";
+import {
+  BROWSER_USAGE,
+  type BrowserArgs,
+  type BrowserCommandArgs,
+  type ControlArgs,
+  parseBrowserArgs,
+  parseOpenArgs,
+  parseTerminalArgs,
+  planOpens,
+} from "./cli-args";
 import { codingAgentName, isCodingAgent } from "./coding-agent-env";
 import { SOCKET_URL, findServer, givenServerGone, waitForServer } from "./find-server";
 import { WINDOW_WAIT_MS, requestOpenAll } from "./open-request";
@@ -67,10 +86,15 @@ async function reachServer(
 }
 
 /**
- * `loxel --control`: ask for control of a tab, and print the endpoint once the user allows it. The
- * worktree is resolved as for a URL open, except that an open tab needs none.
+ * `loxel --control` and `loxel browser open`: ask for control of a tab, and call `onAllowed` once
+ * the user allows it. The worktree is resolved as for a URL open, except that an open tab needs
+ * none.
  */
-async function controlTab(parsed: ControlArgs, focus: boolean): Promise<void> {
+async function controlTab(
+  parsed: ControlArgs,
+  focus: boolean,
+  onAllowed: (endpoint: BrowserControlEndpoint) => void,
+): Promise<void> {
   const isInsideLoxel = process.env.LOXEL === "1";
   const envWorktree = process.env.LOXEL_WORKTREE;
   const envWindowId = process.env.LOXEL_WINDOW_ID;
@@ -104,11 +128,70 @@ async function controlTab(parsed: ControlArgs, focus: boolean): Promise<void> {
     onAsked: () => process.stderr.write("loxel: waiting for you to allow control in Loxel...\n"),
   });
   if (result.status === "allowed") {
-    console.log(parsed.ws ? result.endpoint.ws : result.endpoint.http);
+    onAllowed(result.endpoint);
     return;
   }
   process.stderr.write(`loxel: ${result.message}\n`);
   process.exitCode = 1;
+}
+
+const NO_BROWSER_TAB =
+  "this terminal controls no browser tab: run `loxel browser open <url>` first";
+
+/** `loxel browser`: print its usage, ask for control of a tab, or run a command on it. */
+async function browser(parsed: BrowserArgs): Promise<void> {
+  if ("help" in parsed) {
+    console.log(BROWSER_USAGE);
+    return;
+  }
+  if ("open" in parsed) {
+    const { open } = parsed;
+    const what = "url" in open.control ? open.control.url : open.control.tab;
+    await controlTab(open, open.focus ?? !isCodingAgent(process.env), () => {
+      console.log(
+        `Controlling ${what} from this terminal. Run \`loxel browser snapshot\` to see the page.`,
+      );
+    });
+    return;
+  }
+  await browserCommand(parsed);
+}
+
+/**
+ * The grant's endpoint: `--endpoint`, else `LOXEL_BROWSER_ENDPOINT`, else the latest one the server
+ * remembers for this Loxel terminal. Null when there is none.
+ */
+async function browserEndpoint(given: string | undefined): Promise<string | null> {
+  if (given) return given;
+  if (process.env.LOXEL_BROWSER_ENDPOINT) return process.env.LOXEL_BROWSER_ENDPOINT;
+  const terminalId = process.env.LOXEL === "1" ? process.env.LOXEL_TERMINAL_ID : undefined;
+  if (!terminalId) return null;
+  const found = await findServer(process.env);
+  if (!found) return null;
+  return terminalBrowserEndpoint(SOCKET_URL, terminalId, found.socket);
+}
+
+/** Send a command to the terminal's grant and print its answer; a screenshot is saved first. */
+async function browserCommand({ request, endpoint, file }: BrowserCommandArgs): Promise<void> {
+  const found = await browserEndpoint(endpoint);
+  const result = found ? await sendBrowserCommand(found, request) : { status: "ended" as const };
+  if (result.status === "ended") {
+    process.stderr.write(`loxel: ${NO_BROWSER_TAB}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  if (result.status === "failed") {
+    process.stderr.write(`loxel: ${result.message}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const { output, png } = result.reply;
+  if (output) console.log(output);
+  if (request.command !== "screenshot") return;
+  if (!png) throw new Error("Loxel sent no image for the screenshot");
+  const path = file ?? join(tmpdir(), `loxel-screenshot-${Date.now()}.png`);
+  await Bun.write(path, Buffer.from(png, "base64"));
+  console.log(path);
 }
 
 async function main(): Promise<void> {
@@ -126,6 +209,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  // `loxel browser ...` asks for control of a tab, or drives the one this terminal controls.
+  if (args[0] === "browser") {
+    await browser(parseBrowserArgs(args.slice(1), process.cwd()));
+    return;
+  }
+
   // `loxel terminal ...` opens a terminal panel, anything else files, folders and URLs. Parsed first
   // so bad flags fail before any launch.
   const parsed =
@@ -137,7 +226,9 @@ async function main(): Promise<void> {
   const codingAgent = isCodingAgent(process.env);
   const focus = parsed.focus ?? !codingAgent;
   if ("control" in parsed) {
-    await controlTab(parsed, focus);
+    await controlTab(parsed, focus, (endpoint) => {
+      console.log(parsed.ws ? endpoint.ws : endpoint.http);
+    });
     return;
   }
 
