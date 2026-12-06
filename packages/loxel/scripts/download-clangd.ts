@@ -35,7 +35,12 @@ const stamp = path.join(BUILD_DIR, "clangd.version");
 const ARCH = targetArch();
 const STAMP_VALUE = `${VERSION}-${ARCH}`;
 
-if (existsSync(stamp) && readFileSync(stamp, "utf8") === STAMP_VALUE) {
+if (
+  existsSync(stamp) &&
+  existsSync(outBinary) &&
+  existsSync(outResourceDir) &&
+  readFileSync(stamp, "utf8") === STAMP_VALUE
+) {
   console.log(`clangd ${STAMP_VALUE} already present at ${outBinary}, skipping download`);
   process.exit(0);
 }

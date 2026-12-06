@@ -20,9 +20,8 @@ export function embeddedHostBuildId(): string | null {
 
 /**
  * Hash the host's bundle, minified so that comments and formatting do not start a new generation,
- * with the Bun version and the architecture that run it. The architecture is this process's: the
- * release builds each architecture on a machine of that architecture, and a server run from
- * source runs its host with its own Bun.
+ * with the Bun version and the target architecture. Build scripts pass `targetArch()` when
+ * cross-compiling; a server run from source defaults to its own `process.arch`.
  */
 export async function computeHostBuildId(
   entry = TERMINAL_HOST_ENTRY,

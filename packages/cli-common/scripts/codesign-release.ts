@@ -3,7 +3,7 @@
  * requirement installed binaries check updates against, and that it still runs under the hardened
  * runtime. Run by the release workflows on macOS.
  *
- * Usage: bun packages/cli-common/scripts/codesign-release.ts <binary> <package-name>
+ * Usage: bun packages/cli-common/scripts/codesign-release.ts [--no-run] <binary> <package-name>
  */
 import path from "node:path";
 

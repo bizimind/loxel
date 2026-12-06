@@ -96,6 +96,7 @@ export class YamlLspManager extends StdioLspManager<BaseLspSession> {
     return this.resolveBundledBinary(
       "yaml-language-server.js",
       path.resolve(import.meta.dir, "../../build/yaml-language-server.js"),
+      false,
     );
   }
 

@@ -2,10 +2,11 @@
  * Starting a terminal host process, detached from the server so it outlives it. See
  * docs/TERMINAL_HOST.md#the-process.
  *
- * - A packaged server (a compiled binary) runs the host binary bundled next to it, from a clone
- *   at `<stateDir>/terminal-host/bin/<hostBuildId>/`, so no host maps a file of the app bundle and
- *   an update can replace the bundle under running hosts. On APFS the clone is copy-on-write and
- *   takes no space; elsewhere it is a copy.
+ * - A packaged server (a compiled binary) clones itself to
+ *   `<stateDir>/terminal-host/bin/<hostBuildId>/loxel-terminal-host` and runs it with
+ *   `--loxel-terminal-host`, so no host maps a file of the app bundle and an update can replace
+ *   the bundle under running hosts. On APFS the clone is copy-on-write and takes no space;
+ *   elsewhere it is a copy.
  * - A server built as a bundle runs the host bundle next to its own with the same Bun.
  * - A server run from source runs the host's source with the same Bun; nothing is copied.
  *
@@ -28,12 +29,12 @@ import { ensurePrivateDir } from "@/socket-paths";
 import { TERMINAL_HOST_ENTRY, embeddedHostBuildId } from "./host-build-id";
 import {
   TERMINAL_HOST_BINARY,
-  TERMINAL_HOST_FLAG,
   hostBinDir,
   hostLogPath,
   hostLogsDir,
   hostSocketPath,
 } from "./host-files";
+import { TERMINAL_HOST_FLAG } from "./host-flag";
 
 /** How long a starting host has to report its socket up. */
 const READY_TIMEOUT_MS = 15_000;

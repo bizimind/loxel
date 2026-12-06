@@ -8,7 +8,7 @@
  * passes if it has a slice for the target.
  */
 
-import { readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 const MACH_O_CPUS = new Map([
@@ -58,12 +58,15 @@ export function binaryPlatforms(header: Uint8Array): string[] | null {
   return null;
 }
 
-/** Every file under `dir`. Symlinks aren't followed: an app's frameworks link back into themselves. */
-function filesUnder(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const entryPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) return filesUnder(entryPath);
-    return entry.isFile() ? [entryPath] : [];
+/** Every file under `entryPath` (a file itself, or recursively under a directory). Symlinks aren't followed. */
+export function filesUnder(entryPath: string): string[] {
+  const stat = lstatSync(entryPath);
+  if (stat.isFile()) return [entryPath];
+  if (!stat.isDirectory()) return [];
+  return readdirSync(entryPath, { withFileTypes: true }).flatMap((entry) => {
+    const childPath = path.join(entryPath, entry.name);
+    if (entry.isDirectory()) return filesUnder(childPath);
+    return entry.isFile() ? [childPath] : [];
   });
 }
 

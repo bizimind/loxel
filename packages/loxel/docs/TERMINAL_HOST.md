@@ -32,7 +32,7 @@ The sessions run in `loxel-terminal-host`, a separate process started detached f
 
 ## The boundary
 
-Nothing under `src/terminal-host/` imports from `src/server/`, directly or through what it imports, so the host can run without the server and outlive it. The host's own entry point makes the bundler hold to it too: `loxel-terminal-host` contains only what `main.ts` reaches. [import-boundary.test.ts](../src/terminal-host/import-boundary.test.ts) walks the import graph of every file in the folder, type imports included, and fails with the chain of imports that reaches a server module. What both sides need lives where neither pulls in the other, and imports nothing itself:
+Nothing under `src/terminal-host/` imports from `src/server/`, directly or through what it imports, so the host can run without the server and outlive it, and `computeHostBuildId` hashes only what `main.ts` reaches. [import-boundary.test.ts](../src/terminal-host/import-boundary.test.ts) walks the import graph of every file in the folder, type imports included, and fails with the chain of imports that reaches a server module. What both sides need lives where neither pulls in the other, and imports nothing itself:
 
 - [terminal-stream.ts](../src/api/terminal-stream.ts): `TerminalState`, what a `state` event carries and `terminal_state` forwards, next to the binary frame codec the renderer and the server share.
 - [terminal-limits.ts](../src/api/terminal-limits.ts): the size and scrollback bounds and their clamps, which the host enforces whatever it is sent.

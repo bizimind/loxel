@@ -22,9 +22,6 @@ import { socketDir } from "@/socket-paths";
 /** The name of the cloned host binary in `bin/<hostBuildId>/`. */
 export const TERMINAL_HOST_BINARY = "loxel-terminal-host";
 
-/** Leading argv flag that tells `loxel-server` to run as the terminal host. */
-export const TERMINAL_HOST_FLAG = "--loxel-terminal-host";
-
 /** Host IDs are this many hex characters, which keeps socket paths short. */
 const HOST_ID_LENGTH = 8;
 const HOST_ID = /^[0-9a-f]{8}$/;

@@ -12,42 +12,31 @@ on:
       - "!packages/loxel/e2e/**"
       - "!packages/loxel/scripts/demo/**"
       - ".github/workflows/release-loxel.yml"
-  # Manual release for changes outside packages/loxel (e.g. root lockfile/override bumps), or a
-  # dry-run build when dispatched from a non-main branch (builds, signs, and notarizes without
-  # bumping, tagging, uploading, or publishing).
+  # Manual release for changes outside packages/loxel (e.g. root lockfile/override bumps)
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-loxel-${{ github.ref }}
+  group: release-loxel
   cancel-in-progress: false
 
 jobs:
   check-and-bump:
-    # Skip release commits on main; allow manual dry-run dispatches on non-main branches.
-    if: "(github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(loxel): release')) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')"
+    # Skip release commits; manual runs only from main (the bump commit is pushed to main)
+    if: "github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(loxel): release')"
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
     timeout-minutes: 2
     outputs:
       version: ${{ steps.bump.outputs.version }}
       tag: ${{ steps.bump.outputs.tag }}
       terminal_host_protocol: ${{ steps.protocol.outputs.terminal_host_protocol }}
-      dry_run: ${{ steps.mode.outputs.dry_run }}
+      electron_build_id: ${{ steps.electron.outputs.build_id }}
     steps:
-      - name: Determine release mode
-        id: mode
-        run: |
-          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            echo "dry_run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "dry_run=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           token: ${{ secrets.GH_PAT_CONTENT_WRITE }}
 
       - uses: oven-sh/setup-bun@v2
@@ -56,8 +45,14 @@ jobs:
 
       # Before anything is bumped, committed or tagged: a release whose patched Electron isn't in
       # R2 for both architectures would fail later and leave an orphaned release commit and tag.
+      # Also record the build ID (Electron version + patches hash) so build-electron caches
+      # patched Electron across version bumps.
       - name: Check patched Electron is uploaded
-        run: bun packages/loxel/scripts/fetch-electron.ts --check
+        id: electron
+        run: |
+          set -euo pipefail
+          bun packages/loxel/scripts/fetch-electron.ts --check
+          echo "build_id=$(bun packages/loxel/scripts/fetch-electron.ts --print-id)" >> "$GITHUB_OUTPUT"
         env:
           R2_PRIVATE_ACCESS_KEY_ID: ${{ secrets.R2_PRIVATE_ACCESS_KEY_ID }}
           R2_PRIVATE_SECRET_ACCESS_KEY: ${{ secrets.R2_PRIVATE_SECRET_ACCESS_KEY }}
@@ -83,11 +78,6 @@ jobs:
           set -euo pipefail
           cd packages/loxel
           CURRENT=$(jq -r .version package.json)
-          if [ "${{ steps.mode.outputs.dry_run }}" = "true" ]; then
-            echo "version=$CURRENT" >> "$GITHUB_OUTPUT"
-            echo "tag=${{ github.sha }}" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           NEW_VERSION=$(bun -e '
             const [major, minor, patch] = process.argv[1].split(".").map(Number);
             if ([major, minor, patch].some((n) => !Number.isInteger(n))) {
@@ -102,7 +92,6 @@ jobs:
           mv tmp.json package.json
 
       - name: Commit and tag
-        if: steps.mode.outputs.dry_run != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -115,9 +104,9 @@ jobs:
 
           git add packages/loxel/package.json
           git commit -m "chore(loxel): release v${{ steps.bump.outputs.version }}"
-          git tag "${{ steps.bump.outputs.tag }}"
 
-          # Retry loop for push (handles race with other releases)
+          # Retry loop for push (handles race with other releases); tag only after push succeeds
+          # so a rebase never leaves the tag pointing at a pre-rebase commit.
           for i in $(seq 1 10); do
             git pull --rebase origin main
             if git push origin main; then
@@ -131,12 +120,13 @@ jobs:
             sleep 3
           done
 
+          git tag "${{ steps.bump.outputs.tag }}"
           git push origin --tags
 
   # Build the signed and notarized app (macOS only). Both arm64 and x64 build on Apple Silicon
   # Blacksmith runners: `bun build --compile`, Go (`CGO_ENABLED=0`), language server downloads,
   # patched Electron, codesign, and electron-builder all target `LOXEL_TARGET_ARCH`, and
-  # `check-binary-arch.ts` verifies every Mach-O header in the packaged app.
+  # `check-binary-arch.ts` verifies every Mach-O header in the packaged app and standalone CLI.
   build-electron:
     needs: check-and-bump
     strategy:
@@ -199,6 +189,7 @@ jobs:
             packages/loxel/build/tombi.source
             packages/loxel/build/eslint-language-server-source
           key: loxel-lsp-darwin-${{ matrix.arch }}-${{ hashFiles('packages/loxel/scripts/go-toolchain.*', 'packages/loxel/scripts/language-servers/*.json', 'packages/loxel/scripts/download-*.ts', 'packages/loxel/scripts/build-gopls.ts', 'packages/loxel/scripts/build-terraform-ls.ts', 'packages/loxel/scripts/build-eslint-language-server.ts') }}
+          restore-keys: loxel-lsp-darwin-${{ matrix.arch }}-
 
       - name: Cache Bun cross-compile runtime
         if: matrix.arch == 'x64'
@@ -211,7 +202,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: packages/loxel/build/electron-dist
-          key: loxel-electron-darwin-${{ matrix.arch }}-${{ hashFiles('packages/loxel/package.json', 'packages/loxel/electron/**') }}
+          key: loxel-electron-darwin-${{ matrix.arch }}-${{ needs.check-and-bump.outputs.electron_build_id }}
 
       - name: Cache electron-builder toolsets
         uses: actions/cache@v6
@@ -344,7 +335,7 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=4096"
 
       - name: Check binary architectures
-        run: bun packages/loxel/scripts/check-binary-arch.ts darwin-${{ matrix.arch }} packages/loxel/release
+        run: bun packages/loxel/scripts/check-binary-arch.ts darwin-${{ matrix.arch }} packages/loxel/release packages/loxel/build/loxel
 
       # electron-updater reads its cache folder from this file on every download.
       - name: Check the updater config is packaged
@@ -393,7 +384,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload to R2
-        if: needs.check-and-bump.outputs.dry_run != 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -422,10 +412,9 @@ jobs:
           done
 
   release:
-    if: needs.check-and-bump.outputs.dry_run != 'true'
     needs: [check-and-bump, build-electron]
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
-    timeout-minutes: 1
+    timeout-minutes: 3
     steps:
       - name: Generate manifest
         run: |
@@ -547,5 +536,5 @@ jobs:
     uses: ./.github/workflows/build-loxel-server.yml
     with:
       ref: ${{ needs.check-and-bump.outputs.tag }}
-      upload: ${{ needs.check-and-bump.outputs.dry_run != 'true' }}
+      upload: true
     secrets: inherit

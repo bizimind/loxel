@@ -691,7 +691,14 @@ export abstract class StdioLspManager<TSession extends BaseLspSession, TContext 
     const viaBun = this.runJsWithBun && bin.endsWith(".js");
     const nullConfig = process.platform === "win32" ? "NUL" : "/dev/null";
     const cmd = viaBun
-      ? [process.execPath, "--no-env-file", `--config=${nullConfig}`, bin, ...args]
+      ? [
+          process.execPath,
+          "--no-env-file",
+          `--config=${nullConfig}`,
+          "--install=disable",
+          bin,
+          ...args,
+        ]
       : [bin, ...args];
     const bunEnv = viaBun && Bun.main.startsWith("/$bunfs/") ? { BUN_BE_BUN: "1" } : {};
     this.log.info(`Spawning ${this.name} ${args.join(" ")}: ${bin}`);
@@ -705,7 +712,7 @@ export abstract class StdioLspManager<TSession extends BaseLspSession, TContext 
         // Login-shell environment, so servers that run user tools (basedpyright's
         // interpreter probe, terraform-ls's `terraform`) find the user's PATH
         // even when Loxel was launched from Finder.
-        env: { ...buildSpawnEnv(), NODE_OPTIONS: "", ...opts.env, ...bunEnv },
+        env: { ...buildSpawnEnv(), NODE_OPTIONS: "", BUN_OPTIONS: "", ...opts.env, ...bunEnv },
       }),
     );
 

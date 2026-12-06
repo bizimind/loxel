@@ -7,7 +7,7 @@
  * bundles them, or a language server is built from them), so it lists each with its whole
  * dependency tree. Run it after `pnpm install`, since pnpm reads licenses from the installed
  * packages. To it are added what the lockfile does not hold: the patched Electron, the Bun runtime
- * that `bun build --compile` puts in loxel-server and the compiled language servers, the component
+ * that `bun build --compile` puts in loxel-server and the standalone CLI, the component
  * each language server manifest names (see language-server-manifest.ts), and, read from each Go
  * binary among the built language servers, the Go modules and standard library compiled into it.
  * The language servers must be built and staged first (`pnpm run build:server:standalone`).
@@ -75,7 +75,7 @@ export function electronComponent(
   };
 }
 
-/** The Bun runtime compiled into loxel-server and the Bun-compiled language servers. */
+/** The Bun runtime compiled into loxel-server and the standalone CLI. */
 export function bunComponent(version: string): Component {
   const purl = `pkg:github/oven-sh/bun@bun-v${version}`;
   return {
@@ -203,9 +203,52 @@ export function checkNpmDependencies(manifests: Manifest[], packageJson: unknown
 }
 
 /**
- * The SBOM of the app built on this machine. pnpm installs, and so lists, only this machine's
- * platform packages (TypeScript's compiler is one), so each architecture's app gets its own. With
- * `languageServersDir`, the Go binaries in it add their modules.
+ * Filters out optional platform-specific packages for the non-target CPU architecture (present when
+ * cross-building with `pnpm install --cpu arm64 --cpu x64`), and verifies the target architecture's
+ * TypeScript package is present so a missing `--cpu` install never silently drops it.
+ */
+export function filterTargetArchComponents(
+  bom: Bom,
+  platform: string = process.platform,
+  arch: "arm64" | "x64" = targetArch(),
+): Bom {
+  const otherArch = arch === "arm64" ? "x64" : "arm64";
+  const otherArchPattern = new RegExp(`-${platform}-${otherArch}@`);
+  const excludedRefs = new Set(
+    bom.components
+      .filter((component) => otherArchPattern.test(component["bom-ref"]))
+      .map((component) => component["bom-ref"]),
+  );
+  const components =
+    excludedRefs.size > 0
+      ? bom.components.filter((component) => !excludedRefs.has(component["bom-ref"]))
+      : bom.components;
+  const dependencies =
+    excludedRefs.size > 0
+      ? bom.dependencies
+          .filter((dependency) => !excludedRefs.has(dependency.ref))
+          .map((dependency) =>
+            dependency.dependsOn
+              ? {
+                  ...dependency,
+                  dependsOn: dependency.dependsOn.filter((ref) => !excludedRefs.has(ref)),
+                }
+              : dependency,
+          )
+      : bom.dependencies;
+
+  const expectedTsPrefix = `pkg:npm/%40typescript/typescript-${platform}-${arch}@`;
+  if (!components.some((component) => component["bom-ref"].startsWith(expectedTsPrefix))) {
+    throw new Error(
+      `Missing @typescript/typescript-${platform}-${arch} in SBOM (install with --cpu ${arch})`,
+    );
+  }
+  return { ...bom, components, dependencies };
+}
+
+/**
+ * The SBOM of the app built for the target architecture. With `languageServersDir`, the Go binaries
+ * in it add their modules.
  */
 export async function generateSbom(languageServersDir?: string): Promise<Bom> {
   const packageJson: unknown = await Bun.file(path.join(LOXEL, "package.json")).json();
@@ -216,29 +259,7 @@ export async function generateSbom(languageServersDir?: string): Promise<Bom> {
       .cwd(LOXEL)
       .quiet()
       .json();
-  const bom = BomSchema.parse(pnpmSbom);
-  // Cross-arch CI installs both arm64 and x64 optional packages so arm64 can package x64; keep
-  // only the target architecture's platform-specific TypeScript package in this arch's SBOM.
-  const otherArch = targetArch() === "arm64" ? "x64" : "arm64";
-  const excludedPrefix = `pkg:npm/%40typescript/typescript-${process.platform}-${otherArch}@`;
-  const excludedRefs = new Set(
-    bom.components
-      .filter((component) => component["bom-ref"].startsWith(excludedPrefix))
-      .map((component) => component["bom-ref"]),
-  );
-  if (excludedRefs.size > 0) {
-    bom.components = bom.components.filter((component) => !excludedRefs.has(component["bom-ref"]));
-    bom.dependencies = bom.dependencies
-      .filter((dependency) => !excludedRefs.has(dependency.ref))
-      .map((dependency) =>
-        dependency.dependsOn
-          ? {
-              ...dependency,
-              dependsOn: dependency.dependsOn.filter((ref) => !excludedRefs.has(ref)),
-            }
-          : dependency,
-      );
-  }
+  const bom = filterTargetArchComponents(BomSchema.parse(pnpmSbom));
   const { version } = bom.metadata.component;
   // pnpm names the root as an npm package, which Loxel is not.
   bom.metadata.component.purl = `pkg:github/bizimind/loxel@loxel-v${version}`;

@@ -29,15 +29,22 @@ import {
 } from "./electron-dist";
 
 const arg = Bun.argv[2];
-if (!arg) throw new Error("Usage: bun scripts/fetch-electron.ts <arm64|x64> | --check");
+if (!arg) {
+  throw new Error("Usage: bun scripts/fetch-electron.ts <arm64|x64> | --check | --print-id");
+}
 
 const { version, id } = currentBuild();
-const client = r2Client();
+if (arg === "--print-id") {
+  console.log(id);
+  process.exit(0);
+}
+
 const howToUpload =
   "Build and upload it on a Mac with `pnpm -C packages/loxel run build:electron` " +
   "(see packages/loxel/docs/PATCHED_ELECTRON.md).";
 
 if (arg === "--check") {
+  const client = r2Client();
   const missing = [];
   for (const arch of ELECTRON_ARCHES) {
     if (!(await isUploaded(client, id, version, arch))) missing.push(`darwin-${arch}`);
@@ -60,6 +67,8 @@ if (existsSync(destination) && existsSync(marker) && readFileSync(marker, "utf8"
   console.log(`[fetch-electron] ${zipName} (${id}) already cached at ${destination}`);
   process.exit(0);
 }
+
+const client = r2Client();
 if (!(await isUploaded(client, id, version, arch))) {
   throw new Error(`No patched Electron ${id} for darwin-${arch} in R2. ${howToUpload}`);
 }

@@ -21,9 +21,6 @@ import { WINDOW_WAIT_MS, requestOpenAll } from "./open-request";
 import { getCurrentVersion } from "./server/version";
 import { isHttpUrl } from "./url-utils";
 
-/** Leading argv flag that tells `loxel-server` to run as the `loxel` CLI. */
-export const LOXEL_CLI_FLAG = "--loxel-cli";
-
 /**
  * The exit status when an agent's terminal waits for the user's answer in Loxel ("When an Agent
  * Starts a Terminal" is Ask): nothing started, and nothing failed either.

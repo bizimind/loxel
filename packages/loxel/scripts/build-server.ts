@@ -15,10 +15,10 @@ import path from "node:path";
 
 import { $ } from "bun";
 
-import { LOXEL_CLI_FLAG } from "../src/cli";
+import { LOXEL_CLI_FLAG } from "../src/cli-flag";
 import { computeHostBuildId } from "../src/terminal-host/host-build-id";
 import { TERMINAL_HOST_BUNDLE } from "../src/terminal-host/host-launcher";
-import { bunCompileTarget, targetArch } from "./target-arch";
+import { bunCompileTarget, isCrossCompiling, targetArch } from "./target-arch";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const SERVER_ENTRIES = ["src/server/index.ts", "src/server/git-exec-worker.ts"];
@@ -35,7 +35,7 @@ while [ -L "$SELF" ]; do
   SELF=$(readlink "$SELF")
   case "$SELF" in /*) ;; *) SELF="$DIR/$SELF" ;; esac
 done
-exec "$(CDPATH= cd -- "$(dirname -- "$SELF")/.." && pwd)/loxel-server" ${LOXEL_CLI_FLAG} "$@"
+exec "$(CDPATH= cd -P -- "$(dirname -- "$SELF")" && cd -P -- .. && pwd -P)/loxel-server" ${LOXEL_CLI_FLAG} "$@"
 `;
 
 function writeCliWrapper(): void {
@@ -87,14 +87,25 @@ if (mode === "compile") {
 } else if (mode === "cli") {
   await compileCli();
 } else if (mode === "standalone") {
-  const tasks: Array<Promise<unknown>> = [
-    compileServer(),
+  const skipCli = process.env.LOXEL_SKIP_STANDALONE_CLI === "1";
+  const compileBoth = async (): Promise<void> => {
+    if (skipCli) {
+      await compileServer();
+      return;
+    }
+    // Avoid racing two `bun build --compile --target=...` invocations on a cold cross-compile
+    // runtime download into `~/.bun/install/cache`.
+    if (isCrossCompiling()) {
+      await compileServer();
+      await compileCli();
+    } else {
+      await Promise.all([compileServer(), compileCli()]);
+    }
+  };
+  await Promise.all([
+    compileBoth(),
     $`bun scripts/language-server-binaries.ts build`.cwd(packageRoot),
-  ];
-  if (process.env.LOXEL_SKIP_STANDALONE_CLI !== "1") {
-    tasks.push(compileCli());
-  }
-  await Promise.all(tasks);
+  ]);
 } else if (mode === "bundle") {
   await bundleServer();
 } else {

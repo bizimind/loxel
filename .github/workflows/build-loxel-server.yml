@@ -101,6 +101,7 @@ jobs:
             packages/loxel/build/tombi.source
             packages/loxel/build/eslint-language-server-source
           key: loxel-lsp-${{ matrix.platform }}-${{ hashFiles('packages/loxel/scripts/go-toolchain.*', 'packages/loxel/scripts/language-servers/*.json', 'packages/loxel/scripts/download-*.ts', 'packages/loxel/scripts/build-gopls.ts', 'packages/loxel/scripts/build-terraform-ls.ts', 'packages/loxel/scripts/build-eslint-language-server.ts') }}
+          restore-keys: loxel-lsp-${{ matrix.platform }}-
 
       - name: Build server standalone
         run: pnpm -C packages/loxel run build:server:standalone

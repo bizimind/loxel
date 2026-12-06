@@ -7,11 +7,11 @@
  *   pnpm -C packages/loxel run build:server:standalone
  *   bun scripts/network-audit/audit-docker-lsp.ts [--binary <path>]
  *
- * `--binary` audits another build. The positive control is the package compiled without the build's
+ * `--binary` audits another build. The positive control is the package bundled without the build's
  * offline registry client, which must fail by asking Docker Hub for the image's tags when completing
  * one after `FROM alpine:` (connect-log.c blocks the lookup):
  *
- *   bun build node_modules/dockerfile-language-server-nodejs/lib/server.js --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --outfile <path>
+ *   bun build node_modules/dockerfile-language-server-nodejs/lib/server.js --target=bun --outfile <path>.js
  */
 
 import { randomBytes } from "node:crypto";
@@ -117,7 +117,7 @@ const serverPath = path.join(work, "loxel-server");
 const lspPath = path.join(work, BINARY);
 copyFileSync(path.join(BUILD, "loxel-server"), serverPath);
 copyFileSync(values.binary, lspPath);
-await $`codesign -s - -f ${serverPath} ${lspPath}`.quiet();
+await $`codesign -s - -f ${serverPath}`.quiet();
 
 const repo = path.join(work, "repo");
 await $`git init -q ${repo}`;
@@ -241,10 +241,16 @@ try {
   await server.exited;
 }
 
-// Only the language server's own lines: the Loxel server's traffic is another audit's.
+// Only the language server's own lines: it runs as a child `loxel-server` process (BUN_BE_BUN=1),
+// so filter out the parent `loxel-server`'s PID.
+const serverPid = String(server.pid);
 const logged = readFileSync(logPath, { flag: "a+", encoding: "utf8" })
   .split("\n")
-  .filter((line) => line !== "" && line.split(" ")[1] === BINARY);
+  .filter((line) => {
+    if (line === "") return false;
+    const [pid, prog] = line.split(" ");
+    return prog === "loxel-server" && pid !== serverPid;
+  });
 check(
   logged.some((line) => line.split(" ")[2] === "loaded"),
   `the logger loaded into ${BINARY}`,

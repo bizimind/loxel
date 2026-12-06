@@ -5,6 +5,7 @@ import {
   type Bom,
   bunComponent,
   checkNpmDependencies,
+  filterTargetArchComponents,
   generateSbom,
   goAdditions,
   withComponents,
@@ -161,5 +162,43 @@ describe("checkNpmDependencies", () => {
         devDependencies: { "x-server": "1.0.0" },
       }),
     ).toThrow("x-server (x.json)");
+  });
+});
+
+describe("filterTargetArchComponents", () => {
+  const tsArm = "pkg:npm/%40typescript/typescript-darwin-arm64@7.1.0";
+  const tsX64 = "pkg:npm/%40typescript/typescript-darwin-x64@7.1.0";
+  const otherX64 = "pkg:npm/native-tool-darwin-x64@1.0.0";
+  const baseBom: Bom = {
+    metadata: { component: { "bom-ref": "root", version: "1.0.0" } },
+    components: [
+      { "bom-ref": "pkg:npm/react@19.0.0" },
+      { "bom-ref": tsArm },
+      { "bom-ref": tsX64 },
+      { "bom-ref": otherX64 },
+    ],
+    dependencies: [
+      { ref: "root", dependsOn: ["pkg:npm/react@19.0.0", tsArm, tsX64, otherX64] },
+      { ref: tsX64, dependsOn: [] },
+    ],
+  };
+
+  test("strips non-target architecture packages and their dependency edges", () => {
+    const filtered = filterTargetArchComponents(baseBom, "darwin", "arm64");
+    expect(filtered.components.map((c) => c["bom-ref"])).toEqual(["pkg:npm/react@19.0.0", tsArm]);
+    expect(filtered.dependencies).toEqual([
+      { ref: "root", dependsOn: ["pkg:npm/react@19.0.0", tsArm] },
+    ]);
+  });
+
+  test("fails when the target architecture TypeScript package is missing", () => {
+    const armOnly: Bom = {
+      ...baseBom,
+      components: [{ "bom-ref": tsArm }],
+      dependencies: [{ ref: "root", dependsOn: [tsArm] }],
+    };
+    expect(() => filterTargetArchComponents(armOnly, "darwin", "x64")).toThrow(
+      "Missing @typescript/typescript-darwin-x64",
+    );
   });
 });

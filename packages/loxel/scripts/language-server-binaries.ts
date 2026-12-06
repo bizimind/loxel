@@ -45,9 +45,9 @@ async function build(names: string[]): Promise<void> {
   const selected = manifests.filter((m) => names.length === 0 || names.includes(m.name));
   // Go manifests share the pinned Go toolchain in build/go-<version>, so serialize them in their
   // own lane while every other manifest builds/downloads concurrently.
-  const goScripts = new Set(["build-gopls.ts", "build-terraform-ls.ts"]);
-  const goManifests = selected.filter((m) => goScripts.has(m.script));
-  const otherManifests = selected.filter((m) => !goScripts.has(m.script));
+  const isGoManifest = (m: Manifest) => "purl" in m && m.purl.startsWith("pkg:golang/");
+  const goManifests = selected.filter(isGoManifest);
+  const otherManifests = selected.filter((m) => !isGoManifest(m));
   const runManifest = (manifest: Manifest) =>
     $`bun ${path.join("scripts", manifest.script)}`.cwd(LOXEL);
   await Promise.all([

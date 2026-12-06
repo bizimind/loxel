@@ -1,8 +1,8 @@
 // Process entry point. The same executable doubles as the terminal host, the bundled `loxel` CLI,
 // and the LaunchServices helper process (see host-launcher.ts, cli.ts, launch-services-client.ts),
 // so pick the role before loading any server modules.
-import { LOXEL_CLI_FLAG } from "../cli";
-import { TERMINAL_HOST_FLAG } from "../terminal-host/host-files";
+import { LOXEL_CLI_FLAG } from "../cli-flag";
+import { TERMINAL_HOST_FLAG } from "../terminal-host/host-flag";
 import { LAUNCH_SERVICES_HELPER_FLAG } from "./launch-services-protocol";
 
 if (process.argv[2] === TERMINAL_HOST_FLAG) {

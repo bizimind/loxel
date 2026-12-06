@@ -4,12 +4,11 @@
  *
  *   bun scripts/build-server-bundle.ts   # release/server/loxel-server-<version>-<platform>.tar.gz
  *
- * The bundle is laid out as the server finds its resources: the terminal host and every language
- * server beside `loxel-server` (as in the app's Resources), the `loxel` CLI in `bin/`, which the
- * server's terminals get on PATH, and the renderer in `renderer/`, which a
- * compiled server serves when `LOXEL_STATIC_DIR` is unset. Loxel's license and the language
- * servers' notices go in `LICENSE` and `licenses/`. The server, the terminal host and the language
- * servers are all built for the machine they build on, so each platform builds on its own runner.
+ * The bundle is laid out as the server finds its resources: every language server beside
+ * `loxel-server` (as in the app's Resources; the terminal host is embedded inside `loxel-server`),
+ * the `loxel` CLI wrapper in `bin/`, which the server's terminals get on PATH, and the renderer in
+ * `renderer/`, which a compiled server serves when `LOXEL_STATIC_DIR` is unset. Loxel's license
+ * and the language servers' notices go in `LICENSE` and `licenses/`.
  */
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
