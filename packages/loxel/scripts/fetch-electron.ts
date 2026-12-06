@@ -12,7 +12,7 @@
  * it leaves a release commit or tag behind.
  */
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -52,13 +52,17 @@ if (arg === "--check") {
 }
 
 const arch = parseArch(arg);
-if (!(await isUploaded(client, id, version, arch))) {
-  throw new Error(`No patched Electron ${id} for darwin-${arch} in R2. ${howToUpload}`);
-}
-
 const zipName = distZipName(version, arch);
 mkdirSync(DIST_DIR, { recursive: true });
 const destination = path.join(DIST_DIR, zipName);
+const marker = buildIdMarker(destination);
+if (existsSync(destination) && existsSync(marker) && readFileSync(marker, "utf8").trim() === id) {
+  console.log(`[fetch-electron] ${zipName} (${id}) already cached at ${destination}`);
+  process.exit(0);
+}
+if (!(await isUploaded(client, id, version, arch))) {
+  throw new Error(`No patched Electron ${id} for darwin-${arch} in R2. ${howToUpload}`);
+}
 await Bun.write(destination, client.file(objectKey(id, zipName)));
 
 const expected = (await client.file(objectKey(id, `${zipName}.sha256`)).text()).trim();
@@ -66,5 +70,5 @@ const actual = await sha256File(destination);
 if (actual !== expected) {
   throw new Error(`Checksum mismatch for ${zipName}: expected ${expected}, got ${actual}`);
 }
-await Bun.write(buildIdMarker(destination), `${id}\n`);
+await Bun.write(marker, `${id}\n`);
 console.log(`[fetch-electron] ${zipName} (${id}) -> ${destination}`);

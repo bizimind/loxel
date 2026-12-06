@@ -127,6 +127,7 @@ export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession
   // basedpyright's snippets are method overrides, at most a selected `pass` as a tab stop, and hold
   // default values unescaped: inserted as snippets, `x="$HOME"` would become `x=""`.
   protected override readonly disableCompletionSnippets = true;
+  protected override readonly runJsWithBun = true;
   private refreshCount = 0;
 
   constructor(private readonly typeChecker: ExternalTypeChecker | null = null) {
@@ -135,7 +136,13 @@ export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession
   }
 
   protected resolveBinary(): string | null {
-    return this.resolveBundledBinary("basedpyright-langserver");
+    return (
+      this.resolveBundledBinary(
+        "basedpyright-langserver.js",
+        path.resolve(import.meta.dir, "../../build/basedpyright-langserver.js"),
+        false,
+      ) ?? this.resolveBundledBinary("basedpyright-langserver")
+    );
   }
 
   protected override spawnOptions(context: WtLspContext): SpawnOptions {

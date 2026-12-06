@@ -28,6 +28,7 @@ import { ensurePrivateDir } from "@/socket-paths";
 import { TERMINAL_HOST_ENTRY, embeddedHostBuildId } from "./host-build-id";
 import {
   TERMINAL_HOST_BINARY,
+  TERMINAL_HOST_FLAG,
   hostBinDir,
   hostLogPath,
   hostLogsDir,
@@ -108,8 +109,7 @@ export async function launchHost(launch: HostLaunch): Promise<LaunchedHost> {
  */
 export function hostCommand(stateDir: string, hostBuildId: string): string[] {
   if (Bun.main.startsWith("/$bunfs/")) {
-    const bundled = join(dirname(process.execPath), TERMINAL_HOST_BINARY);
-    return [installHostBinary(stateDir, hostBuildId, bundled)];
+    return [installHostBinary(stateDir, hostBuildId, process.execPath), TERMINAL_HOST_FLAG];
   }
   if (embeddedHostBuildId() !== null) {
     return [process.execPath, join(dirname(Bun.main), TERMINAL_HOST_BUNDLE)];

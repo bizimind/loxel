@@ -1,5 +1,5 @@
 {
   "script": "build-yaml-lsp.ts",
-  "resources": ["yaml-language-server"],
+  "resources": ["yaml-language-server.js"],
   "npm": ["yaml-language-server"]
 }

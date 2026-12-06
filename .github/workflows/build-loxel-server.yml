@@ -36,6 +36,7 @@ on:
       - "packages/loxel/scripts/copy-typescript.ts"
       - "packages/loxel/scripts/go-toolchain.ts"
       - "packages/loxel/scripts/resolve-package.ts"
+      - "packages/loxel/scripts/target-arch.ts"
       - "packages/loxel/scripts/*-module/**"
 
 permissions:
@@ -55,7 +56,10 @@ jobs:
             platform: linux-arm64
             key: linux_arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      LOXEL_SKIP_STANDALONE_CLI: "1"
     outputs:
       version: ${{ steps.bundle.outputs.version }}
       sha256_linux_x64: ${{ steps.bundle.outputs.sha256_linux_x64 }}
@@ -78,7 +82,25 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --filter @bizimind/loxel...
+
+      - name: Cache language servers
+        uses: actions/cache@v6
+        with:
+          path: |
+            packages/loxel/build/gopls
+            packages/loxel/build/gopls.source
+            packages/loxel/build/terraform-ls
+            packages/loxel/build/terraform-ls.source
+            packages/loxel/build/jdtls
+            packages/loxel/build/jdtls.version
+            packages/loxel/build/lemminx
+            packages/loxel/build/ruff
+            packages/loxel/build/ruff.source
+            packages/loxel/build/tombi
+            packages/loxel/build/tombi.source
+            packages/loxel/build/eslint-language-server-source
+          key: loxel-lsp-${{ matrix.platform }}-${{ hashFiles('packages/loxel/scripts/go-toolchain.*', 'packages/loxel/scripts/language-servers/*.json', 'packages/loxel/scripts/download-*.ts', 'packages/loxel/scripts/build-gopls.ts', 'packages/loxel/scripts/build-terraform-ls.ts', 'packages/loxel/scripts/build-eslint-language-server.ts') }}
 
       - name: Build server standalone
         run: pnpm -C packages/loxel run build:server:standalone

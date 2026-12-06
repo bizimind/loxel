@@ -14,12 +14,13 @@ import path from "node:path";
 
 import { installedFrom, recordInstalledFrom } from "./download-release-binary";
 import { manifestFile } from "./language-server-manifest";
+import { targetArch } from "./target-arch";
 
 const LOXEL = path.resolve(import.meta.dir, "..");
 const OUTDIR = path.join(LOXEL, "build", "lemminx");
 
 function platformKey(): string {
-  const arch = process.arch === "arm64" ? "aarch_64" : "x86_64";
+  const arch = targetArch() === "arm64" ? "aarch_64" : "x86_64";
   if (process.platform === "win32") return "win32";
   const os = process.platform === "darwin" ? "osx" : process.platform === "linux" ? "linux" : "";
   if (!os) return "";

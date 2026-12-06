@@ -240,6 +240,13 @@ export abstract class StdioLspManager<TSession extends BaseLspSession, TContext 
     return null;
   }
 
+  /**
+   * Set to true in subclasses whose bundled server is a `.js` bundle run through Loxel's own Bun
+   * runtime (`BUN_BE_BUN=1` when `loxel-server` is a compiled binary, with `--no-env-file` and
+   * `--config=<null>` so a worktree's `.env` or `bunfig.toml` is never loaded).
+   */
+  protected readonly runJsWithBun: boolean = false;
+
   protected spawnOptions(_context: TContext): SpawnOptions {
     return {};
   }
@@ -681,10 +688,16 @@ export abstract class StdioLspManager<TSession extends BaseLspSession, TContext 
   private spawnProcess(ws: ServerWebSocket<unknown>, context: TContext, bin: string): void {
     const args = this.spawnArgs(context);
     const opts = this.spawnOptions(context);
+    const viaBun = this.runJsWithBun && bin.endsWith(".js");
+    const nullConfig = process.platform === "win32" ? "NUL" : "/dev/null";
+    const cmd = viaBun
+      ? [process.execPath, "--no-env-file", `--config=${nullConfig}`, bin, ...args]
+      : [bin, ...args];
+    const bunEnv = viaBun && Bun.main.startsWith("/$bunfs/") ? { BUN_BE_BUN: "1" } : {};
     this.log.info(`Spawning ${this.name} ${args.join(" ")}: ${bin}`);
 
     const proc = measureSpawn("lsp", () =>
-      Bun.spawn([bin, ...args], {
+      Bun.spawn(cmd, {
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
@@ -692,7 +705,7 @@ export abstract class StdioLspManager<TSession extends BaseLspSession, TContext 
         // Login-shell environment, so servers that run user tools (basedpyright's
         // interpreter probe, terraform-ls's `terraform`) find the user's PATH
         // even when Loxel was launched from Finder.
-        env: { ...buildSpawnEnv(), NODE_OPTIONS: "", ...opts.env },
+        env: { ...buildSpawnEnv(), NODE_OPTIONS: "", ...opts.env, ...bunEnv },
       }),
     );
 

@@ -8,16 +8,15 @@ directories:
 
 files:
   - dist-electron/**/*
+  - "!dist-electron/renderer/**/*"
   - "!node_modules/**/*"
 
 extraResources:
   - from: build/loxel-server
     to: loxel-server
-  # Never run from here: the server clones it out of the bundle first (docs/TERMINAL_HOST.md)
-  - from: build/loxel-terminal-host
-    to: loxel-terminal-host
-  # The `loxel` CLI, which Loxel terminals get on PATH (docs/TERMINALS.md#the-loxel-cli)
-  - from: build/loxel
+  # Thin POSIX wrapper that execs `../loxel-server --loxel-cli "$@"`, keeping the CLI on PATH in
+  # Loxel terminals without shipping a duplicate ~85 MiB Bun runtime inside the app bundle.
+  - from: build/loxel-bin-wrapper
     to: bin/loxel
   # Every language server's files, staged from scripts/language-servers/*.json
   - from: build/language-servers
@@ -47,6 +46,13 @@ mac:
   category: public.app-category.developer-tools
   hardenedRuntime: true
   notarize: true
+  # @electron/osx-sign runs `codesign --timestamp` sequentially on every file `isbinaryfile` flags
+  # as binary, including ~669 Chromium .pak files (walked 3x via framework symlinks), 111 jdtls
+  # .jar archives, and 76 web fonts. Non-Mach-O resources are sealed by the outer bundle's
+  # CodeResources and do not carry individual code signatures.
+  signIgnore:
+    - "\\.(pak|jar|woff2?|ttf|icns|nib|dat|bin|asar|provisionprofile)$"
+    - "/Contents/Resources/(jdtls|renderer|typeshed-fallback|clangd-resource)/"
   # electron-builder would pick this file up from buildResources on its own; it is
   # named here because it carries restricted entitlements (passkeys) that release
   # builds must back with --config.mac.provisioningProfile (see release-loxel.yml).
@@ -130,6 +136,8 @@ mac:
   artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
 
 dmg:
+  # Apple LZFSE (macOS 10.11+): multi-threaded and dramatically faster than default zlib level-9 UDZO.
+  format: ULFO
   writeUpdateInfo: false
 
 win:

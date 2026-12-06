@@ -5,36 +5,51 @@ on:
     branches: [main]
     paths:
       - "packages/loxel/**"
+      - "!packages/loxel/docs/**"
+      - "!packages/loxel/README.md"
+      - "!packages/loxel/**/*.test.ts"
+      - "!packages/loxel/**/*.test.tsx"
+      - "!packages/loxel/e2e/**"
+      - "!packages/loxel/scripts/demo/**"
       - ".github/workflows/release-loxel.yml"
-  # Manual release for changes outside packages/loxel (e.g. root lockfile/override bumps)
+  # Manual release for changes outside packages/loxel (e.g. root lockfile/override bumps), or a
+  # dry-run build when dispatched from a non-main branch (builds, signs, and notarizes without
+  # bumping, tagging, uploading, or publishing).
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-loxel
+  group: release-loxel-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   check-and-bump:
-    # Skip release commits; manual runs only from main (the bump commit is pushed to main)
-    if: "github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(loxel): release')"
+    # Skip release commits on main; allow manual dry-run dispatches on non-main branches.
+    if: "(github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(loxel): release')) || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')"
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
-    timeout-minutes: 1
+    timeout-minutes: 2
     outputs:
       version: ${{ steps.bump.outputs.version }}
       tag: ${{ steps.bump.outputs.tag }}
       terminal_host_protocol: ${{ steps.protocol.outputs.terminal_host_protocol }}
+      dry_run: ${{ steps.mode.outputs.dry_run }}
     steps:
+      - name: Determine release mode
+        id: mode
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            echo "dry_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "dry_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           token: ${{ secrets.GH_PAT_CONTENT_WRITE }}
 
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -65,16 +80,29 @@ jobs:
       - name: Bump patch version
         id: bump
         run: |
+          set -euo pipefail
           cd packages/loxel
           CURRENT=$(jq -r .version package.json)
-          NEW_VERSION=$(pnpm dlx semver -i patch "$CURRENT")
-          echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
-          echo "tag=loxel-v$NEW_VERSION" >> $GITHUB_OUTPUT
+          if [ "${{ steps.mode.outputs.dry_run }}" = "true" ]; then
+            echo "version=$CURRENT" >> "$GITHUB_OUTPUT"
+            echo "tag=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          NEW_VERSION=$(bun -e '
+            const [major, minor, patch] = process.argv[1].split(".").map(Number);
+            if ([major, minor, patch].some((n) => !Number.isInteger(n))) {
+              throw new Error(`Invalid version: ${process.argv[1]}`);
+            }
+            console.log(`${major}.${minor}.${patch + 1}`);
+          ' "$CURRENT")
+          echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=loxel-v$NEW_VERSION" >> "$GITHUB_OUTPUT"
 
           jq --arg v "$NEW_VERSION" '.version = $v' package.json > tmp.json
           mv tmp.json package.json
 
       - name: Commit and tag
+        if: steps.mode.outputs.dry_run != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -105,21 +133,22 @@ jobs:
 
           git push origin --tags
 
-  # Build the signed and notarized app (macOS only). The dmg is the download; the zip is what the
-  # installed app's updater downloads, with its block map for downloading only what changed.
+  # Build the signed and notarized app (macOS only). Both arm64 and x64 build on Apple Silicon
+  # Blacksmith runners: `bun build --compile`, Go (`CGO_ENABLED=0`), language server downloads,
+  # patched Electron, codesign, and electron-builder all target `LOXEL_TARGET_ARCH`, and
+  # `check-binary-arch.ts` verifies every Mach-O header in the packaged app.
   build-electron:
     needs: check-and-bump
     strategy:
       matrix:
-        # Each on its own architecture: `bun build --compile`, the language server downloads and the
-        # Go builds all produce binaries for the machine they run on.
-        include:
-          - os: blacksmith-6vcpu-macos-latest
-            arch: arm64
-          - os: macos-15-intel
-            arch: x64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+        arch: [arm64, x64]
+    runs-on: blacksmith-6vcpu-macos-latest
+    timeout-minutes: 20
+    env:
+      LOXEL_TARGET_ARCH: ${{ matrix.arch }}
+      # Releases always package patched Electron from R2, never npm's stock Electron binary.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      ELECTRON_BUILDER_COMPRESSION_LEVEL: "5"
     outputs:
       sha256_dmg_arm64: ${{ steps.sha.outputs.sha256_dmg_arm64 }}
       sha256_dmg_x64: ${{ steps.sha.outputs.sha256_dmg_x64 }}
@@ -143,18 +172,62 @@ jobs:
           bun-version-file: .bun-version
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          if [ "${{ matrix.arch }}" = "x64" ]; then
+            pnpm install --frozen-lockfile --filter @bizimind/loxel... --filter @bizimind/cli-common... --cpu arm64 --cpu x64
+          else
+            pnpm install --frozen-lockfile --filter @bizimind/loxel... --filter @bizimind/cli-common...
+          fi
+
+      - name: Cache language servers
+        uses: actions/cache@v6
+        with:
+          path: |
+            packages/loxel/build/gopls
+            packages/loxel/build/gopls.source
+            packages/loxel/build/terraform-ls
+            packages/loxel/build/terraform-ls.source
+            packages/loxel/build/clangd
+            packages/loxel/build/clangd-resource
+            packages/loxel/build/clangd.version
+            packages/loxel/build/jdtls
+            packages/loxel/build/jdtls.version
+            packages/loxel/build/lemminx
+            packages/loxel/build/ruff
+            packages/loxel/build/ruff.source
+            packages/loxel/build/tombi
+            packages/loxel/build/tombi.source
+            packages/loxel/build/eslint-language-server-source
+          key: loxel-lsp-darwin-${{ matrix.arch }}-${{ hashFiles('packages/loxel/scripts/go-toolchain.*', 'packages/loxel/scripts/language-servers/*.json', 'packages/loxel/scripts/download-*.ts', 'packages/loxel/scripts/build-gopls.ts', 'packages/loxel/scripts/build-terraform-ls.ts', 'packages/loxel/scripts/build-eslint-language-server.ts') }}
+
+      - name: Cache Bun cross-compile runtime
+        if: matrix.arch == 'x64'
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cross-darwin-x64-${{ hashFiles('.bun-version') }}
+
+      - name: Cache patched Electron
+        uses: actions/cache@v6
+        with:
+          path: packages/loxel/build/electron-dist
+          key: loxel-electron-darwin-${{ matrix.arch }}-${{ hashFiles('packages/loxel/package.json', 'packages/loxel/electron/**') }}
+
+      - name: Cache electron-builder toolsets
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/electron-builder
+          key: electron-builder-darwin-arm64-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: electron-builder-darwin-arm64-
 
       - name: Build server standalone
         run: pnpm -C packages/loxel run build:server:standalone
         env:
           BUN_NO_CODESIGN_MACHO_BINARY: "1"
 
-      # CycloneDX SBOM of what this architecture's app ships: pnpm installs only this machine's
-      # platform packages, so each leg writes its own. After `pnpm install`, since pnpm reads
-      # licenses from the installed packages, and after the language servers are built and staged,
-      # since it lists their manifests and reads the Go modules compiled into the Go binaries among
-      # them. Uploaded with the installers; the release job attaches both.
+      # CycloneDX SBOM of what this architecture's app ships: after `pnpm install` (pnpm reads
+      # licenses from the installed packages) and after language servers are built and staged
+      # (lists their manifests and reads Go modules compiled into the Go binaries).
       - name: Generate SBOM
         run: bun packages/loxel/scripts/sbom.ts "packages/loxel/build/Loxel-${{ needs.check-and-bump.outputs.version }}-mac-${{ matrix.arch }}.cdx.json"
 
@@ -191,12 +264,15 @@ jobs:
       # The `loxel` CLI on its own, for use outside Loxel's terminals (build:server:standalone built
       # it). Signed under its own identifier, since the app's is com.bizimind.loxel, then notarized:
       # a bare binary cannot be stapled, so Gatekeeper looks the ticket up when a browser download is
-      # first run. electron-builder signs the app's own copy (Resources/bin/loxel) with the app.
-      # Hashed now, as uploaded: notarization does not change the file.
+      # first run. Hashed now, as uploaded: notarization does not change the file.
       - name: Sign the CLI
         id: cli
         run: |
-          bun packages/cli-common/scripts/codesign-release.ts packages/loxel/build/loxel loxel-cli
+          if [ "${{ matrix.arch }}" = "x64" ]; then
+            bun packages/cli-common/scripts/codesign-release.ts --no-run packages/loxel/build/loxel loxel-cli
+          else
+            bun packages/cli-common/scripts/codesign-release.ts packages/loxel/build/loxel loxel-cli
+          fi
           echo "sha256=$(shasum -a 256 packages/loxel/build/loxel | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       # Submitted without waiting, so Apple's queue overlaps the app build; checked before upload.
@@ -274,13 +350,15 @@ jobs:
       - name: Check the updater config is packaged
         run: ls packages/loxel/release/mac*/Loxel.app/Contents/Resources/app-update.yml
 
-      # Without it the server cannot start terminals (packages/loxel/docs/TERMINAL_HOST.md).
-      - name: Check the terminal host is packaged
-        run: ls packages/loxel/release/mac*/Loxel.app/Contents/Resources/loxel-terminal-host
-
-      # Loxel terminals get this directory on PATH (packages/loxel/docs/TERMINALS.md#environment).
-      - name: Check the CLI is packaged
-        run: packages/loxel/release/mac*/Loxel.app/Contents/Resources/bin/loxel --version
+      # The server embeds the terminal host and bundled CLI; verify both are present and wired up.
+      - name: Check the server and CLI are packaged
+        run: |
+          set -euo pipefail
+          ls packages/loxel/release/mac*/Loxel.app/Contents/Resources/loxel-server
+          test -x packages/loxel/release/mac*/Loxel.app/Contents/Resources/bin/loxel
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            packages/loxel/release/mac*/Loxel.app/Contents/Resources/bin/loxel --version
+          fi
 
       # notarytool can exit 0 for a rejected submission, so the status decides.
       - name: Wait for the CLI's notarization
@@ -305,6 +383,7 @@ jobs:
           ARCH="${{ matrix.arch }}"
           DMG=$(ls packages/loxel/release/*.dmg)
           ZIP=$(ls packages/loxel/release/*.zip)
+          ls -lh "$DMG" "$ZIP" packages/loxel/build/loxel
           {
             echo "sha256_dmg_${ARCH}=$(shasum -a 256 "$DMG" | awk '{print $1}')"
             # electron-updater checks the downloaded zip against a base64 SHA-512
@@ -314,34 +393,40 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload to R2
+        if: needs.check-and-bump.outputs.dry_run != 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
+          set -euo pipefail
+          PIDS=()
           for f in packages/loxel/release/*.dmg packages/loxel/release/*.zip packages/loxel/release/*.zip.blockmap; do
             FILENAME=$(basename "$f")
             aws s3 cp "$f" \
               "s3://loxel/loxel/app/darwin-${{ matrix.arch }}/$FILENAME" \
-              --content-type application/octet-stream
+              --content-type application/octet-stream &
+            PIDS+=($!)
           done
           SBOM="Loxel-${{ needs.check-and-bump.outputs.version }}-mac-${{ matrix.arch }}.cdx.json"
           aws s3 cp "packages/loxel/build/$SBOM" "s3://loxel/loxel/app/darwin-${{ matrix.arch }}/$SBOM" \
-            --content-type application/vnd.cyclonedx+json
+            --content-type application/vnd.cyclonedx+json &
+          PIDS+=($!)
           # Under the version, like the installers: the manifest points at it only once it is released.
           aws s3 cp packages/loxel/build/loxel \
             "s3://loxel/loxel/cli/darwin-${{ matrix.arch }}/${{ needs.check-and-bump.outputs.version }}/loxel" \
-            --content-type application/octet-stream
+            --content-type application/octet-stream &
+          PIDS+=($!)
+          for pid in "${PIDS[@]}"; do
+            wait "$pid"
+          done
 
   release:
+    if: needs.check-and-bump.outputs.dry_run != 'true'
     needs: [check-and-bump, build-electron]
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
     timeout-minutes: 1
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.check-and-bump.outputs.tag }}
-
       - name: Generate manifest
         run: |
           VERSION="${{ needs.check-and-bump.outputs.version }}"
@@ -401,21 +486,28 @@ jobs:
 
       - name: Create GitHub Release
         run: |
+          set -euo pipefail
           VERSION="${{ needs.check-and-bump.outputs.version }}"
           BASE="https://loxel.bizimind.io/loxel"
           LINKS=""
           CLI_LINKS=""
           SBOMS=()
+          PIDS=()
           for ARCH in arm64 x64; do
             SBOM="Loxel-${VERSION}-mac-${ARCH}.cdx.json"
-            aws s3 cp "s3://loxel/loxel/app/darwin-${ARCH}/$SBOM" "$SBOM"
+            aws s3 cp "s3://loxel/loxel/app/darwin-${ARCH}/$SBOM" "$SBOM" &
+            PIDS+=($!)
             SBOMS+=("$SBOM")
             LINKS="${LINKS}- [macOS ${ARCH}](${BASE}/app/darwin-${ARCH}/Loxel-${VERSION}-mac-${ARCH}.dmg) ([SBOM](${BASE}/app/darwin-${ARCH}/${SBOM}))"$'\n'
             CLI_LINKS="${CLI_LINKS}- [macOS ${ARCH}](${BASE}/cli/darwin-${ARCH}/${VERSION}/loxel)"$'\n'
           done
+          for pid in "${PIDS[@]}"; do
+            wait "$pid"
+          done
 
           # The SBOMs are attached too, where SBOM tooling looks for them.
           gh release create "${{ needs.check-and-bump.outputs.tag }}" "${SBOMS[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "loxel ${VERSION}" \
             --generate-notes \
             --notes "## Downloads
@@ -455,5 +547,5 @@ jobs:
     uses: ./.github/workflows/build-loxel-server.yml
     with:
       ref: ${{ needs.check-and-bump.outputs.tag }}
-      upload: true
+      upload: ${{ needs.check-and-bump.outputs.dry_run != 'true' }}
     secrets: inherit

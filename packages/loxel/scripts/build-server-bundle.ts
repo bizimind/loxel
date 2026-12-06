@@ -17,7 +17,6 @@ import path from "node:path";
 import { $ } from "bun";
 import { z } from "zod";
 
-import { TERMINAL_HOST_BINARY } from "../src/terminal-host/host-files";
 import { STAGE_DIR } from "./language-server-binaries";
 import { MANIFEST_DIR, readManifests, shippedComponent } from "./language-server-manifest";
 
@@ -68,10 +67,9 @@ rmSync(OUT_DIR, { recursive: true, force: true });
 mkdirSync(bundleDir, { recursive: true });
 copyBuilt(path.join(packageRoot, "build", "loxel-server"), path.join(bundleDir, "loxel-server"));
 copyBuilt(
-  path.join(packageRoot, "build", TERMINAL_HOST_BINARY),
-  path.join(bundleDir, TERMINAL_HOST_BINARY),
+  path.join(packageRoot, "build", "loxel-bin-wrapper"),
+  path.join(bundleDir, "bin", "loxel"),
 );
-copyBuilt(path.join(packageRoot, "build", "loxel"), path.join(bundleDir, "bin", "loxel"));
 copyBuilt(STAGE_DIR, bundleDir);
 // `pnpm run build` also writes the server's JS bundle into dist/server/, which is not the renderer.
 const distDir = path.join(packageRoot, "dist");

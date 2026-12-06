@@ -27,7 +27,7 @@ import { bunWebSocket, sessionAuthorization } from "../../src/session-client";
 const LOXEL = path.resolve(import.meta.dir, "../..");
 const BUILD = path.join(LOXEL, "build");
 const REQUEST_TIMEOUT_MS = 15_000;
-const BINARY = "docker-langserver";
+const BINARY = "docker-langserver.js";
 
 const { values } = parseArgs({
   options: {

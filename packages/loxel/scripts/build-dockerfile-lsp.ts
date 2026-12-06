@@ -1,14 +1,10 @@
 /**
- * Builds dockerfile-language-server-nodejs into a standalone Bun binary,
- * `build/docker-langserver`.
- *
- * Two-step process:
- *   1. Bun.build() of the package's server entry → single JS bundle
- *   2. bun build --compile on the resulting bundle → standalone binary
+ * Bundles dockerfile-language-server-nodejs into `build/docker-langserver.js`, which `loxel-server`
+ * runs with its own Bun runtime (`BUN_BE_BUN=1`), avoiding a duplicate ~85 MiB Bun binary.
  *
  * Completing an image tag after `FROM <image>:` asks Docker Hub for the image's tags, with no
  * setting to stop it. The bundle replaces that registry client with one that has no tags, so the
- * binary holds no code that sends anything off the machine.
+ * bundle holds no code that sends anything off the machine.
  */
 
 import path from "node:path";
@@ -17,7 +13,6 @@ import { resolvePackage } from "./resolve-package";
 
 const LOXEL = path.resolve(import.meta.dir, "..");
 const OUTDIR = path.join(LOXEL, "build");
-const INTERMEDIATE = path.join(OUTDIR, ".dockerfile-lsp-intermediate");
 
 const serverDir = resolvePackage("dockerfile-language-server-nodejs");
 
@@ -31,13 +26,15 @@ exports.DockerRegistryClient = class DockerRegistryClient {
 };
 `;
 
-console.log("Step 1: Bundling dockerfile-language-server-nodejs...");
+console.log("Bundling dockerfile-language-server-nodejs...");
 
 let stubbed = false;
 const result = await Bun.build({
   entrypoints: [path.join(serverDir, "lib/server.js")],
   target: "bun",
-  outdir: INTERMEDIATE,
+  outdir: OUTDIR,
+  naming: "docker-langserver.js",
+  banner: "delete process.env.BUN_BE_BUN;",
   plugins: [
     {
       name: "offline-registry-client",
@@ -64,29 +61,4 @@ if (!result.success) {
 if (!stubbed)
   throw new Error("The bundle never loaded dockerRegistryClient.js: update the offline stub");
 
-console.log("Step 1 complete.");
-
-console.log("Step 2: Compiling to standalone binary...");
-
-const outfile = path.join(OUTDIR, "docker-langserver");
-
-const compile = Bun.spawn(
-  [
-    "bun",
-    "build",
-    path.join(INTERMEDIATE, "server.js"),
-    "--compile",
-    "--no-compile-autoload-bunfig",
-    "--no-compile-autoload-dotenv",
-    "--outfile",
-    outfile,
-  ],
-  { stdout: "inherit", stderr: "inherit" },
-);
-const exitCode = await compile.exited;
-if (exitCode !== 0) {
-  console.error("Compile step failed");
-  process.exit(1);
-}
-
-console.log(`Built: ${outfile}`);
+console.log(`Built: ${path.join(OUTDIR, "docker-langserver.js")}`);

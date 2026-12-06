@@ -1,13 +1,6 @@
 /**
- * Builds @astrojs/language-server into a standalone Bun binary.
- *
- * The Astro LS uses the Volar framework (@volar/language-server/node) with CJS
- * require(). Bun.build() handles the entire dependency graph cleanly — no special
- * plugin patches needed.
- *
- * Two-step process:
- *   1. Bun.build() → single JS bundle
- *   2. bun build --compile on the bundle → standalone binary
+ * Bundles @astrojs/language-server into a single JS file (`build/astro-ls.js`) that `loxel-server`
+ * runs with its own Bun runtime (`BUN_BE_BUN=1`), avoiding a duplicate ~85 MiB Bun binary.
  */
 
 import path from "node:path";
@@ -20,12 +13,14 @@ const OUTDIR = path.join(LOXEL, "build");
 const astroLsDir = resolvePackage("@astrojs/language-server");
 const entrypoint = path.join(astroLsDir, "dist/nodeServer.js");
 
-console.log("Step 1: Bundling @astrojs/language-server...");
+console.log("Bundling @astrojs/language-server...");
 
 const result = await Bun.build({
   entrypoints: [entrypoint],
   target: "bun",
-  outdir: path.join(OUTDIR, ".astro-ls-intermediate"),
+  outdir: OUTDIR,
+  naming: "astro-ls.js",
+  banner: "delete process.env.BUN_BE_BUN;",
 });
 
 if (!result.success) {
@@ -34,30 +29,4 @@ if (!result.success) {
   process.exit(1);
 }
 
-console.log("Step 1 complete.");
-
-console.log("Step 2: Compiling to standalone binary...");
-
-const intermediateJs = path.join(OUTDIR, ".astro-ls-intermediate/nodeServer.js");
-const outfile = path.join(OUTDIR, "astro-ls");
-
-const compile = Bun.spawn(
-  [
-    "bun",
-    "build",
-    intermediateJs,
-    "--compile",
-    "--no-compile-autoload-bunfig",
-    "--no-compile-autoload-dotenv",
-    "--outfile",
-    outfile,
-  ],
-  { stdout: "inherit", stderr: "inherit" },
-);
-const exitCode = await compile.exited;
-if (exitCode !== 0) {
-  console.error("Compile step failed");
-  process.exit(1);
-}
-
-console.log(`Built: ${outfile}`);
+console.log(`Built: ${path.join(OUTDIR, "astro-ls.js")}`);

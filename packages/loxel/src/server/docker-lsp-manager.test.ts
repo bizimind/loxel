@@ -11,7 +11,7 @@ import { builtBinaryExists } from "@/test/built-binary";
 import { DockerLspManager } from "./docker-lsp-manager";
 
 // The server that ships, built by `pnpm run build:language-servers dockerfile-language-server`.
-const BUILT_SERVER = resolve(import.meta.dir, "../../build/docker-langserver");
+const BUILT_SERVER = resolve(import.meta.dir, "../../build/docker-langserver.js");
 
 interface Diagnostic {
   message: string;
