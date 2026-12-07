@@ -6,7 +6,7 @@
  *
  * The bundle is laid out as the server finds its resources: every language server beside
  * `loxel-server` (as in the app's Resources; the terminal host is embedded inside `loxel-server`),
- * the `loxel` CLI wrapper in `bin/`, which the server's terminals get on PATH, and the renderer in
+ * the `loxel` CLI binary in `bin/`, which the server's terminals get on PATH, and the renderer in
  * `renderer/`, which a compiled server serves when `LOXEL_STATIC_DIR` is unset. Loxel's license
  * and the language servers' notices go in `LICENSE` and `licenses/`.
  */

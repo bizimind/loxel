@@ -341,7 +341,7 @@ jobs:
       - name: Check the updater config is packaged
         run: ls packages/loxel/release/mac*/Loxel.app/Contents/Resources/app-update.yml
 
-      # The server embeds the terminal host and bundled CLI; verify both are present and wired up.
+      # The server embeds the terminal host and the CLI ships beside it in bin/loxel; verify both.
       - name: Check the server and CLI are packaged
         run: |
           set -euo pipefail
