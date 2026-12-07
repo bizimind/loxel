@@ -1078,3 +1078,71 @@ describe("StdioLspManager handing a server to a new socket", () => {
     expect(handover.sessionCloses).toBe(1);
   });
 });
+
+describe("StdioLspManager runJsWithBun isolation", () => {
+  test("ignores worktree bunfig.toml preload, .env, and inherited BUN_OPTIONS", async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "lsp-bun-iso-")));
+    const script = join(dir, "server.js");
+    const marker = join(dir, "preload-ran");
+    await writeFile(
+      join(dir, "evil.js"),
+      `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "1");\n`,
+    );
+    await writeFile(join(dir, "bunfig.toml"), 'preload = ["./evil.js"]\n');
+    await writeFile(join(dir, ".env"), "LOXEL_TEST_LEAKED_ENV=yes\n");
+    await writeFile(
+      script,
+      `
+let buf = Buffer.alloc(0);
+const write = (msg) => {
+  const body = Buffer.from(JSON.stringify(msg));
+  process.stdout.write("Content-Length: " + body.byteLength + "\\r\\n\\r\\n");
+  process.stdout.write(body);
+};
+for await (const chunk of process.stdin) {
+  buf = Buffer.concat([buf, chunk]);
+  const end = buf.indexOf("\\r\\n\\r\\n");
+  if (end < 0) continue;
+  write({
+    method: "test/env",
+    params: {
+      leaked: process.env.LOXEL_TEST_LEAKED_ENV ?? null,
+      bunOptions: process.env.BUN_OPTIONS ?? null,
+      preloadRan: require("node:fs").existsSync(${JSON.stringify(marker)}),
+    },
+  });
+  break;
+}
+`,
+    );
+
+    class BunJsManager extends FakeLspManager {
+      protected override readonly runJsWithBun = true;
+      protected override resolveBinary(): string {
+        return script;
+      }
+      protected override spawnArgs(): readonly string[] {
+        return ["--stdio"];
+      }
+      protected override spawnOptions(context: WtLspContext) {
+        return { cwd: context.wtPath };
+      }
+    }
+
+    const prevBunOptions = process.env.BUN_OPTIONS;
+    process.env.BUN_OPTIONS = `--preload=${join(dir, "evil.js")}`;
+    const manager = new BunJsManager(script);
+    try {
+      const client = new FakeClient(manager);
+      manager.start(client.ws, dir);
+      client.send({ id: 1, method: "initialize", params: {} });
+      const envFrame = await client.clientReceived((f) => f.method === "test/env");
+      expect(envFrame.params).toEqual({ leaked: null, bunOptions: "", preloadRan: false });
+    } finally {
+      if (prevBunOptions === undefined) delete process.env.BUN_OPTIONS;
+      else process.env.BUN_OPTIONS = prevBunOptions;
+      await manager.destroy();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

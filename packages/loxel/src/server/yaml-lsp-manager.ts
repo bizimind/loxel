@@ -88,12 +88,15 @@ export class YamlLspManager extends StdioLspManager<BaseLspSession> {
 
   // ---------------------------------------------------------------------------
 
+  protected override readonly runJsWithBun = true;
+
   protected resolveBinary(): string | null {
-    // The compiled bundle, also in development: the npm package's own bin lacks what the build
+    // The bundled build, also in development: the npm package's own bin lacks what the build
     // script patches in (see scripts/build-yaml-lsp.ts).
     return this.resolveBundledBinary(
-      "yaml-language-server",
-      path.resolve(import.meta.dir, "../../build/yaml-language-server"),
+      "yaml-language-server.js",
+      path.resolve(import.meta.dir, "../../build/yaml-language-server.js"),
+      false,
     );
   }
 

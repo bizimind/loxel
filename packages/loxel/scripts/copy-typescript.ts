@@ -14,6 +14,8 @@
 import { chmodSync, cpSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 
+import { targetArch } from "./target-arch";
+
 const LOXEL = path.resolve(import.meta.dir, "..");
 const OUTDIR = path.join(LOXEL, "build");
 const exeName = process.platform === "win32" ? "tsc.exe" : "tsc";
@@ -24,7 +26,7 @@ const exeName = process.platform === "win32" ? "tsc.exe" : "tsc";
 const typescriptPkgJson = Bun.resolveSync("@typescript/native/package.json", process.cwd());
 const typescriptDir = path.dirname(typescriptPkgJson);
 
-const platformPkg = `@typescript/typescript-${process.platform}-${process.arch}`;
+const platformPkg = `@typescript/typescript-${process.platform}-${targetArch()}`;
 let platformPkgJson: string;
 try {
   platformPkgJson = Bun.resolveSync(`${platformPkg}/package.json`, typescriptDir);

@@ -19,7 +19,7 @@ import { z } from "zod";
 
 import { socketDir } from "@/socket-paths";
 
-/** The name of the host's binary, in the app bundle and in `bin/<hostBuildId>/`. */
+/** The name of the cloned host binary in `bin/<hostBuildId>/`. */
 export const TERMINAL_HOST_BINARY = "loxel-terminal-host";
 
 /** Host IDs are this many hex characters, which keeps socket paths short. */

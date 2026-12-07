@@ -18,6 +18,7 @@ import { $ } from "bun";
 
 import { BUILD_DIR, downloadReleaseBinary } from "./download-release-binary";
 import { manifestFile, manifestVersion } from "./language-server-manifest";
+import { targetArch } from "./target-arch";
 
 const VERSION = await manifestVersion("clangd");
 /** The major version, the name of clangd's resource directory (`lib/clang/<major>`). */
@@ -31,8 +32,16 @@ const release = path.join(BUILD_DIR, "clangd-release");
 /** Written last, so it marks a finished build of this version and not an interrupted or older one. */
 const stamp = path.join(BUILD_DIR, "clangd.version");
 
-if (existsSync(stamp) && readFileSync(stamp, "utf8") === VERSION) {
-  console.log(`clangd ${VERSION} already present at ${outBinary}, skipping download`);
+const ARCH = targetArch();
+const STAMP_VALUE = `${VERSION}-${ARCH}`;
+
+if (
+  existsSync(stamp) &&
+  existsSync(outBinary) &&
+  existsSync(outResourceDir) &&
+  readFileSync(stamp, "utf8") === STAMP_VALUE
+) {
+  console.log(`clangd ${STAMP_VALUE} already present at ${outBinary}, skipping download`);
   process.exit(0);
 }
 
@@ -54,12 +63,12 @@ try {
     renameSync(path.join(release, "lib", "clang", MAJOR, dir), path.join(outResourceDir, dir));
   }
 
-  const arch = process.arch === "arm64" ? "arm64" : "x86_64";
+  const arch = ARCH === "arm64" ? "arm64" : "x86_64";
   await $`lipo ${path.join(release, "bin", "clangd")} -thin ${arch} -output ${outBinary}`;
   await $`strip -x ${outBinary}`;
   // Both steps invalidate the release's ad-hoc signature, and arm64 macOS runs nothing unsigned.
   await $`codesign -s - -f -i clangd ${outBinary}`;
-  writeFileSync(stamp, VERSION);
+  writeFileSync(stamp, STAMP_VALUE);
 } finally {
   rmSync(release, { recursive: true, force: true });
 }

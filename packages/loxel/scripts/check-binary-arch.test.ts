@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
-import { binaryPlatforms } from "./check-binary-arch";
+import { binaryPlatforms, filesUnder } from "./check-binary-arch";
 
 const X64 = 0x01_00_00_07;
 const ARM64 = 0x01_00_00_0c;
@@ -82,5 +85,19 @@ describe("binaryPlatforms", () => {
     expect(binaryPlatforms(new TextEncoder().encode("#!/bin/sh\necho hello\n"))).toBeNull();
     expect(binaryPlatforms(new Uint8Array(0))).toBeNull();
     expect(binaryPlatforms(new Uint8Array([0xcf, 0xfa]))).toBeNull();
+  });
+});
+
+describe("filesUnder", () => {
+  test("accepts both individual files and directories", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "check-arch-"));
+    try {
+      const file = path.join(dir, "loxel");
+      writeFileSync(file, "bin");
+      expect(filesUnder(file)).toEqual([file]);
+      expect(filesUnder(dir)).toEqual([file]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

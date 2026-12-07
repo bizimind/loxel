@@ -1,5 +1,5 @@
 {
   "script": "build-dockerfile-lsp.ts",
-  "resources": ["docker-langserver"],
+  "resources": ["docker-langserver.js"],
   "npm": ["dockerfile-language-server-nodejs"]
 }

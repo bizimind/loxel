@@ -14,6 +14,7 @@ import { WorktreeLspManager } from "./stdio-lsp-manager";
 export class DockerLspManager extends WorktreeLspManager {
   // Shiki's Dockerfile grammar colors the file; the server's tokens would recolor it on top.
   protected override readonly disableSemanticTokens = true;
+  protected override readonly runJsWithBun = true;
 
   constructor() {
     super("docker-lsp");
@@ -23,8 +24,8 @@ export class DockerLspManager extends WorktreeLspManager {
     // Loxel's build only, also in development: the npm package's own `docker-langserver`, whether
     // in node_modules or installed on the PATH, still has the registry client the build replaces.
     return this.resolveBundledBinary(
-      "docker-langserver",
-      path.resolve(import.meta.dir, "../../build/docker-langserver"),
+      "docker-langserver.js",
+      path.resolve(import.meta.dir, "../../build/docker-langserver.js"),
       false,
     );
   }

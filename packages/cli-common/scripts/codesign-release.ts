@@ -3,7 +3,7 @@
  * requirement installed binaries check updates against, and that it still runs under the hardened
  * runtime. Run by the release workflows on macOS.
  *
- * Usage: bun packages/cli-common/scripts/codesign-release.ts <binary> <package-name>
+ * Usage: bun packages/cli-common/scripts/codesign-release.ts [--no-run] <binary> <package-name>
  */
 import path from "node:path";
 
@@ -13,9 +13,11 @@ import {
   verifyCodeSignature,
 } from "../src/update/code-signature.ts";
 
-const [binary, packageName] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const skipRun = args.includes("--no-run");
+const [binary, packageName] = args.filter((arg) => arg !== "--no-run");
 if (!binary || !packageName) {
-  throw new Error("Usage: codesign-release.ts <binary> <package-name>");
+  throw new Error("Usage: codesign-release.ts [--no-run] <binary> <package-name>");
 }
 
 async function run(cmd: string[]): Promise<void> {
@@ -38,4 +40,6 @@ await run([
   binary,
 ]);
 await verifyCodeSignature(binary, packageName);
-await run([binary, "--version"]);
+if (!skipRun) {
+  await run([binary, "--version"]);
+}

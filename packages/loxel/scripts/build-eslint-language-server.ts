@@ -29,11 +29,8 @@ const ARCHIVE_ROOT = `vscode-eslint-${TAG.replace("/", "-")}`;
 // Under `build/`, so that imports resolve from this package's node_modules. Keyed on the tag as well
 // as the hash, so a version bump whose hash is not pinned yet downloads, and fails its check,
 // instead of building the old source.
-const SOURCE_DIR = path.join(
-  BUILD_DIR,
-  "eslint-language-server-source",
-  `${ARCHIVE_ROOT}-${SHA256}`,
-);
+const SOURCE_PARENT = path.join(BUILD_DIR, "eslint-language-server-source");
+const SOURCE_DIR = path.join(SOURCE_PARENT, `${ARCHIVE_ROOT}-${SHA256}`);
 const OUT_DIR = path.join(BUILD_DIR, "eslint-language-server");
 
 async function fetchSource(): Promise<void> {
@@ -46,7 +43,8 @@ async function fetchSource(): Promise<void> {
   const actual = createHash("sha256").update(bytes).digest("hex");
   if (actual !== SHA256) throw new Error(`SHA256 mismatch: expected ${SHA256}, got ${actual}`);
 
-  rmSync(SOURCE_DIR, { recursive: true, force: true });
+  // Prune older versioned source directories so restore-keys caches don't accumulate stale trees.
+  rmSync(SOURCE_PARENT, { recursive: true, force: true });
   mkdirSync(SOURCE_DIR, { recursive: true });
   const tar = Bun.spawn(
     [

@@ -36,6 +36,7 @@ on:
       - "packages/loxel/scripts/copy-typescript.ts"
       - "packages/loxel/scripts/go-toolchain.ts"
       - "packages/loxel/scripts/resolve-package.ts"
+      - "packages/loxel/scripts/target-arch.ts"
       - "packages/loxel/scripts/*-module/**"
 
 permissions:
@@ -55,7 +56,9 @@ jobs:
             platform: linux-arm64
             key: linux_arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     outputs:
       version: ${{ steps.bundle.outputs.version }}
       sha256_linux_x64: ${{ steps.bundle.outputs.sha256_linux_x64 }}
@@ -78,7 +81,7 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --filter @bizimind/loxel...
 
       - name: Build server standalone
         run: pnpm -C packages/loxel run build:server:standalone

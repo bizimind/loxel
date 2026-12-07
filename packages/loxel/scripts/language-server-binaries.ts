@@ -43,9 +43,19 @@ async function build(names: string[]): Promise<void> {
   const unknown = names.filter((name) => !manifests.some((manifest) => manifest.name === name));
   if (unknown.length > 0) throw new Error(`No manifest for: ${unknown.join(", ")}`);
   const selected = manifests.filter((m) => names.length === 0 || names.includes(m.name));
-  for (const manifest of selected) {
-    await $`bun ${path.join("scripts", manifest.script)}`.cwd(LOXEL);
-  }
+  // Go manifests share the pinned Go toolchain in build/go-<version>, so serialize them in their
+  // own lane while every other manifest builds/downloads concurrently.
+  const isGoManifest = (m: Manifest) => "purl" in m && m.purl.startsWith("pkg:golang/");
+  const goManifests = selected.filter(isGoManifest);
+  const otherManifests = selected.filter((m) => !isGoManifest(m));
+  const runManifest = (manifest: Manifest) =>
+    $`bun ${path.join("scripts", manifest.script)}`.cwd(LOXEL);
+  await Promise.all([
+    ...otherManifests.map(runManifest),
+    (async () => {
+      for (const manifest of goManifests) await runManifest(manifest);
+    })(),
+  ]);
   if (names.length === 0) stage(manifests);
 }
 

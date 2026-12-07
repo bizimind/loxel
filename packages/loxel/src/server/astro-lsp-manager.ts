@@ -15,13 +15,20 @@ export class AstroLspManager extends WorktreeLspManager {
   protected override readonly disableSemanticTokens = true;
   protected override readonly repoTrustRestriction = ASTRO_REPO_TRUST_RESTRICTION;
   protected override readonly runsOnlyWhenTrusted = true;
+  protected override readonly runJsWithBun = true;
 
   constructor() {
     super("astro-lsp");
   }
 
   protected resolveBinary(): string | null {
-    return this.resolveBundledBinary("astro-ls");
+    return (
+      this.resolveBundledBinary(
+        "astro-ls.js",
+        path.resolve(import.meta.dir, "../../build/astro-ls.js"),
+        false,
+      ) ?? this.resolveBundledBinary("astro-ls")
+    );
   }
 
   protected override spawnArgs(): readonly string[] {

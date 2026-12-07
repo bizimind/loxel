@@ -18,11 +18,13 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import { targetArch } from "./target-arch";
+
 export const BUILD_DIR = path.resolve(import.meta.dir, "..", "build");
 
-/** The Rust target triple of this machine, with Linux builds for `linuxLibc`. */
+/** The Rust target triple of the target architecture, with Linux builds for `linuxLibc`. */
 export function rustTarget(linuxLibc: "gnu" | "musl"): string {
-  const arch = process.arch === "arm64" ? "aarch64" : process.arch === "x64" ? "x86_64" : "";
+  const arch = targetArch() === "arm64" ? "aarch64" : "x86_64";
   const os =
     process.platform === "darwin"
       ? "apple-darwin"

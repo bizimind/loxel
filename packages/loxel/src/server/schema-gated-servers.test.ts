@@ -138,7 +138,7 @@ function recordingServer(): { url: (path: string) => string; hits: string[] } {
   return { url: (path) => `http://127.0.0.1:${server.port}${path}`, hits };
 }
 
-describe.skipIf(!(await builtBinaryExists(join(BUILD, "yaml-language-server"))))(
+describe.skipIf(!(await builtBinaryExists(join(BUILD, "yaml-language-server.js"))))(
   "YamlLspManager with yaml-language-server",
   () => {
     let manager: YamlLspManager | undefined;

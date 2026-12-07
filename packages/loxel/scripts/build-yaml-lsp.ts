@@ -1,9 +1,6 @@
 /**
- * Builds the yaml-language-server into a standalone Bun binary.
- *
- * Two-step process:
- *   1. Bun.build() of the package's ESM server entry → single JS bundle
- *   2. bun build --compile on the resulting bundle → standalone binary
+ * Bundles yaml-language-server into `build/yaml-language-server.js`, which `loxel-server` runs
+ * with its own Bun runtime (`BUN_BE_BUN=1`), avoiding a duplicate ~85 MiB Bun binary.
  */
 
 import path from "node:path";
@@ -15,17 +12,19 @@ const OUTDIR = path.join(LOXEL, "build");
 
 const yamlLspDir = resolvePackage("yaml-language-server");
 
-console.log("Step 1: Bundling yaml-language-server...");
+console.log("Bundling yaml-language-server...");
 
 const result = await Bun.build({
   entrypoints: [path.join(yamlLspDir, "out/src/server.js")],
   target: "bun",
-  outdir: path.join(OUTDIR, ".yaml-lsp-intermediate"),
+  outdir: OUTDIR,
+  naming: "yaml-language-server.js",
+  banner: "delete process.env.BUN_BE_BUN;",
   plugins: [
     {
       name: "stub-l10n",
       setup(build) {
-        // The translations' path gets baked in as an absolute CI path by bun --compile.
+        // The translations' path gets baked in as an absolute CI path when bundled.
         // Translations are non-essential (English fallback).
         build.onLoad({ filter: /nodeTranslationSetup/ }, () => ({
           contents: "export async function setupl10nBundle() {}",
@@ -61,30 +60,4 @@ if (!result.success) {
   process.exit(1);
 }
 
-console.log("Step 1 complete.");
-
-console.log("Step 2: Compiling to standalone binary...");
-
-const intermediateJs = path.join(OUTDIR, ".yaml-lsp-intermediate/server.js");
-const outfile = path.join(OUTDIR, "yaml-language-server");
-
-const compile = Bun.spawn(
-  [
-    "bun",
-    "build",
-    intermediateJs,
-    "--compile",
-    "--no-compile-autoload-bunfig",
-    "--no-compile-autoload-dotenv",
-    "--outfile",
-    outfile,
-  ],
-  { stdout: "inherit", stderr: "inherit" },
-);
-const exitCode = await compile.exited;
-if (exitCode !== 0) {
-  console.error("Compile step failed");
-  process.exit(1);
-}
-
-console.log(`Built: ${outfile}`);
+console.log(`Built: ${path.join(OUTDIR, "yaml-language-server.js")}`);

@@ -1,12 +1,13 @@
 /**
- * Builds basedpyright-langserver into a standalone Bun binary.
+ * Bundles basedpyright-langserver into a single JS file (`build/basedpyright-langserver.js`) that
+ * `loxel-server` runs with its own Bun runtime (`BUN_BE_BUN=1`), avoiding a duplicate ~85 MiB Bun
+ * binary.
  *
  * basedpyright ships its language server as one pre-bundled CommonJS file
  * (dist/pyright-langserver.js) that finds its bundled typeshed stubs through
- * `global.__rootDirectory`, which the npm package's bin shim sets. A wrapper
- * entry does the same relative to the running binary, and `bun build --compile`
- * turns it into a standalone binary (with a Bun workaround, see the entry). The
- * `typeshed-fallback` directory is copied alongside.
+ * `global.__rootDirectory`, which the npm package's bin shim sets. A wrapper entry sets that
+ * relative to `Bun.main` (and applies a Bun heap-statistics workaround) and `Bun.build` merges the
+ * wrapper with `pyright-langserver.js`. The `typeshed-fallback` directory is copied alongside.
  */
 
 import fs from "node:fs";
@@ -25,12 +26,13 @@ fs.mkdirSync(intermediateDir, { recursive: true });
 const entryPath = path.join(intermediateDir, "entry.js");
 fs.writeFileSync(
   entryPath,
-  `const os = require("os");
+  `delete process.env.BUN_BE_BUN;
+const os = require("os");
 const path = require("path");
 const v8 = require("v8");
-// Use process.execPath so __rootDirectory resolves to the directory containing
-// the running binary at runtime (not the build-time path of the npm package).
-global.__rootDirectory = path.dirname(process.execPath) + "/";
+// Resolve __rootDirectory next to the running bundle so it finds typeshed-fallback in both dev
+// (build/) and packaged (Resources/) layouts.
+global.__rootDirectory = path.dirname(Bun.main) + "/";
 // basedpyright reads v8.getHeapStatistics() for every file it checks to decide whether
 // to empty its caches. Bun implements it with a full heap walk and reports a heap limit
 // of a few tens of MB, which makes completions and code actions take ~10 s instead of
@@ -62,32 +64,26 @@ require(${JSON.stringify(path.join(distDir, "pyright-langserver.js"))});
 `,
 );
 
-console.log("Compiling basedpyright-langserver to a standalone binary...");
+console.log("Bundling basedpyright-langserver...");
 
-const outfile = path.join(OUTDIR, "basedpyright-langserver");
+const outfile = path.join(OUTDIR, "basedpyright-langserver.js");
+const result = await Bun.build({
+  entrypoints: [entryPath],
+  target: "bun",
+  outdir: OUTDIR,
+  naming: "basedpyright-langserver.js",
+});
 
-const compile = Bun.spawn(
-  [
-    "bun",
-    "build",
-    entryPath,
-    "--compile",
-    "--no-compile-autoload-bunfig",
-    "--no-compile-autoload-dotenv",
-    "--outfile",
-    outfile,
-  ],
-  { stdout: "inherit", stderr: "inherit" },
-);
-const exitCode = await compile.exited;
-if (exitCode !== 0) {
-  console.error("Compile step failed");
+if (!result.success) {
+  console.error("Bundle step failed:");
+  for (const log of result.logs) console.error(log);
   process.exit(1);
 }
 
+fs.rmSync(intermediateDir, { recursive: true, force: true });
 console.log(`Built: ${outfile}`);
 
-console.log("Copying typeshed-fallback alongside binary...");
+console.log("Copying typeshed-fallback alongside bundle...");
 const typeshedSrc = path.join(distDir, "typeshed-fallback");
 const typeshedDst = path.join(OUTDIR, "typeshed-fallback");
 fs.rmSync(typeshedDst, { recursive: true, force: true });

@@ -17,6 +17,7 @@ import {
   recordInstalledFrom,
 } from "./download-release-binary";
 import { pinnedFile, readPinnedDownload } from "./pinned-download";
+import { goArchFor, goOsFor, targetArch } from "./target-arch";
 
 const PINS_FILE = path.join(import.meta.dir, "go-toolchain.json");
 const PINS = readPinnedDownload(PINS_FILE, await Bun.file(PINS_FILE).json());
@@ -78,9 +79,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export async function installGoPackage(build: GoInstall): Promise<void> {
   const name = path.basename(build.outBinary);
   const target = `${build.pkg}@v${build.version}`;
+  const targetOs = goOsFor();
+  const targetGoArch = goArchFor(targetArch());
+  const isCross = targetGoArch !== goArchFor(process.arch);
   const flags = ["-trimpath", `-ldflags=${build.ldflags}`];
   const source = createHash("sha256")
-    .update(JSON.stringify([GO_VERSION, target, flags, GOFLAGS, CGO_ENABLED]))
+    .update(
+      JSON.stringify([GO_VERSION, target, flags, GOFLAGS, CGO_ENABLED, targetOs, targetGoArch]),
+    )
     .digest("hex");
   if (installedFrom(build.outBinary, source)) {
     console.log(`${name} already built at ${build.outBinary}, skipping`);
@@ -94,7 +100,8 @@ export async function installGoPackage(build: GoInstall): Promise<void> {
   const workDir = mkdtempSync(path.join(BUILD_DIR, `${name}-build-`));
   // Nothing of the machine's own Go setup: no `go env` file, GOFLAGS, GOPROXY, GONOSUMDB, GOPRIVATE
   // or GOWORK. The proxy and CA settings only decide how modules are fetched; the checksum database
-  // checks them all.
+  // checks them all. Setting GOMODCACHE separately from GOPATH lets cross-compiled `go install`
+  // work (Go forbids GOBIN when GOOS/GOARCH differs from the host) while sharing the module cache.
   const env = {
     PATH: process.env.PATH,
     TMPDIR: process.env.TMPDIR,
@@ -115,9 +122,11 @@ export async function installGoPackage(build: GoInstall): Promise<void> {
     GOTOOLCHAIN: "local",
     GOSUMDB: "sum.golang.org",
     GOROOT: goRoot,
-    GOPATH: path.join(BUILD_DIR, "go-path"),
+    GOPATH: workDir,
+    GOMODCACHE: path.join(BUILD_DIR, "go-path", "pkg", "mod"),
     GOCACHE: path.join(BUILD_DIR, "go-cache"),
-    GOBIN: workDir,
+    GOOS: targetOs,
+    GOARCH: targetGoArch,
     GOFLAGS,
     CGO_ENABLED,
   };
@@ -131,10 +140,14 @@ export async function installGoPackage(build: GoInstall): Promise<void> {
     return out;
   };
   try {
-    console.log(`Building ${target} with Go ${GO_VERSION}...`);
+    console.log(`Building ${target} for ${targetOs}/${targetGoArch} with Go ${GO_VERSION}...`);
     await runGo(["install", ...flags, target], "inherit");
-    // `go install` names the binary after the package's last path element.
-    const built = path.join(workDir, `${path.basename(build.pkg)}${ext}`);
+    // `go install` places cross-compiled binaries under $GOPATH/bin/<GOOS>_<GOARCH>/, and native
+    // ones directly under $GOPATH/bin/.
+    const binName = `${path.basename(build.pkg)}${ext}`;
+    const built = isCross
+      ? path.join(workDir, "bin", `${targetOs}_${targetGoArch}`, binName)
+      : path.join(workDir, "bin", binName);
     const info: unknown = JSON.parse(await runGo(["version", "-m", "-json", built], "pipe"));
     const main = isRecord(info) && isRecord(info.Main) ? info.Main : undefined;
     // The exact module and version, since a parent module can provide the same package path and
