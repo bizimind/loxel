@@ -14,9 +14,8 @@ files:
 extraResources:
   - from: build/loxel-server
     to: loxel-server
-  # Thin POSIX wrapper that execs `../loxel-server --loxel-cli "$@"`, keeping the CLI on PATH in
-  # Loxel terminals without shipping a duplicate ~85 MiB Bun runtime inside the app bundle.
-  - from: build/loxel-bin-wrapper
+  # The `loxel` CLI, which Loxel terminals get on PATH (docs/TERMINALS.md#the-loxel-cli)
+  - from: build/loxel
     to: bin/loxel
   # Every language server's files, staged from scripts/language-servers/*.json
   - from: build/language-servers

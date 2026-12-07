@@ -59,7 +59,6 @@ jobs:
     timeout-minutes: 15
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      LOXEL_SKIP_STANDALONE_CLI: "1"
     outputs:
       version: ${{ steps.bundle.outputs.version }}
       sha256_linux_x64: ${{ steps.bundle.outputs.sha256_linux_x64 }}

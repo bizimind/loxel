@@ -157,7 +157,9 @@ async function browserCommand({ page, request, file }: BrowserCommandArgs): Prom
   console.log(path);
 }
 
-export async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+
   // The release workflow runs `--version` to check the signed binary still starts.
   if (args.length === 1 && (args[0] === "--version" || args[0] === "-V")) {
     console.log(getCurrentVersion());
@@ -294,10 +296,8 @@ export async function runCli(args: string[] = process.argv.slice(2)): Promise<vo
   if (urlError || failures.length > 0) process.exitCode = 1;
 }
 
-if (import.meta.main) {
-  runCli().catch((err: unknown) => {
-    const message = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`loxel: ${message}\n`);
-    process.exit(1);
-  });
-}
+main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  process.stderr.write(`loxel: ${message}\n`);
+  process.exit(1);
+});

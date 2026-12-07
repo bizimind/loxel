@@ -65,10 +65,7 @@ const bundleDir = path.join(OUT_DIR, name);
 rmSync(OUT_DIR, { recursive: true, force: true });
 mkdirSync(bundleDir, { recursive: true });
 copyBuilt(path.join(packageRoot, "build", "loxel-server"), path.join(bundleDir, "loxel-server"));
-copyBuilt(
-  path.join(packageRoot, "build", "loxel-bin-wrapper"),
-  path.join(bundleDir, "bin", "loxel"),
-);
+copyBuilt(path.join(packageRoot, "build", "loxel"), path.join(bundleDir, "bin", "loxel"));
 copyBuilt(STAGE_DIR, bundleDir);
 // `pnpm run build` also writes the server's JS bundle into dist/server/, which is not the renderer.
 const distDir = path.join(packageRoot, "dist");
