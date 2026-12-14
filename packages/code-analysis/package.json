@@ -20,12 +20,12 @@
     "@bizimind/cli-common": "workspace:*",
     "commander": "^15.1.0",
     "d3": "7.9.2",
-    "dependency-cruiser": "^18.7.2",
+    "dependency-cruiser": "^18.9.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "1.4.4",
-    "@types/node": "^24.19.2"
+    "@types/bun": "1.4.5",
+    "@types/node": "^24.19.4"
   },
   "engines": {
     "bun": ">=1.4.0"
