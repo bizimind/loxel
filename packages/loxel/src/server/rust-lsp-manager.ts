@@ -53,6 +53,8 @@ interface SessionState {
   openFiles: Set<string>;
   /** Manifests kept out for failing their check, until they pass it. */
   refusedManifests: Set<string>;
+  /** The projects the server was last given, which a reload loads again. */
+  served: string[];
   /** Check what is linked at the next refresh: first at the start, then after a manifest change. */
   recheckManifests: boolean;
   /** No refresh has checked yet, so what fails now has never loaded. */
@@ -160,6 +162,7 @@ export class RustLspManager extends WorktreeLspManager {
       looseFiles: new Set(),
       openFiles: new Set(),
       refusedManifests: new Set(),
+      served: [],
       recheckManifests: true,
       neverChecked: true,
       refreshing: Promise.resolve(),
@@ -204,7 +207,7 @@ export class RustLspManager extends WorktreeLspManager {
   protected override getInitializationOptions(session: WtLspSession): Record<string, unknown> {
     const state = this.states.get(session);
     if (!state?.plan) throw new Error("rust-analyzer session without a plan");
-    return this.settingsOf(state.plan, state);
+    return this.servedSettings(state.plan, state);
   }
 
   /**
@@ -217,7 +220,13 @@ export class RustLspManager extends WorktreeLspManager {
   ): Promise<unknown> {
     const state = this.states.get(session);
     if (section !== SETTINGS_SECTION || !state?.plan) return Promise.resolve(null);
-    return Promise.resolve(this.settingsOf(state.plan, state));
+    return Promise.resolve(this.servedSettings(state.plan, state));
+  }
+
+  /** The settings the server is given, remembering the projects it then loads. */
+  private servedSettings(plan: RunPlan, state: SessionState): Record<string, unknown> {
+    state.served = this.linkedManifests(state);
+    return this.settingsOf(plan, state);
   }
 
   private settingsOf(plan: RunPlan, state: SessionState): Record<string, unknown> {
@@ -343,9 +352,10 @@ export class RustLspManager extends WorktreeLspManager {
   }
 
   override notifyWatchedFilesChanged(wtPath: string, paths: readonly string[]): void {
-    // Before the server hears of it: a restricted server must not reload a project under it.
-    if (paths.some(isCargoConfigPath))
-      this.restartRestricted(wtPath, "Cargo configuration changed");
+    // Before the server hears of a change, which can make it reload its projects: a restricted
+    // server that has a project under Cargo configuration now, also one outside the worktree that
+    // no watcher sees, starts over instead.
+    this.restartRestrictedForCargoConfig(wtPath, paths.some(isCargoConfigPath));
     super.notifyWatchedFilesChanged(wtPath, paths);
     const manifestChanged = paths.some((changed) => path.basename(changed) === RUST_MANIFEST);
     const root = path.resolve(wtPath);
@@ -469,19 +479,18 @@ export class RustLspManager extends WorktreeLspManager {
         state.looseFiles.add(project.file);
         continue;
       }
-      if (
-        state.openedManifests.size + (state.looseFiles.size > 0 ? 1 : 0) >=
-        MAX_OPENED_RUST_PROJECTS
-      ) {
+      // Held, it loads nothing, so it takes no place under the limit.
+      if (this.isHeld(state, project.manifest)) {
+        state.openedManifests.add(project.manifest);
+        continue;
+      }
+      const opened = [...state.openedManifests].filter((manifest) => !this.isHeld(state, manifest));
+      if (opened.length + (state.looseFiles.size > 0 ? 1 : 0) >= MAX_OPENED_RUST_PROJECTS) {
         this.report(
           session,
           "project-limit",
           `Loxel adds at most ${MAX_OPENED_RUST_PROJECTS} Rust projects as their files open, so ${path.relative(wtPath, file)} has no language features. Close files from the others, then Restart Language Servers.`,
         );
-        continue;
-      }
-      if (this.isHeld(state, project.manifest)) {
-        state.openedManifests.add(project.manifest);
         continue;
       }
       const problem = await rustManifestProblem(plan, project.manifest);
@@ -604,11 +613,18 @@ export class RustLspManager extends WorktreeLspManager {
     }
   }
 
-  /** Restart the restricted servers of `wtPath`, so they start over with what is held now. */
-  private restartRestricted(wtPath: string, why: string): void {
+  /**
+   * Restart the restricted servers of `wtPath` when a Cargo configuration file there changed, so
+   * they start over with what is held now, or when one was given a project that is held now.
+   */
+  private restartRestrictedForCargoConfig(wtPath: string, configChanged: boolean): void {
     const root = path.resolve(wtPath);
     for (const session of [...this.sessions.values()]) {
-      if (path.resolve(session.wtPath) === root && !session.repoTrusted) this.restart(session, why);
+      if (path.resolve(session.wtPath) !== root || session.repoTrusted) continue;
+      const served = this.states.get(session)?.served ?? [];
+      if (configChanged || served.some((manifest) => cargoConfigFor(manifest) !== null)) {
+        this.restart(session, "Cargo configuration changed");
+      }
     }
   }
 

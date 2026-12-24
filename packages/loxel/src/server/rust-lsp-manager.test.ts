@@ -1390,6 +1390,42 @@ fi
       manager?.notifyWatchedFilesChanged(wt, [join(wt, ".cargo/config.toml")]);
       expect((await socket.untilClosed()).code).toBe(LSP_RESTART_CLOSE_CODE);
     });
+
+    test("a restricted server restarts at the next change once configuration appears above the worktree", async () => {
+      await installFakeRust();
+      const parent = await makeDir("rust-parent-");
+      const wt = join(parent, "wt");
+      await mkdir(wt);
+      const lib = await makeCrate(wt, "");
+      const socket = await start(wt);
+      await socket.untilFrame((message) => message.id === 1);
+      await mkdir(join(parent, ".cargo"));
+      await writeFile(join(parent, ".cargo/config.toml"), "");
+      manager?.notifyWatchedFilesChanged(wt, [lib]);
+      expect((await socket.untilClosed()).code).toBe(LSP_RESTART_CLOSE_CODE);
+    });
+
+    test("held projects take no place under the limit of opened projects", async () => {
+      await installFakeRust();
+      const wt = await makeDir("rust-wt-");
+      const socket = await start(wt);
+      await socket.untilFrame((message) => message.id === 1);
+      manager?.handleMessage(socket.ws, INITIALIZED);
+      for (let i = 0; i < MAX_OPENED_RUST_PROJECTS; i++) {
+        const file = await makeCrate(wt, `held/crate${i}`);
+        await mkdir(join(wt, `held/crate${i}/.cargo`));
+        await writeFile(join(wt, `held/crate${i}/.cargo/config.toml`), "");
+        open(socket, file);
+      }
+      open(socket, await makeCrate(wt, "plain"));
+      const linked = join(wt, "plain/Cargo.toml");
+      await socket.untilFrame(
+        (message) =>
+          message.method === "test/pulled" &&
+          message.params.settings.linkedProjects.includes(linked),
+      );
+      expect(socket.frames.some((frame) => frame.params?.message?.includes("at most"))).toBe(false);
+    });
   });
 
   describe("in a trusted repository", () => {
