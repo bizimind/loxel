@@ -55,13 +55,20 @@ interface Window {
      * It loads through the browser panels' session as `pageUrl`, the page it is shown for, would:
      * with cookies only if it has that page's origin, and reaching this machine or the local
      * network only as far as that page may. A `blob:` favicon is read in the page of webview
-     * `webContentsId`, which must be one of this window's.
+     * `webContentsId`, which must be one of this window's. An incognito tab's page's favicon
+     * (`incognito`) loads through the incognito session instead.
      */
     loadFavicon: (
       url: string,
       pageUrl: string | undefined,
       webContentsId?: number,
+      incognito?: boolean,
     ) => Promise<string | null>;
+    /**
+     * Tell main whether this window has incognito browser tabs, whenever that changes. The
+     * incognito session ends once no window has any.
+     */
+    setHasIncognitoTabs: (hasTabs: boolean) => void;
     /**
      * A browser panel page called `alert()` / `confirm()` / `prompt()` (payload:
      * `JavaScriptDialogRequest`), or a shown one was withdrawn (`JavaScriptDialogClosed`).
@@ -163,6 +170,40 @@ interface Window {
     setSiteAccessSites: (sites: unknown) => void;
     /** Answer a site access request (payload: `SitePermissionResponse`). */
     respondToSiteAccess: (response: unknown) => void;
+    /**
+     * Browser control: approval bars to show (`BrowserControlPrompt`) or take down
+     * (`{ id, webContentsId }`), control indicator changes (`BrowserControlState`), and new tabs a
+     * controlled page's client asked for (`BrowserControlOpenTab`) or closed (`BrowserControlCloseTab`). Subscribing tells main this
+     * document shows them.
+     */
+    onBrowserControl: (handlers: {
+      onPrompt: (prompt: unknown) => void;
+      onWithdrawn: (withdrawn: unknown) => void;
+      onState: (state: unknown) => void;
+      onOpenTab: (open: unknown) => void;
+      onCloseTab: (close: unknown) => void;
+    }) => () => void;
+    /** Ask the user to grant a terminal control of a tab (`BrowserControlAsk`); resolves a `BrowserControlResult`. */
+    askBrowserControl: (ask: unknown) => Promise<unknown>;
+    /** Answer a browser control prompt (`{ id, answer }`). */
+    respondToBrowserControl: (response: unknown) => void;
+    /** End the control of the tab whose webview has this guest webContents id. */
+    stopBrowserControl: (webContentsId: number) => void;
+    /** Dismiss a controlled tab's refused-connection notice. */
+    dismissBrowserControlNotice: (webContentsId: number) => void;
+    /** A new browser panel's webview is ready (`BrowserControlTabOpened`). */
+    browserControlTabOpened: (opened: unknown) => void;
+    /** A terminal ended: end the browser control grants it holds. */
+    browserControlTerminalEnded: (terminalId: string) => void;
+    /**
+     * Every terminal session the server has: grants held by any other terminal end (one that
+     * ended while the server restarted, which no `browser_control_terminal_ended` reports).
+     */
+    browserControlLiveTerminals: (terminalIds: string[]) => void;
+    /** The sites control is always allowed on (`string[]`). */
+    getBrowserControlSites: () => Promise<unknown>;
+    /** Stop always allowing control on `site`. */
+    revokeBrowserControlSite: (site: string) => void;
     /** Quit, ending the terminals, without asking. */
     quitEndingTerminals: () => void;
     /** Tell main the "When quitting Loxel" setting, which Quit Loxel and the app menu follow. */
