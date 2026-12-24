@@ -23,6 +23,7 @@ import { TerminalHostPool, currentHostBuildId } from "@/terminal-host";
 import { isStorableFavicon } from "@/url-utils";
 
 import { AgentTerminals } from "./agent-terminals";
+import { BrowserControlRequests } from "./browser-control-requests";
 import { takeOverSocket } from "./cli-socket";
 import { config, getDetachedDir, getHomeDraftsDir, hash12 } from "./config";
 import { DetachedFilesService } from "./detached-files-service";
@@ -481,13 +482,14 @@ function activeWindow(windowId: string | null): ActiveWindow | null {
 /**
  * Send `message` to every window showing `wtPath`, except the one the user is working in among
  * them, which gets `primary`: the window `windowId` names, else the most recently focused one, else
- * any of them. A window that left the worktree can stay subscribed until its saves finish, and does
- * not count. Returns false when no window shows it.
+ * any of them. With a null `message`, only that one is sent anything. A window that left the
+ * worktree can stay subscribed until its saves finish, and does not count. Returns false when no
+ * window shows it.
  */
 function sendToWorktreeWindows(
   wtPath: string,
   windowId: string | null,
-  message: WsMessage,
+  message: WsMessage | null,
   primary: WsMessage,
 ): boolean {
   const showing = [...(wtResources.get(wtPath)?.subscribers ?? [])].filter(
@@ -496,7 +498,10 @@ function sendToWorktreeWindows(
   const named = windowId ? showing.find((ws) => clients.get(ws)?.windowId === windowId) : undefined;
   const focused = showing.find((ws) => ws === lastFocusedClient);
   const inUse = named ?? focused ?? showing[0];
-  for (const ws of showing) sendTo(ws, ws === inUse ? primary : message);
+  for (const ws of showing) {
+    const sent = ws === inUse ? primary : message;
+    if (sent) sendTo(ws, sent);
+  }
   return showing.length > 0;
 }
 
@@ -1151,7 +1156,10 @@ const terminalManager = new TerminalManager(terminalHosts, {
     });
     broadcastAll({ type: "notification_added", data: notification });
   },
-  onSessionsChanged: () => broadcastAll({ type: "terminals_changed" }),
+  onSessionsChanged: () => {
+    broadcastAll({ type: "terminals_changed" });
+    browserControl.sessionsChanged();
+  },
   onExit: (id) => {
     // The manager already sent terminal_exit to the attached clients.
     forgetTerminal(id);
@@ -1169,6 +1177,12 @@ const agentTerminals = new AgentTerminals({
   loadAlways: () => getStore(AGENT_TERMINAL_WORKTREES_STORE_KEY),
   saveAlways: (json) => putStore(AGENT_TERMINAL_WORKTREES_STORE_KEY, json),
   onChange: (data) => broadcastAll({ type: "agent_terminals_changed", data }),
+});
+/** `loxel --browser-use` requests, and the terminals allowed control, whose end the windows hear of. */
+const browserControl = new BrowserControlRequests({
+  liveTerminals: () => terminalManager.running().map(({ id }) => id),
+  onTerminalEnded: (terminalId) =>
+    broadcastAll({ type: "browser_control_terminal_ended", terminalId }),
 });
 /** Whether a window with this ID is connected. */
 const isWindowConnected = (windowId: string) =>
@@ -1563,6 +1577,7 @@ const routeContext: RouteContext = {
   dropQueuedTerminal,
   agentTerminals,
   agentTerminalPolicy,
+  browserControl,
   listTerminals: async ({ programs }) => {
     const running = terminalManager.running();
     const foreground = programs ? await terminalManager.foregroundProcesses() : {};
