@@ -83,9 +83,12 @@ const BASEDPYRIGHT_SETTINGS = { analysis: { typeCheckingMode: "standard", autoSe
 /** Exported for tests. */
 export const PYTHON_REPO_TRUST_RESTRICTION =
   "basedpyright reads the Python environment's packages without running the environment.";
-/** Exported for tests. */
+/**
+ * Reported for a shim whether or not it names a global interpreter, so it holds either way: the
+ * global one stands in for the project's version, or there is none. Exported for tests.
+ */
 export const PYTHON_SHIM_REPO_TRUST_RESTRICTION =
-  "basedpyright uses the version manager's global Python, not the version this project selects.";
+  "basedpyright doesn't use the Python version this project selects through a version manager.";
 
 /**
  * Settings answered for the `python` section: the resolved interpreter. Without one,
