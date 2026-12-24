@@ -1,13 +1,13 @@
 ---
 title: Browser
-description: A full browser in every task and in Home, for the dev server, the PR and the docs, with bookmarks, DevTools, one sign-in shared by every task, and the option to be your default browser.
+description: A full browser in every task and in Home, for the dev server, the PR and the docs, with bookmarks, DevTools, one sign-in shared by every task, incognito tabs, tabs your agent can drive with your approval, and the option to be your default browser.
 section: "In the code"
 order: 5
 ---
 
 Every task gets its own browser tabs. The dev server for this branch, the PR the agent just opened, the API docs you keep checking: they sit in the task's layout next to its code and terminals, and they keep running when you switch to another task. Come back and each page is exactly as you left it, down to the scroll position, the half-typed form and the sign-in in progress.
 
-Press `Cmd+Shift+B` to open a browser panel. Like any panel, it can go next to an agent's terminal, under your editor, or in a group of its own (see [Panel Layout](/docs/panel-layout)). From a terminal, `loxel <url>` opens a page in the task that terminal belongs to, and an agent with the [`loxel` skill](/docs/coding-agents#teach-your-agent-about-loxel) does the same to show you what it started.
+Press `Cmd+N` (or `Cmd+Shift+B`) to open a browser panel. Like any panel, it can go next to an agent's terminal, under your editor, or in a group of its own (see [Panel Layout](/docs/panel-layout)). From a terminal, `loxel <url>` opens a page in the task that terminal belongs to, and an agent with the [`loxel` skill](/docs/coding-agents#teach-your-agent-about-loxel) does the same to show you what it started.
 
 An empty editor area lists what you can open, with a field next to **New Browser**: type a URL or a search and press `Enter` to open it in a new browser panel. As you type, bookmarks whose title or address match are suggested below it; pick one with the arrow keys and `Enter`, or click it.
 
@@ -64,6 +64,39 @@ Windows a page tries to open without you clicking or typing are blocked, and eac
 
 ---
 
+## Incognito tabs
+
+Press `Cmd+Shift+N`, or run **New Incognito Tab** from the command palette, to open an incognito tab: a browser tab that forgets. Its cookies, sign-ins, site data and cache live only in memory, its address and title are never saved, and it doesn't appear in **Reopen Closed Tab** after you close it. Right-click a link and choose **Open Link in Incognito Tab** to open it in one, and from a terminal, `loxel --incognito <url>` does the same (see [Loxel CLI](/docs/cli#urls)).
+
+An incognito tab is marked with a hat-and-glasses icon on its tab and a tinted toolbar labeled **Incognito**. Links, new tabs and popups it opens are incognito too.
+
+All incognito tabs share one session, as Chrome's incognito windows do, so a site you sign in to in one incognito tab is signed in in the others, and never in your regular tabs. When you close the last incognito tab, in any window, that session and everything in it is gone, and the next incognito tab starts empty.
+
+Like any browser tab, an incognito tab keeps its page when you switch tasks and come back. It doesn't survive quitting Loxel or reloading the window: incognito tabs don't come back.
+
+An incognito tab follows the sites you **Block** in Settings, but not the ones you allowed. What you answer in its permission bars lasts until the incognito session ends, and is never saved to Settings. Incognito tabs don't send notifications, can't be bookmarked, and can't create passkeys, since a passkey made there couldn't be found again; signing in with a passkey you already have works. Files you download from an incognito tab stay in your Downloads folder.
+
+---
+
+## Letting an agent control a tab
+
+An agent working on your app can drive a browser tab beside its terminal: open the page, click through it, read the console and take screenshots, signed in with your accounts, while you watch. It asks first, and you decide tab by tab and site by site.
+
+The agent runs `loxel --browser-use <url>` (see [Loxel CLI](/docs/cli#browser-control)). The page opens in a new tab, and a bar under its address bar asks: `Terminal "pnpm dev" wants to control this tab on localhost (it will act with your logins on this site)`. **Allow** lets that terminal control this tab on this site. **Always allow on <site>**, in Allow's menu, also answers future requests for the site without asking. **Deny**, or closing the bar, turns it down. On Allow, the agent gets the page's id and drives the page with `loxel browser-use <page> …` commands: it reads the page, clicks, types, takes screenshots and reads the console, with nothing else to install. An agent can drive several pages at once, each by its own id. One that prefers its own browser automation tool asks Loxel for the page's Chrome DevTools Protocol address and connects Playwright, Puppeteer, agent-browser or another tool to it. Either way it sees an ordinary browser whose only tabs are the ones you allowed.
+
+A site is a domain with its subdomains, on one scheme: allowing `localhost` covers every port, and allowing `example.com` covers `app.example.com`. Within that, control is limited to the tab:
+
+- The agent sees only the tabs you allowed, never your other tabs or Loxel itself, and only those sites' cookies and storage.
+- When a controlled tab goes to another site, control pauses and the bar asks about the new site. Coming back to a site you allowed picks up again.
+- A tab the controlled page opens on the same site is controlled too. One on another site asks first.
+- Pages from other sites embedded in an allowed page stay out of reach, apart from what is on screen.
+
+A controlled tab has a colored frame, a badge on its tab and a bar that says `Controlled by terminal "pnpm dev"`, which Loxel draws outside the page, so no page can hide or fake it. The bar says when no tool is connected or when control is paused, and **Stop** ends control at once. Control also ends when the agent's terminal closes, when you close the tab, when no tool has been connected for 10 minutes, or when Loxel quits. Your clicks and typing still work in a controlled tab, so you can sign in or solve a check for the agent. Page dialogs such as `confirm()` wait for you, not the agent.
+
+Incognito tabs ask the same way, and never use or offer Always allow. Remove a site you always allow in **Settings > Browser > Browser Control**.
+
+---
+
 ## Loxel as your default browser
 
 Loxel can be your Mac's default web browser, so links you open in other apps, such as Slack, Mail or a terminal outside Loxel, open in a browser panel. Click **Set as default browser** in **Settings > General > Default Browser**, or choose Loxel under **System Settings > Desktop & Dock > Default web browser**; macOS asks you to confirm. Settings shows whether Loxel already is the default.
@@ -78,7 +111,7 @@ While Loxel is your default browser, what Loxel itself sends to your default bro
 
 Right-click in a page for a menu that matches what you clicked:
 
-- **Link** — open it in a new tab (next to the current one, in the background), open it in your default browser, or copy its address.
+- **Link** — open it in a new tab (next to the current one, in the background), open it in an [incognito tab](#incognito-tabs), open it in your default browser, or copy its address.
 - **Image** — open it in a new tab, save it, copy it, or copy its address.
 - **Selected text** — copy it or search the web for it. In a text field you can also cut, paste and select all.
 - **Page** — back, forward, reload, or view the page source in a new tab.
@@ -89,7 +122,7 @@ Every menu ends with **Inspect Element**, which opens DevTools on the element yo
 
 ## Logins and passkeys
 
-All browser panels share one persistent session, so cookies and logins carry across panels, tasks and restarts: sign in to GitHub once and every task's tabs are signed in. In the signed macOS app, sites can create and use passkeys with Touch ID.
+All browser panels except [incognito tabs](#incognito-tabs) share one persistent session, so cookies and logins carry across panels, tasks and restarts: sign in to GitHub once and every task's tabs are signed in. In the signed macOS app, sites can create and use passkeys with Touch ID.
 
 You can also sign in with a passkey saved on your phone. When a site asks for a passkey your phone can provide, the browser panel that asked shows a QR code: scan it with your phone's camera and confirm on the phone. Bluetooth has to be on for both your Mac and your phone, because the phone checks that it is nearby, and the first time macOS asks to let Loxel use Bluetooth. **Hide QR code** only hides the code: the site still waits, so you can answer with Touch ID or a security key instead. When a site asks for a passkey that only a single device holds, such as one kept in this Mac's iCloud Keychain, no code appears and the site's other sign-in options still work.
 
@@ -160,5 +193,5 @@ When a site gets chatty, right-click one of its notifications under the bell to 
 ## See also
 
 - [Panel Layout](/docs/panel-layout) — splitting, moving and maximizing browser panels like any other
-- [Loxel CLI](/docs/cli#urls) — which task and window a `loxel <url>` page opens in
+- [Loxel CLI](/docs/cli#urls) — which task and window a `loxel <url>` page opens in, and [`loxel --browser-use`](/docs/cli#browser-control)
 - [Keyboard Shortcuts](/docs/reference-keybindings) — browser shortcuts alongside the rest
