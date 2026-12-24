@@ -8,15 +8,25 @@ import { stubElectronAPI } from "@/test/electron-api-stub";
 
 import { layoutKeyOf } from "./active-worktree";
 import {
+  onBrowserControlIntentDropped,
+  resetBrowserControlStore,
+  setBrowserControlIntent,
+} from "./browser-control";
+import {
   attachBrowserPage,
   backgroundBrowserPages,
   closeBrowserPage,
   closeLayoutBrowserPages,
   detachBrowserPage,
+  getIncognitoTab,
+  loadBrowserPage,
   markBrowserPageFrozen,
+  onLastIncognitoTabClosed,
+  openIncognitoTab,
   setBrowserPageUrl,
   setBrowserPageWebContents,
   unloadBrowserPages,
+  updateIncognitoTab,
   useBrowserPages,
   whenBrowserPageAttached,
 } from "./browser-pages";
@@ -71,6 +81,7 @@ beforeEach(() => {
 afterEach(() => {
   clock.mockRestore();
   window.electronAPI = undefined;
+  resetBrowserControlStore();
 });
 
 describe("browser pages", () => {
@@ -96,6 +107,36 @@ describe("browser pages", () => {
     for (const id of ids) show(id);
     for (const id of ids) hide(id);
     expect(loaded()).toEqual(ids.slice(1));
+  });
+
+  test("a page browser control waits on loads before its panel is shown, which then shows it", () => {
+    loadBrowserPage("p1", { layoutKey: WT_B, url: "https://p1.test/" });
+    expect(background()).toEqual(["p1"]);
+    expect(useBrowserPages.getState().pages.p1?.initialUrl).toBe("https://p1.test/");
+    show("p1", WT_B, "https://ignored.test/");
+    expect(background()).toEqual([]);
+    expect(useBrowserPages.getState().pages.p1?.initialUrl).toBe("https://p1.test/");
+  });
+
+  test("past 100 background pages, pages under browser control are unloaded last", () => {
+    const ids = Array.from({ length: 101 }, (_, i) => `p${i}`);
+    for (const id of ids) show(id);
+    setBrowserControlIntent("p0", { kind: "tab", requestId: 1 });
+    for (const id of ids) hide(id);
+    expect(loaded()).toEqual(ids.filter((id) => id !== "p1"));
+  });
+
+  test("closing a panel drops what browser control waited on it for", () => {
+    const dropped = jest.fn();
+    const off = onBrowserControlIntentDropped(dropped);
+    loadBrowserPage("p1", { layoutKey: WT_A, url: "https://p1.test/" });
+    loadBrowserPage("b1", { layoutKey: WT_B, url: "https://b1.test/" });
+    setBrowserControlIntent("p1", { kind: "tab", requestId: 1 });
+    setBrowserControlIntent("b1", { kind: "tab", requestId: 2 });
+    closeBrowserPage("p1");
+    closeLayoutBrowserPages(WT_B);
+    off();
+    expect(dropped.mock.calls.map(([id]) => id)).toEqual(["p1", "b1"]);
   });
 
   test("a switch doesn't count the pages of the layout it is about to show", () => {
@@ -196,5 +237,61 @@ describe("browser pages", () => {
     show("x1", WT_A_ELSEWHERE);
     closeLayoutBrowserPages(WT_A);
     expect(loaded()).toEqual(["x1"]);
+  });
+});
+
+describe("incognito tabs", () => {
+  const setHasIncognitoTabs = jest.fn((_hasTabs: boolean) => {});
+  beforeEach(() => {
+    setHasIncognitoTabs.mockClear();
+    window.electronAPI = stubElectronAPI({ setHasIncognitoTabs });
+  });
+
+  test("keep their page in memory from opening to closing, and tell main when there are any", () => {
+    let lastClosed = 0;
+    onLastIncognitoTabClosed(() => lastClosed++);
+    openIncognitoTab("i1", WT_A, "https://i1.test/");
+    openIncognitoTab("i2", WT_B, "https://i2.test/");
+    expect(setHasIncognitoTabs.mock.calls).toEqual([[true]]);
+    updateIncognitoTab("i1", { url: "https://i1.test/next", title: "Next" });
+    expect(getIncognitoTab("i1")).toEqual({
+      layoutKey: WT_A,
+      url: "https://i1.test/next",
+      title: "Next",
+    });
+
+    closeBrowserPage("i1");
+    expect(getIncognitoTab("i1")).toBeUndefined();
+    expect(lastClosed).toBe(0);
+    closeLayoutBrowserPages(WT_B);
+    expect(getIncognitoTab("i2")).toBeUndefined();
+    expect(setHasIncognitoTabs.mock.calls).toEqual([[true], [false]]);
+    expect(lastClosed).toBe(1);
+    // A gone tab takes no updates.
+    updateIncognitoTab("i2", { title: "Late" });
+    expect(getIncognitoTab("i2")).toBeUndefined();
+  });
+
+  test("an unloaded incognito page comes back on the URL it was on", () => {
+    openIncognitoTab("i3", WT_A, "https://i3.test/");
+    attachBrowserPage("i3", {
+      layoutKey: WT_A,
+      url: "https://i3.test/",
+      incognito: true,
+      slot: { element: document.createElement("div"), api },
+    });
+    setBrowserPageUrl("i3", "https://i3.test/later");
+    unloadBrowserPages(["i3"]);
+    attachBrowserPage("i3", {
+      layoutKey: WT_A,
+      url: "https://i3.test/",
+      incognito: true,
+      slot: { element: document.createElement("div"), api },
+    });
+    expect(useBrowserPages.getState().pages.i3).toMatchObject({
+      initialUrl: "https://i3.test/later",
+      incognito: true,
+    });
+    closeBrowserPage("i3");
   });
 });

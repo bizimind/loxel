@@ -177,6 +177,7 @@ describe("POST /api/schemas/sync", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      browserControl: {} as never,
     };
 
     const pyproject = "https://json.schemastore.org/pyproject.json";
