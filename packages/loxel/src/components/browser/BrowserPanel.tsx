@@ -16,17 +16,20 @@ import {
   ArrowRightIcon,
   BugIcon,
   GlobeIcon,
+  HatGlassesIcon,
   LoaderIcon,
   RefreshCwIcon,
   XIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 
 import type { ServerId } from "@/api/worktree-ref";
 import { FindBar } from "@/components/ui/find-bar";
-import { BROWSER_PARTITION } from "@/electron/browser-partition";
+import { BROWSER_PARTITION, INCOGNITO_PARTITION } from "@/electron/browser-partition";
 import { isActivatedPanel, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { usePanelFind } from "@/hooks/usePanelFind";
+import { runBrowserControlIntent } from "@/lib/browser-control";
 import { registerBrowserPanelTarget } from "@/lib/browser-panel-targets";
 import { openBrowserTab } from "@/lib/panel-creators";
 import { cn } from "@/lib/utils";
@@ -36,9 +39,16 @@ import {
   useIsBookmarked,
 } from "@/store/browser-bookmarks";
 import {
+  isWebContentsControlled,
+  takeBrowserControlIntent,
+  useBrowserControlIntent,
+} from "@/store/browser-control";
+import {
+  type IncognitoTab,
   setBrowserPageLoading,
   setBrowserPageUrl,
   setBrowserPageWebContents,
+  updateIncognitoTab,
 } from "@/store/browser-pages";
 import { isHttpUrl, isSameOrigin } from "@/url-utils";
 
@@ -49,6 +59,8 @@ import {
   type OpenBookmark,
 } from "./BrowserBookmarks";
 import { BrowserContextMenu, type BrowserContextMenuState } from "./BrowserContextMenu";
+import { BrowserControlBar } from "./BrowserControlBar";
+import { BrowserControlIndicator } from "./BrowserControlIndicator";
 import { ExclusiveAccessNotice } from "./ExclusiveAccessNotice";
 import { faviconCandidates, pickFavicon } from "./favicon-loads";
 import { JavaScriptDialog } from "./JavaScriptDialog";
@@ -56,6 +68,7 @@ import { MediaPermissionBar, MediaSystemBlockedBar } from "./MediaPermissionBar"
 import { NotificationPermissionBar } from "./NotificationPermissionBar";
 import { PasskeyQrOverlay } from "./PasskeyQrOverlay";
 import { SiteAccessBar } from "./SiteAccessBar";
+import { notifyBrowserControlPrompt, useBrowserControlPrompt } from "./useBrowserControl";
 import { useBrowserMediaPermissions } from "./useBrowserMediaPermissions";
 import { useBrowserNotifications } from "./useBrowserNotifications";
 import { useJavaScriptDialogs } from "./useJavaScriptDialogs";
@@ -76,13 +89,24 @@ function isBlankPage(url: string): boolean {
   return !url || url === "about:blank";
 }
 
-export interface BrowserPanelParams {
-  url: string;
-  faviconUrl?: string;
-}
+/**
+ * A browser panel's params, saved with the layout. An incognito tab's are a placeholder: an empty
+ * `url` and `incognito`, its page's URL, title and favicon kept in memory only (`IncognitoTab`).
+ */
+export const browserPanelParamsSchema = z.object({
+  url: z.string(),
+  faviconUrl: z.string().optional(),
+  incognito: z.literal(true).optional(),
+});
+export type BrowserPanelParams = z.infer<typeof browserPanelParamsSchema>;
 
 interface BrowserPanelProps {
   url: string;
+  /**
+   * Whether this is an incognito tab: its page is in the incognito session, and its URL, title and
+   * favicon go to memory (`IncognitoTab`) instead of the panel's params and title.
+   */
+  incognito?: boolean;
   /** The browser panel's dockview id. */
   panelId: string;
   /**
@@ -103,6 +127,7 @@ interface BrowserPanelProps {
 
 export function BrowserPanel({
   url: initialUrl,
+  incognito = false,
   panelId,
   panelApi,
   worktreePath,
@@ -137,6 +162,15 @@ export function BrowserPanel({
   useEffect(() => {
     if (webContentsId !== null) setBrowserPageWebContents(panelId, webContentsId);
   }, [panelId, webContentsId]);
+
+  // What browser control opened this tab for, or asks of it (see `store/browser-control.ts`), once
+  // its webview is ready: taken once, so a new guest (a crashed page reloaded) doesn't act again.
+  const controlIntent = useBrowserControlIntent(panelId);
+  useEffect(() => {
+    if (webContentsId === null || !controlIntent) return;
+    const intent = takeBrowserControlIntent(panelId);
+    if (intent) runBrowserControlIntent(intent, webContentsId);
+  }, [panelId, webContentsId, controlIntent]);
   const urlInputRef = useRef<HTMLInputElement>(null);
   // The page shown or loading, for the activation focus, which runs outside render.
   const currentUrlRef = useRef(currentUrl);
@@ -159,13 +193,29 @@ export function BrowserPanel({
   useLayoutEffect(() => {
     panelApiRef.current = panelApi;
   }, [panelApi]);
+  // The page's tab: the panel's params and title, saved with the layout; an incognito tab's in
+  // memory instead, kept up to date in the background too.
+  const updateTab = useCallback(
+    (update: Partial<Pick<IncognitoTab, "url" | "title" | "faviconUrl">>) => {
+      if (incognito) {
+        updateIncognitoTab(panelId, update);
+        return;
+      }
+      const api = panelApiRef.current;
+      if (!api) return;
+      const { title, ...params } = update;
+      if (Object.keys(params).length > 0) api.updateParameters(params);
+      if (title !== undefined) api.setTitle(title);
+    },
+    [incognito, panelId],
+  );
   useEffect(() => {
     // Shown again after running in the background: give the panel the page's tab and params.
     const page = pageRef.current;
-    if (!panelApi || !page.url) return;
+    if (incognito || !panelApi || !page.url) return;
     panelApi.updateParameters({ url: page.url, faviconUrl: page.faviconUrl });
     if (page.title) panelApi.setTitle(page.title);
-  }, [panelApi]);
+  }, [incognito, panelApi]);
 
   // The page's alert() / confirm() / prompt(), shown over the page one at a time.
   // Navigating from the toolbar first dismisses them: the navigation would wait for the page.
@@ -186,10 +236,27 @@ export function BrowserPanel({
     answer: answerMediaRequest,
     systemBlocked: mediaSystemBlocked,
     dismissSystemBlocked: dismissMediaSystemBlocked,
-  } = useBrowserMediaPermissions(webContentsId, pageUrl);
+  } = useBrowserMediaPermissions(webContentsId, pageUrl, incognito);
   // And so does a site asking to open another app or to reach the local network.
-  const { request: siteAccessRequest, answer: answerSiteAccessRequest } =
-    useSiteAccess(webContentsId);
+  const { request: siteAccessRequest, answer: answerSiteAccessRequest } = useSiteAccess(
+    webContentsId,
+    incognito,
+  );
+  // And so does a terminal asking to control the tab.
+  const { prompt: controlPrompt, answer: answerControlPrompt } =
+    useBrowserControlPrompt(webContentsId);
+  // A request in a tab the user isn't looking at also goes to the notification center.
+  const controlPromptId = controlPrompt?.id;
+  useEffect(() => {
+    if (!controlPrompt) return;
+    // Shown means the active tab of its group: browser panels render even as background tabs,
+    // so having a panel API only says the layout is on screen.
+    const shown = panelApiRef.current?.group.activePanel?.id === panelId;
+    if (shown && document.hasFocus()) return;
+    notifyBrowserControlPrompt(server, panelId, worktreePath, pageUrl, controlPrompt);
+    // Once per prompt: its id changes whenever what it asks changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlPromptId]);
 
   // Find in page (⌘F) with Chromium's native search: highlights, scrolling and match counts.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -250,10 +317,15 @@ export function BrowserPanel({
         const webview = webviewRef.current;
         if (!webview || !readyRef.current || webContentsId !== webview.getWebContentsId()) return;
         // Tabs open next to the panel, in the layout shown; not from a page in the background.
+        // An incognito tab's open incognito too. One a controlled page opens loads at once, and
+        // main hears of it, to have it join the page's grant.
         if (!panelApiRef.current) return;
-        openBrowserTab(url, { sourcePanelId: panelId, activate: !background });
+        const control = isWebContentsControlled(webContentsId)
+          ? { kind: "tab" as const, openerWebContentsId: webContentsId }
+          : undefined;
+        openBrowserTab(url, { sourcePanelId: panelId, activate: !background, incognito, control });
       }),
-    [panelId],
+    [panelId, incognito],
   );
 
   // Attach webview event listeners
@@ -319,23 +391,23 @@ export function BrowserPanel({
         const keepFavicon = faviconUrl !== undefined && isSameOrigin(pageRef.current.url, url);
         faviconRequestRef.current++;
         pageRef.current = { url, title: "", ...(keepFavicon && { faviconUrl }) };
-        panelApiRef.current?.updateParameters({ url, faviconUrl: pageRef.current.faviconUrl });
+        updateTab({ url, faviconUrl: pageRef.current.faviconUrl });
       } else {
         // The same document, which keeps its title and favicon (Chromium reports them per document).
         pageRef.current = { ...pageRef.current, url };
-        panelApiRef.current?.updateParameters({ url });
+        updateTab({ url });
       }
       updateNavState();
     };
 
     const onTitleUpdate = (event: PageTitleUpdatedEvent) => {
       pageRef.current = { ...pageRef.current, title: event.title };
-      panelApiRef.current?.setTitle(event.title);
+      updateTab({ title: event.title });
     };
 
     const setFavicon = (faviconUrl: string | undefined) => {
       pageRef.current = { ...pageRef.current, faviconUrl };
-      panelApiRef.current?.updateParameters({ faviconUrl });
+      updateTab({ faviconUrl });
     };
 
     // Chromium lists the page's favicons, its preferred first. Pages change them as they please (an
@@ -352,9 +424,11 @@ export function BrowserPanel({
       const readBlob = (url: string) =>
         window.electronAPI?.loadFavicon(url, undefined, webview.getWebContentsId()) ??
         Promise.resolve(null);
-      void pickFavicon(candidates, pageRef.current.url, readBlob, isCurrent).then((picked) => {
-        if (isCurrent() && picked !== pageRef.current.faviconUrl) setFavicon(picked);
-      });
+      void pickFavicon(candidates, pageRef.current.url, readBlob, isCurrent, incognito).then(
+        (picked) => {
+          if (isCurrent() && picked !== pageRef.current.faviconUrl) setFavicon(picked);
+        },
+      );
     };
 
     const onFailLoad = (event: DidFailLoadEvent) => {
@@ -419,7 +493,7 @@ export function BrowserPanel({
       webview.removeEventListener("devtools-opened", onDevToolsOpened);
       webview.removeEventListener("devtools-closed", onDevToolsClosed);
     };
-  }, [panelId]);
+  }, [panelId, updateTab]);
 
   const navigate = useCallback(
     (url: string) => {
@@ -461,13 +535,14 @@ export function BrowserPanel({
     webviewRef.current?.reloadIgnoringCache();
   }, [dismissDialogs]);
 
-  // Pages of the web only: not the blank page, or Chromium's error and internal pages.
-  const canBookmark = isHttpUrl(pageUrl);
+  // Pages of the web only: not the blank page, or Chromium's error and internal pages. Bookmarks
+  // are saved, so never from an incognito tab.
+  const canBookmark = !incognito && isHttpUrl(pageUrl);
   const toggleBookmark = useCallback(() => {
     const page = pageRef.current;
-    if (!isHttpUrl(page.url)) return;
+    if (incognito || !isHttpUrl(page.url)) return;
     useBrowserBookmarksStore.getState().toggleBookmark({ ...page, title: page.title || page.url });
-  }, []);
+  }, [incognito]);
 
   const browserPanelTarget = useMemo(
     () => ({ hardRefresh, toggleBookmark }),
@@ -496,13 +571,13 @@ export function BrowserPanel({
   const openBookmark = useCallback<OpenBookmark>(
     (url, inNewTab) => {
       if (inNewTab) {
-        openBrowserTab(url, { sourcePanelId: panelId, activate: inNewTab.activate });
+        openBrowserTab(url, { sourcePanelId: panelId, activate: inNewTab.activate, incognito });
         return;
       }
       navigate(url);
       webviewRef.current?.focus();
     },
-    [navigate, panelId],
+    [navigate, panelId, incognito],
   );
 
   // A closed dialog returns focus to the page, as browsers do; the next queued one then takes it.
@@ -546,8 +621,22 @@ export function BrowserPanel({
 
   return (
     <div ref={rootRef} className="bg-editor-surface flex h-full flex-col overflow-hidden">
-      {/* Navigation toolbar */}
-      <div className="border-border flex h-8 shrink-0 items-center gap-1 border-b px-1.5">
+      {/* Navigation toolbar, tinted in an incognito tab */}
+      <div
+        className={cn(
+          "border-border flex h-8 shrink-0 items-center gap-1 border-b px-1.5",
+          incognito && "bg-incognito/25 border-incognito/60",
+        )}
+      >
+        {incognito && (
+          <span
+            title="Incognito: this tab's history, cookies and site data are forgotten when the last incognito tab closes."
+            className="text-incognito flex shrink-0 items-center gap-1 pr-0.5 pl-1 text-xs font-medium"
+          >
+            <HatGlassesIcon className="size-3.5" />
+            Incognito
+          </span>
+        )}
         <NavButton onClick={goBack} disabled={!canGoBack} title="Back">
           <ArrowLeftIcon className="size-3.5" />
         </NavButton>
@@ -575,11 +664,13 @@ export function BrowserPanel({
             className="text-foreground min-w-0 flex-1 bg-transparent text-xs outline-none"
             spellCheck={false}
           />
-          <BookmarkToggle
-            bookmarked={isBookmarked}
-            disabled={!canBookmark}
-            onToggle={toggleBookmark}
-          />
+          {!incognito && (
+            <BookmarkToggle
+              bookmarked={isBookmarked}
+              disabled={!canBookmark}
+              onToggle={toggleBookmark}
+            />
+          )}
         </div>
 
         <BookmarksMenu onOpen={openBookmark} />
@@ -591,6 +682,16 @@ export function BrowserPanel({
           <BugIcon className={cn("size-3.5", devToolsOpen && "text-foreground")} />
         </NavButton>
       </div>
+
+      <BrowserControlIndicator webContentsId={webContentsId} webviewRef={webviewRef} />
+
+      {controlPrompt && (
+        <BrowserControlBar
+          key={controlPrompt.id}
+          prompt={controlPrompt}
+          onAnswer={answerControlPrompt}
+        />
+      )}
 
       {notificationRequest && (
         <NotificationPermissionBar
@@ -633,7 +734,7 @@ export function BrowserPanel({
         <webview
           ref={webviewRef as React.Ref<HTMLElement>}
           src="about:blank"
-          partition={BROWSER_PARTITION}
+          partition={incognito ? INCOGNITO_PARTITION : BROWSER_PARTITION}
           {...popupAttributes}
           className="flex-1"
           style={{ display: "flex" }}
@@ -657,6 +758,7 @@ export function BrowserPanel({
         <BrowserContextMenu
           menu={contextMenu}
           panelId={panelId}
+          incognito={incognito}
           onOpenChange={(open) => setContextMenu((menu) => menu && { ...menu, open })}
         />
       )}
