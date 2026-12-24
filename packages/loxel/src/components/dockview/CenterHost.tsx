@@ -14,6 +14,7 @@ import { withDrawingCachePreserved } from "@/components/excalidraw-editor/Excali
 import { restoreLayoutWhenAnotherGroupActivates } from "@/lib/center-maximize";
 import { focusAreaProps } from "@/lib/focus-targets";
 import { frontendLog } from "@/lib/frontend-logger";
+import { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
 import { dispatchPendingOpen } from "@/lib/open-path";
 import {
   activeLayoutKey,
@@ -40,7 +41,6 @@ import {
   isOuterSwapping,
 } from "./PersistedLayout";
 
-const CENTER_LAYOUT_VERSION = 1;
 const uiLog = frontendLog.child("ui");
 
 /**
@@ -173,7 +173,7 @@ function CenterLayout({
     <div className="h-full" {...focusAreaProps("center")}>
       <PersistedLayoutComponent
         className="dockview-theme-abyss h-full"
-        storagePrefix="center"
+        storagePrefix={CENTER_LAYOUT_SCOPE}
         layoutKey={layoutKey}
         layoutVersion={CENTER_LAYOUT_VERSION}
         createDefaultLayout={() => {}}

@@ -6,12 +6,19 @@
  */
 import { z } from "zod";
 
+/** The dockview id of a terminal's panel, which keeps it when the terminal is restarted. */
+export function terminalPanelId(terminalId: string): string {
+  return `terminal-${terminalId}`;
+}
+
 export const RunningTerminalSchema = z.object({
   id: z.string(),
   /** The worktree the terminal belongs to, or null for a Home terminal. */
   worktreePath: z.string().nullable(),
   /** The directory its shell started in. */
   cwd: z.string(),
+  /** The title `loxel terminal --title` gave its tab, which the user may have renamed since. */
+  title: z.string().optional(),
   /**
    * It runs in a terminal host of another build than the server's: one another version of Loxel
    * started. A new shell (Restart Terminal) runs in the current one.

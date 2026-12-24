@@ -64,6 +64,7 @@ describe("browser control routes", () => {
       homeDrafts: {} as never,
       startTerminal: async () => {},
       listTerminals: async () => ({ terminals: [] }),
+      notifications: () => [],
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,

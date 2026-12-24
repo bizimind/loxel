@@ -34,7 +34,7 @@ Three processes:
 - **Renderer** (React 19, Vite, `src/`) — Zustand stores (`src/store/`) persisted to the server, TanStack Query for server data (`src/queries/`), shared request/response and WebSocket models (`src/api/`), Monaco, xterm.js, Dockview, Milkdown and Excalidraw components (`src/components/`).
 - **Electron shell** (`src/electron/`) — runs the server for as long as the app runs, opens windows on its URL, handles native integrations and updates the app. See [docs/ELECTRON.md](docs/ELECTRON.md).
 
-The `loxel` CLI (`src/cli.ts`) talks to a running server to open files, folders, URLs and terminals.
+The `loxel` CLI (`src/cli.ts`) talks to a running server to open files, folders, URLs and terminals, and to list the tabs open in a worktree.
 
 Always-on performance monitors in the renderer, the Electron main process, the server and each terminal host (`src/lib/perf-monitor.ts`, `src/electron/main-perf-monitor.ts`, `src/server/server-perf-monitor.ts`, `src/terminal-host/host-perf-monitor.ts`, whose lines the server logs as its own) log summaries and anomalies with `cat: "perf"`; filter the Logs panel or the server log files by that category.
 

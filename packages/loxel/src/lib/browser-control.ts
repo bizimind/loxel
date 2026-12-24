@@ -12,7 +12,7 @@ import {
   browserControlResultSchema,
 } from "@/api/browser-control-model";
 import * as api from "@/api/client";
-import type { RunningTerminal } from "@/api/running-terminals-model";
+import { type RunningTerminal, terminalPanelId } from "@/api/running-terminals-model";
 import type { ServerId } from "@/api/worktree-ref";
 import type { BrowserControlRequestData } from "@/api/ws-protocol";
 import { browserPanelParamsSchema } from "@/components/browser/BrowserPanel";
@@ -58,7 +58,7 @@ const log = frontendLog.child("ui");
  */
 function askingTerminal(terminalId: string | undefined): BrowserControlTerminal {
   if (!terminalId) return { label: OUTSIDE_LOXEL_LABEL };
-  const title = getCenterApi()?.getPanel(`terminal-${terminalId}`)?.title?.trim();
+  const title = getCenterApi()?.getPanel(terminalPanelId(terminalId))?.title?.trim();
   return {
     id: terminalId,
     label: title ? title.slice(0, MAX_TERMINAL_LABEL) : UNKNOWN_TERMINAL_LABEL,

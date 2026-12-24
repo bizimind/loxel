@@ -1557,7 +1557,7 @@ const routeContext: RouteContext = {
   getDetectedFormatters: (wtPath) => formatService.getDetectedFormatters(wtPath),
   activeWindow,
   homeDrafts,
-  startTerminal: ({ command, ...target }) => {
+  startTerminal: ({ command, title, ...target }) => {
     const settings = terminalSpawnSettings();
     return terminalManager.ensureSpawned(target.id, {
       ...terminalSpawnTarget({ ...target, activatePythonEnv: settings.activatePythonEnv }),
@@ -1565,6 +1565,7 @@ const routeContext: RouteContext = {
       cols: 80,
       rows: 24,
       scrollbackLines: settings.scrollbackLines,
+      title,
       command,
     });
   },
@@ -1586,11 +1587,13 @@ const routeContext: RouteContext = {
         id,
         worktreePath: meta.worktreePath,
         cwd: meta.cwd,
+        ...(meta.title === undefined ? {} : { title: meta.title }),
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
   },
+  notifications: () => notificationStore.getAll(),
 };
 
 // A server that cannot have the port must fail before it touches the terminal hosts: taking them

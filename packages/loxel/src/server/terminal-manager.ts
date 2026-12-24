@@ -52,6 +52,8 @@ const TerminalMetaSchema = z.object({
   cwd: z.string(),
   /** The window that created the terminal, if any. */
   windowId: z.string().optional(),
+  /** The title `loxel terminal --title` gave its tab, for `loxel tabs` until the tab exists. */
+  title: z.string().optional(),
 });
 export type TerminalMeta = z.infer<typeof TerminalMetaSchema>;
 
@@ -64,6 +66,8 @@ export interface TerminalSpawnOptions extends TerminalToolchainSettings {
   worktreePath?: string;
   /** The window creating the terminal; applied only when spawned. */
   windowId?: string;
+  /** The title its tab will have; applied only when spawned. */
+  title?: string;
   /** Applied only when the session is spawned. */
   envOverrides?: Record<string, string>;
   scrollbackLines?: number;
@@ -423,12 +427,13 @@ export class TerminalManager {
     env: Record<string, string | undefined>,
   ): Promise<ManagedSession | null> {
     const shell = terminalShell();
-    const { cwd, windowId, command } = options;
+    const { cwd, windowId, title, command } = options;
     const { cols, rows } = pending.clients.ptySize;
     log.info(`Spawning terminal ${id.slice(0, 8)} with ${shell} (${cols}x${rows}) in ${cwd}`);
 
     const meta: TerminalMeta = { worktreePath: pending.worktreePath, cwd };
     if (windowId !== undefined) meta.windowId = windowId;
+    if (title !== undefined) meta.title = title;
     const epoch = crypto.randomUUID();
 
     // Typed ahead: the PTY queues the bytes until the shell reads its first line, so the command

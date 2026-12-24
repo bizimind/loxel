@@ -24,6 +24,7 @@ import type {
   PlacementTab,
   SplitDirection,
 } from "@/api/panel-placement-model";
+import { terminalPanelId } from "@/api/running-terminals-model";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import type { BrowserPanelParams } from "@/components/browser/BrowserPanel";
 import { nextPanelTitle } from "@/components/dockview/default-layout";
@@ -313,7 +314,7 @@ export function createTerminal({
 
   const terminalId = options.terminalId ?? crypto.randomUUID();
   const title = options.title ?? nextPanelTitle(cApi, "Terminal");
-  const panelId = `terminal-${terminalId}`;
+  const panelId = terminalPanelId(terminalId);
 
   if (worktreePath) {
     getCurrentWorktreeToolsBar().getState().addTerminal({ id: panelId, title, terminalId });
@@ -605,7 +606,7 @@ export function reopenClosedTab(): void {
   const { groupId, index, ...options } = tab;
   if (getCenterPanelDef(options.id)?.type === "terminal") {
     const terminalId = crypto.randomUUID();
-    options.id = `terminal-${terminalId}`;
+    options.id = terminalPanelId(terminalId);
     options.params = { ...options.params, terminalId };
     const title = options.title ?? nextPanelTitle(dv, "Terminal");
     options.title = title;

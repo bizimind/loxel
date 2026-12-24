@@ -58,6 +58,7 @@ describe("detached file project destinations", () => {
       homeDrafts,
       startTerminal: async () => {},
       listTerminals: async () => ({ terminals: [] }),
+      notifications: () => [],
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,

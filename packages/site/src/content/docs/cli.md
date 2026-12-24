@@ -35,6 +35,7 @@ loxel --browser-use [open flags] [--incognito] <url>
 loxel --browser-use [--worktree <path>] [--focus | --no-focus] --tab <tab>
 loxel browser-use <page> <command> [args...]
 loxel terminal [--cwd <dir>] [--title <name>] [open flags] [--] [command...]
+loxel tabs --json [--worktree <path>]
 loxel --version
 
 open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree <path>] [--focus | --no-focus]
@@ -56,6 +57,7 @@ open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree
 | `loxel --incognito https://...`             | Open a URL in an incognito tab                            |
 | `loxel --browser-use http://localhost:5173` | Ask to control a new tab and print its page id            |
 | `loxel browser-use "$page" snapshot`        | Show the elements of a page you control                   |
+| `loxel tabs --json`                         | List the tabs open in the current worktree                |
 
 ---
 
@@ -154,6 +156,50 @@ Your own `loxel terminal` commands always run, whatever the setting. Opening fil
 Every terminal an agent started says so in its tab's tooltip: which agent, and, when the agent ran in a Loxel terminal, which terminal and worktree it came from.
 
 This setting keeps agents polite; it isn't a security boundary. It applies to agents that run `loxel terminal` as Loxel recognizes them, and any program running as you can start a shell without asking Loxel. If your agents run their commands in a sandbox and you let it reach Loxel's socket (see [Agents in a sandbox](#agents-in-a-sandbox)), **Never** (or **Ask**) keeps an agent's `loxel terminal` from starting a shell outside that sandbox; an agent set on getting out could still hide what it is, so where the sandbox must hold, don't let it reach the socket at all.
+
+---
+
+## Listing tabs
+
+`loxel tabs --json` prints the tabs open in the worktree that contains the current directory (outside a git repository, a Loxel terminal's own worktree). `--worktree <path>` lists another worktree of your projects, even one no window is showing. An agent can use it to see what is already open, or to keep track of the terminals it started in other worktrees.
+
+```json
+{
+  "worktree": "/Users/me/app/.worktrees/fix-login",
+  "windowId": "0b6e8c1e-41a3-4f0c-9d6c-1b0c6b4a2f10",
+  "tabs": [
+    {
+      "id": "terminal-5f0c…",
+      "type": "terminal",
+      "title": "claude",
+      "active": true,
+      "visible": true,
+      "group": "1",
+      "running": true,
+      "unread": false
+    }
+  ]
+}
+```
+
+| Field      | On                     | Meaning                                                                                                                 |
+| ---------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `id`       | Every tab              | Identifies the tab in its worktree, and stays the same when you switch worktrees or reload. Don't rely on what's in it  |
+| `type`     | Every tab              | `terminal`, `browser`, `codeEditor`, `editor` (Markdown), `excalidraw`, `media`, `diff` and so on; new types may appear |
+| `title`    | Every tab              | The title on the tab                                                                                                    |
+| `active`   | Every tab              | `true` for the worktree's active tab                                                                                    |
+| `visible`  | Every tab              | `true` for the tab in front in its group                                                                                |
+| `group`    | Every tab              | The same value for the tabs of one group (split), or `null` for a terminal whose tab isn't placed yet (see below)       |
+| `filePath` | Tabs showing a file    | The file's absolute path                                                                                                |
+| `url`      | Browser tabs           | The page's address                                                                                                      |
+| `running`  | Terminals              | Whether the terminal's shell is running. The shell stays open after a command exits, so this isn't the command's status |
+| `unread`   | Terminals and browsers | Whether the tab has a [notification](/docs/coding-agents#notifications) you haven't seen                                |
+
+Each window keeps its own tabs for a worktree. The command lists those of the window of the Loxel terminal it runs in; if that window has none saved for the worktree, or you run it outside Loxel, those of the most recently focused window, then of the window that saved the worktree's tabs last, then those of the last window you closed. `windowId` says which window they are from, or is `null` when they aren't an open window's. A worktree you never opened has an empty list.
+
+The list is what Loxel last saved, about half a second after a change. In a worktree no window is showing, a page keeps the title and address it had when you left. What `loxel` opened there in the background gets its tab when you next go there: a terminal is listed already, last and with `"group": null`, but files and pages aren't until then. Incognito tabs are never listed.
+
+`loxel tabs` never launches Loxel: if it isn't running, the command fails. Since `tabs` is a subcommand, open a file or folder of that name as `loxel ./tabs`.
 
 ---
 

@@ -6,6 +6,7 @@ import {
   BROWSER_USE_USAGE,
   parseBrowserUseArgs,
   parseOpenArgs,
+  parseTabsArgs,
   parseTerminalArgs,
   planOpens,
 } from "./cli-args";
@@ -479,5 +480,21 @@ describe("parseBrowserUseArgs", () => {
     expect(() => parseBrowserUseArgs([ID, "screenshot", "a.png", "b.png"], BASE)).toThrow(
       "screenshot takes one file, got 2",
     );
+  });
+});
+
+describe("parseTabsArgs", () => {
+  test("lists the caller's worktree, or --worktree's, resolved", () => {
+    expect(parseTabsArgs(["--json"], BASE)).toEqual({});
+    expect(parseTabsArgs(["--worktree", "../other", "--json"], BASE)).toEqual({
+      worktree: "/home/me/other",
+    });
+  });
+
+  test("needs --json and takes nothing else", () => {
+    expect(() => parseTabsArgs([], BASE)).toThrow("tabs needs --json");
+    expect(() => parseTabsArgs(["--json", "src"], BASE)).toThrow("tabs takes no argument src");
+    expect(() => parseTabsArgs(["--json", "--focus"], BASE)).toThrow("unknown option --focus");
+    expect(() => parseTabsArgs(["--json", "--worktree="], BASE)).toThrow("--worktree needs a path");
   });
 });

@@ -1,8 +1,8 @@
 /**
- * Arguments of the `loxel` CLI: `loxel <target>...`, `loxel --browser-use`, `loxel browser-use` and
- * `loxel terminal`, with the open flags: the layout flags that place the new panel, the worktree it
+ * Arguments of the `loxel` CLI: `loxel <target>...`, `loxel --browser-use`, `loxel browser-use`,
+ * `loxel terminal` and `loxel tabs`, with the open flags: the layout flags that place the new panel, the worktree it
  * goes to, and whether it takes focus. Shared by the CLI and its tests; the requests themselves are in
- * open-request.ts and browser-control-request.ts.
+ * open-request.ts, browser-control-request.ts and tabs-request.ts.
  */
 import { resolve } from "node:path";
 
@@ -37,7 +37,9 @@ const CONTROL_SYNOPSIS = `loxel --browser-use ${OPEN_FLAGS} [--incognito] <url>\
 
 const BROWSER_USE_SYNOPSIS = "loxel browser-use <page> <command> [args...]";
 
-export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${CONTROL_SYNOPSIS}\n       ${BROWSER_USE_SYNOPSIS}\n       ${TERMINAL_SYNOPSIS}\n       loxel --version`;
+const TABS_SYNOPSIS = "loxel tabs --json [--worktree <path>]";
+
+export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${CONTROL_SYNOPSIS}\n       ${BROWSER_USE_SYNOPSIS}\n       ${TERMINAL_SYNOPSIS}\n       ${TABS_SYNOPSIS}\n       loxel --version`;
 
 /** Each `loxel browser-use` command with its arguments, padded to line up their help. */
 function browserCommandLines(): string {
@@ -51,6 +53,8 @@ function browserCommandLines(): string {
 export const BROWSER_USE_USAGE = `usage: ${CONTROL_SYNOPSIS}\n       ${BROWSER_USE_SYNOPSIS}\n\n<page> is the page id \`loxel --browser-use\` prints. Commands:\n${browserCommandLines()}`;
 
 export const TERMINAL_USAGE = `usage: ${TERMINAL_SYNOPSIS}`;
+
+export const TABS_USAGE = `usage: ${TABS_SYNOPSIS}`;
 
 const usageError = (message: string, usage: string): Error => new Error(`${message}\n${usage}`);
 
@@ -388,6 +392,40 @@ export function parseTerminalArgs(args: string[], baseDir: string): TerminalArgs
     },
     ...result,
   };
+}
+
+/** What `loxel tabs` lists. */
+export interface TabsArgs {
+  /** `--worktree`, resolved against the base directory: a directory in the worktree to list. */
+  worktree?: string;
+}
+
+/**
+ * Parse the arguments after `tabs`. `--json` is required: it is the only output there is, and
+ * leaves the plain command free for one made for people.
+ */
+export function parseTabsArgs(args: string[], baseDir: string): TabsArgs {
+  let asJson = false;
+  let worktree: string | undefined;
+  const [extra] = scanArgs(args, TABS_USAGE, false, (flag) => {
+    switch (flag.name) {
+      case "--json":
+        flag.noValue();
+        asJson = true;
+        return true;
+      case "--worktree": {
+        const path = flag.value();
+        if (path === "") throw usageError("--worktree needs a path", TABS_USAGE);
+        worktree = resolve(baseDir, path);
+        return true;
+      }
+      default:
+        return false;
+    }
+  });
+  if (extra !== undefined) throw usageError(`tabs takes no argument ${extra}`, TABS_USAGE);
+  if (!asJson) throw usageError("tabs needs --json", TABS_USAGE);
+  return worktree ? { worktree } : {};
 }
 
 /** One request of a command, with the prefix naming its target in messages when there are several. */

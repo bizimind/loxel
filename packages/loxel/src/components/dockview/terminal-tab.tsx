@@ -2,6 +2,7 @@ import type { IDockviewPanelHeaderProps } from "dockview-react";
 import { HistoryIcon, SquareTerminalIcon } from "lucide-react";
 
 import { type AgentOrigin, agentName } from "@/api/agent-terminal-model";
+import { terminalPanelId } from "@/api/running-terminals-model";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { NotificationDot } from "@/components/ui/notification-dot";
 import { pathName } from "@/lib/project-file-helpers";
@@ -39,7 +40,7 @@ export function TerminalTab(
     useRunningTerminals()?.find((terminal) => terminal.id === terminalId)?.otherHostBuild ?? false;
 
   const sourceTitle = origin?.terminalId
-    ? props.containerApi.getPanel(`terminal-${origin.terminalId}`)?.title
+    ? props.containerApi.getPanel(terminalPanelId(origin.terminalId))?.title
     : undefined;
   const tooltips = [
     ...(origin ? [originTooltip(origin, sourceTitle)] : []),
