@@ -120,7 +120,8 @@ save() {
   fi
   store "$state_file" state.json
 
-  # Numbers only, for review-cost.sh: the transcript itself never reaches the log.
+  # Numbers only, for the orchestrate skill's review-cost.sh (ori-shalom/agents,
+  # packages/skills/orchestrate/scripts/): the transcript itself never reaches the log.
   [[ "$stats" != null ]] && echo "review-metrics $stats"
   # A failed run's errors (auth, usage limit, crash) are on stderr or in error results; neither holds
   # the transcript.
