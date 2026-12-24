@@ -55,9 +55,10 @@ export function parseEditorConfig(text: string): EditorConfigFile {
         current = "invalid";
         continue;
       }
-      const glob = cost > MAX_FILE_COST ? [] : compileSectionGlob(line.slice(1, -1));
-      cost += globCost(glob);
-      current = { glob, properties: [] };
+      // The section that crosses the budget matches nothing either; later ones are not compiled.
+      const compiled = cost > MAX_FILE_COST ? [] : compileSectionGlob(line.slice(1, -1));
+      cost += globCost(compiled);
+      current = { glob: cost > MAX_FILE_COST ? [] : compiled, properties: [] };
       sections.push(current);
       continue;
     }

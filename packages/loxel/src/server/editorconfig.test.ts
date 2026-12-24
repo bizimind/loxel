@@ -67,6 +67,7 @@ describe("section globs", () => {
     ["{3..120}", "60", true],
     ["{0..9}", "0", true],
     ["{0..9999999999999999}", "1234567890123456", true],
+    ["{0..9007199254740991}", "9007199254740991", true],
     ["{-10..-5}", "-7", true],
     ["{-10..-5}", "-12", false],
     ["{1..9}", "+5", true],
@@ -129,6 +130,9 @@ test("sections past a file's token budget match nothing", () => {
     ["[*]", ...Array.from({ length: 17 }, () => large), "[*]"].join("\n"),
   );
   expect(globMatches(config.sections[0]!.glob, "a.ts")).toBe(true);
+  // The section that crosses the budget matches nothing either.
+  expect(globMatches(config.sections[16]!.glob, "a".repeat(600))).toBe(true);
+  expect(globMatches(config.sections[17]!.glob, "a".repeat(600))).toBe(false);
   expect(globMatches(config.sections.at(-1)!.glob, "a.ts")).toBe(false);
 });
 

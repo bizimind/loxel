@@ -284,7 +284,7 @@ function numberMatches(
   );
   let magnitude = 0;
   while (end < path.length && path[end]! >= "0" && path[end]! <= "9") {
-    magnitude = magnitude * 10 + path.charCodeAt(end) - 48;
+    magnitude = magnitude * 10 + (path.charCodeAt(end) - 48);
     end++;
     if (magnitude > limit) return false;
     const value = sign * magnitude;
