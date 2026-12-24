@@ -44,12 +44,15 @@ overrides:
   "@excalidraw/excalidraw>@excalidraw/mermaid-to-excalidraw": "^3.6.0"
   devalue: "^5.9.4"
   "dompurify@<3.5.0": "3.5.0"
+  "domutils@<4.1.0": "4.1.2"
   "katex@<0.18.2": "0.18.4"
   "minimatch@>=7.0.0 <11.0.1": "11.0.5"
   "nanoid@<3.3.16": "3.3.18"
   "nanoid@>=4.0.0 <5.1.16": "5.1.16"
   postcss: "8.5.26"
   "postcss-selector-parser@<7.1.6": "7.1.6"
+  # css-select 6's default adapter needs exports domutils 4 dropped; css-select 7 is built for it.
+  "svgo>css-select": "^7.0.0"
 
 allowBuilds:
   core-js: false
