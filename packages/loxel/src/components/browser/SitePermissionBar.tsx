@@ -1,7 +1,14 @@
-import { type LucideIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, type LucideIcon, XIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 /** The look of the bars under a browser panel's toolbar. */
 export const PANEL_BAR_CLASS =
@@ -23,12 +30,21 @@ function useAnswerable(requestKey: string): boolean {
   return answerableKey === requestKey;
 }
 
+/** A further way to allow, in the menu of a split Allow button. */
+export interface AllowMenuItem {
+  label: string;
+  onSelect: () => void;
+}
+
+const NO_ALLOW_MENU: readonly AllowMenuItem[] = [];
+
 /**
  * A site asks for a permission: a bar under the browser panel's toolbar, which leaves the page
  * usable (unlike its dialogs), so the user can answer when they like. Allow this time is offered
- * when `onAllowOnce` is given; the close button is Not now. Whenever the request it shows changes
- * (`requestKey`), its answer buttons are off for a moment (`ANSWER_GUARD_MS`); Not now, which only
- * refuses, never is.
+ * when `onAllowOnce` is given, and `allowMenu` makes Allow a split button with those items in its
+ * menu; the close button is Not now (or `dismissLabel`). Whenever the request it shows changes
+ * (`requestKey`), its answer buttons are off for a moment (`ANSWER_GUARD_MS`); the close button,
+ * which only refuses, never is.
  */
 export function SitePermissionBar({
   requestKey,
@@ -36,8 +52,11 @@ export function SitePermissionBar({
   children,
   onAllow,
   onAllowOnce,
+  allowMenu = NO_ALLOW_MENU,
   onBlock,
+  blockLabel = "Block",
   onDismiss,
+  dismissLabel = "Not now",
 }: {
   /** Names the request shown, and changes with anything the bar says about it. */
   requestKey: string;
@@ -46,8 +65,11 @@ export function SitePermissionBar({
   children: ReactNode;
   onAllow: () => void;
   onAllowOnce?: () => void;
+  allowMenu?: readonly AllowMenuItem[];
   onBlock: () => void;
+  blockLabel?: string;
   onDismiss: () => void;
+  dismissLabel?: string;
 }) {
   const answerable = useAnswerable(requestKey);
   return (
@@ -61,7 +83,7 @@ export function SitePermissionBar({
         disabled={!answerable}
         onClick={onBlock}
       >
-        Block
+        {blockLabel}
       </Button>
       {onAllowOnce && (
         <Button
@@ -74,17 +96,64 @@ export function SitePermissionBar({
           Allow this time
         </Button>
       )}
-      <Button size="sm" className="h-6 text-xs" disabled={!answerable} onClick={onAllow}>
-        Allow
-      </Button>
+      {allowMenu.length === 0 ? (
+        <Button size="sm" className="h-6 text-xs" disabled={!answerable} onClick={onAllow}>
+          Allow
+        </Button>
+      ) : (
+        <SplitAllowButton answerable={answerable} onAllow={onAllow} items={allowMenu} />
+      )}
       <button
-        title="Not now"
-        aria-label="Not now"
+        title={dismissLabel}
+        aria-label={dismissLabel}
         className="text-muted-foreground hover:text-foreground rounded p-0.5"
         onClick={onDismiss}
       >
         <XIcon className="size-3" />
       </button>
+    </div>
+  );
+}
+
+/** Allow, with a menu of the further ways to allow beside it. */
+function SplitAllowButton({
+  answerable,
+  onAllow,
+  items,
+}: {
+  answerable: boolean;
+  onAllow: () => void;
+  items: readonly AllowMenuItem[];
+}) {
+  return (
+    <div className="flex shrink-0">
+      <Button
+        size="sm"
+        className="h-6 rounded-r-none text-xs"
+        disabled={!answerable}
+        onClick={onAllow}
+      >
+        Allow
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label="More ways to allow"
+          disabled={!answerable}
+          className={cn(
+            buttonVariants({ size: "sm" }),
+            "border-l-button-primary-foreground/20 h-6 rounded-l-none px-1",
+          )}
+        >
+          <ChevronDownIcon className="size-3" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto">
+          {items.map((item) => (
+            <DropdownMenuItem key={item.label} disabled={!answerable} onClick={item.onSelect}>
+              {item.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
