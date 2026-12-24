@@ -3566,6 +3566,10 @@ async function handleListTabs(req: Request, ctx: RouteContext): Promise<Response
       preferredWindows: windows.filter((id) => typeof id === "string"),
       terminals,
       notifications: ctx.notifications(),
+      isShownIn: (windowId) => {
+        const window = ctx.activeWindow(windowId);
+        return window?.windowId === windowId && window.worktreePath === worktree;
+      },
     }),
   );
 }

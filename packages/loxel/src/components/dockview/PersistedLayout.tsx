@@ -23,6 +23,19 @@ import { LayoutServerContext } from "./panel-context";
 interface PersistedLayout {
   version: number;
   data: SerializedDockview;
+  /**
+   * The group maximized while the window shows this layout, for `loxel tabs`. Never restored (see
+   * `layoutSnapshot`), so it is dropped when the window leaves the layout.
+   */
+  maximizedGroup?: string;
+}
+
+function serializeLayout(layout: PersistedLayout): string {
+  return JSON.stringify(layout);
+}
+
+function maximizedGroupId(api: DockviewApi): string | undefined {
+  return api.groups.find((group) => group.api.isMaximized())?.id;
 }
 
 export interface PersistedLayoutProps extends Omit<IDockviewReactProps, "onReady"> {
@@ -343,10 +356,14 @@ export function PersistedLayoutComponent({
   // the worktree was removed runs no swap, so its layout is forgotten here.
   useEffect(
     () => () => {
+      // What was saved last, unless that names a maximized group.
+      const data = cacheRef.current.get(prevKeyRef.current);
+      const left = data && serializeLayout({ version: layoutVersion, data });
+      if (left && left !== lastSavedRef.current) queueSave(prevKeyRef.current, left);
       flushPendingSave();
       forgetIfRemoved(cacheRef.current, prevKeyRef.current);
     },
-    [flushPendingSave],
+    [flushPendingSave, queueSave, layoutVersion],
   );
 
   // Hydrate the initial layout before mounting DockviewReact so onReady can restore synchronously.
@@ -381,7 +398,7 @@ export function PersistedLayoutComponent({
   const settleAfterRestore = useCallback(
     (dvApi: DockviewApi, key: LayoutKey, source: LayoutSource) => {
       const data = layoutSnapshot(dvApi);
-      const snapshot = JSON.stringify({ version: layoutVersion, data });
+      const snapshot = serializeLayout({ version: layoutVersion, data });
       lastSavedRef.current = snapshot;
       cacheRef.current.set(key, data);
       const persist = source === "server" || (source === "default" && IS_FIRST_WINDOW);
@@ -408,7 +425,7 @@ export function PersistedLayoutComponent({
     // Save the old layout (in-memory cache + flush pending debounce + immediate write)
     if (dvApi.panels.length > 0) {
       const data = layoutSnapshot(dvApi);
-      const snapshot = JSON.stringify({ version: layoutVersion, data });
+      const snapshot = serializeLayout({ version: layoutVersion, data });
       cacheRef.current.set(oldKey, data);
       flushPendingSave();
       // Skip writes when nothing changed since last settle/save. This protects an
@@ -503,7 +520,11 @@ export function PersistedLayoutComponent({
       dvApi.onDidLayoutChange(() => {
         if (swappingRef.current || outerSwapping) return;
         const data = layoutSnapshot(dvApi);
-        const snapshot = JSON.stringify({ version: layoutVersion, data });
+        const snapshot = serializeLayout({
+          version: layoutVersion,
+          data,
+          maximizedGroup: maximizedGroupId(dvApi),
+        });
         if (snapshot === lastSavedRef.current) return;
         lastSavedRef.current = snapshot;
         cacheRef.current.set(prevKeyRef.current, data);

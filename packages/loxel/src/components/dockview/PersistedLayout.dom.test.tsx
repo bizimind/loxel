@@ -76,4 +76,33 @@ describe("PersistedLayoutComponent", () => {
     expect([...stored.keys()]).toHaveLength(1);
     expect([...stored.keys()].every((key) => key.endsWith(`:test:${PATH}`))).toBe(true);
   });
+
+  test("saves which group is maximized, and no longer once the window leaves the layout", async () => {
+    const apiRef: { current: DockviewApi | null } = { current: null };
+    const twoGroups = (api: DockviewApi) => {
+      const params = { layout: HERE.server };
+      api.addPanel({ id: "a", component: "probe", params });
+      api.addPanel({ id: "b", component: "probe", params, position: { direction: "right" } });
+    };
+    const view = render(
+      <PersistedLayoutComponent
+        storagePrefix="test-maximized"
+        layoutKey={layoutKeyOf(HERE)}
+        layoutVersion={1}
+        createDefaultLayout={twoGroups}
+        components={components}
+        apiRef={apiRef}
+      />,
+    );
+    await waitFor(() => expect(apiRef.current).not.toBeNull());
+    const maximizedGroup = (): unknown =>
+      JSON.parse([...stored.values()][0] ?? "{}").maximizedGroup;
+
+    const group = apiRef.current!.getPanel("b")!.group;
+    act(() => group.api.maximize());
+    await waitFor(() => expect(maximizedGroup()).toBe(group.id), { timeout: 4000 });
+
+    view.unmount();
+    await waitFor(() => expect(maximizedGroup()).toBeUndefined());
+  });
 });

@@ -57,6 +57,8 @@ describe("GET /api/tabs", () => {
   let terminals: RunningTerminal[];
   let notifications: ServerNotification[];
   let windowInUse: string | null;
+  /** The worktree every window shows. */
+  let shownWorktree: string | null;
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "loxel-tabs-")));
@@ -65,6 +67,7 @@ describe("GET /api/tabs", () => {
     terminals = [];
     notifications = [];
     windowInUse = null;
+    shownWorktree = null;
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -72,7 +75,10 @@ describe("GET /api/tabs", () => {
     const ctx = {
       findProjectForPath: (path: string) =>
         path.startsWith(root) ? { cwd: root, isBare: false } : undefined,
-      activeWindow: () => windowInUse && { windowId: windowInUse, worktreePath: null },
+      activeWindow: (id: string | null) => {
+        const windowId = id === CALLER ? CALLER : windowInUse;
+        return windowId && { windowId, worktreePath: shownWorktree };
+      },
       listTerminals: async () => ({ terminals }),
       notifications: () => notifications,
     } as unknown as RouteContext;
@@ -138,6 +144,12 @@ describe("GET /api/tabs", () => {
     expect(await tabs({ windowId: CALLER })).toEqual({
       worktree: root,
       windowId: CALLER,
+      shown: false,
+      maximized: null,
+      layout: ["g2 g5"],
+      columns: ["50%", "50%"],
+      rows: ["100%"],
+      floating: ["g7"],
       tabs: [
         {
           id: `codeeditor-${file}`,
@@ -145,7 +157,7 @@ describe("GET /api/tabs", () => {
           title: "a.ts",
           active: false,
           visible: false,
-          group: "2",
+          group: "g2",
           filePath: file,
         },
         {
@@ -154,7 +166,7 @@ describe("GET /api/tabs", () => {
           title: "dev",
           active: true,
           visible: true,
-          group: "2",
+          group: "g2",
           running: true,
           unread: true,
         },
@@ -164,7 +176,7 @@ describe("GET /api/tabs", () => {
           title: "App",
           active: false,
           visible: true,
-          group: "5",
+          group: "g5",
           url: "http://localhost:5173/",
           unread: false,
         },
@@ -174,12 +186,26 @@ describe("GET /api/tabs", () => {
           title: "Terminal",
           active: false,
           visible: false,
-          group: "7",
+          group: "g7",
           running: false,
           unread: false,
         },
       ],
     });
+  });
+
+  test("says whether the window shows the worktree, and the group maximized there", async () => {
+    const state = async () => {
+      const { shown, maximized } = await tabs({ windowId: CALLER });
+      return { shown, maximized };
+    };
+    const panels = { b: browser("App") };
+    save(CALLER, JSON.stringify({ ...JSON.parse(row(panels)), maximizedGroup: "1" }));
+    expect(await state()).toEqual({ shown: false, maximized: null });
+    shownWorktree = root;
+    expect(await state()).toEqual({ shown: true, maximized: "g1" });
+    save(CALLER, row(panels));
+    expect(await state()).toEqual({ shown: true, maximized: null });
   });
 
   test("leaves incognito tabs out", async () => {

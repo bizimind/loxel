@@ -9,6 +9,7 @@ import { type RunningTerminal, terminalPanelId } from "@/api/running-terminals-m
 import type { WorktreeTab, WorktreeTabs } from "@/api/tabs-model";
 import { CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
 
+import { layoutMap } from "./layout-map";
 import type { SavedLayout } from "./store-db";
 
 const GroupSchema = z.object({
@@ -20,12 +21,18 @@ type Group = z.infer<typeof GroupSchema>;
 
 /** A dockview grid node: a branch of nodes, or a leaf holding a group. */
 interface GridNode {
+  size?: number;
   data: GridNode[] | Group;
 }
 const GridNodeSchema: z.ZodType<GridNode> = z.object({
+  size: z.number().optional(),
   data: z.union([z.array(z.lazy(() => GridNodeSchema)), GroupSchema]),
 });
-const GridSchema = z.object({ root: GridNodeSchema });
+const GridSchema = z.object({
+  root: GridNodeSchema,
+  /** How the root's parts sit: side by side, or stacked. */
+  orientation: z.enum(["HORIZONTAL", "VERTICAL"]).optional(),
+});
 
 /** A floating or popout window: one group in `data`, or several in a nested `grid`. */
 const DetachedWindowSchema = z.object({
@@ -48,7 +55,7 @@ const PanelSchema = z.object({
     .optional(),
 });
 
-/** The parts read of a center layout's row: `{ version, data }` with dockview's `toJSON()`. */
+/** The parts read of a center layout's row, a `PersistedLayout` with dockview's `toJSON()`. */
 const LayoutRowSchema = z.object({
   version: z.literal(CENTER_LAYOUT_VERSION),
   data: z.object({
@@ -58,13 +65,15 @@ const LayoutRowSchema = z.object({
     floatingGroups: z.array(DetachedWindowSchema).optional(),
     popoutGroups: z.array(DetachedWindowSchema).optional(),
   }),
+  maximizedGroup: StringParam,
 });
-type Layout = z.infer<typeof LayoutRowSchema>["data"];
+type LayoutRow = z.infer<typeof LayoutRowSchema>;
+type Layout = LayoutRow["data"];
 
 /** The layout a row holds, or null for one a window would not restore either. */
-function parseLayout(value: string): Layout | null {
+function parseRow(value: string): LayoutRow | null {
   try {
-    return LayoutRowSchema.safeParse(JSON.parse(value)).data?.data ?? null;
+    return LayoutRowSchema.safeParse(JSON.parse(value)).data ?? null;
   } catch {
     return null;
   }
@@ -74,13 +83,15 @@ function gridGroups({ data }: GridNode): Group[] {
   return Array.isArray(data) ? data.flatMap(gridGroups) : [data];
 }
 
-function layoutGroups({ grid, floatingGroups = [], popoutGroups = [] }: Layout): Group[] {
-  const detached = [...floatingGroups, ...popoutGroups].flatMap((window) => [
+function detachedGroups({ floatingGroups = [], popoutGroups = [] }: Layout): Group[] {
+  return [...floatingGroups, ...popoutGroups].flatMap((window) => [
     ...(window.data ? [window.data] : []),
     ...(window.grid ? gridGroups(window.grid.root) : []),
   ]);
-  return [...gridGroups(grid.root), ...detached];
 }
+
+/** A group's id outside dockview, whose bare numbers would pass for anything. */
+const groupId = (id: string) => `g${id}`;
 
 interface WorktreeTabsInput {
   worktree: string;
@@ -91,10 +102,12 @@ interface WorktreeTabsInput {
   /** Every terminal the server runs. */
   terminals: readonly RunningTerminal[];
   notifications: readonly ServerNotification[];
+  /** Whether a window shows the worktree now. */
+  isShownIn: (windowId: string) => boolean;
 }
 
 /**
- * The tabs of one window's layout of the worktree, in layout order: a preferred window's, else the
+ * The tabs of one window's layout of the worktree, in layout order, and how their groups are arranged: a preferred window's, else the
  * first of `layouts`. Incognito tabs are left out. Running terminals `loxel terminal` started for the
  * worktree that are in no layout come last: the window that got them creates their tabs, with the
  * ids given here, when it next shows the worktree. One a panel started is never among them: a
@@ -106,10 +119,11 @@ export function worktreeTabs({
   preferredWindows,
   terminals,
   notifications,
+  isShownIn,
 }: WorktreeTabsInput): WorktreeTabs {
   const parsed = layouts.flatMap(({ windowId, value }) => {
-    const layout = parseLayout(value);
-    return layout ? [{ windowId, layout }] : [];
+    const row = parseRow(value);
+    return row ? [{ windowId, layout: row.data, maximizedGroup: row.maximizedGroup }] : [];
   });
   const preferred = preferredWindows.flatMap((id) => parsed.filter((l) => l.windowId === id));
   const chosen = preferred[0] ?? parsed[0];
@@ -124,7 +138,7 @@ export function worktreeTabs({
   });
 
   const tabsOf = (layout: Layout): WorktreeTab[] =>
-    layoutGroups(layout).flatMap((group) =>
+    [...gridGroups(layout.grid.root), ...detachedGroups(layout)].flatMap((group) =>
       group.views.flatMap((id): WorktreeTab[] => {
         const panel = layout.panels[id];
         if (!panel || panel.params?.incognito) return [];
@@ -137,7 +151,7 @@ export function worktreeTabs({
             title,
             active: visible && group.id === layout.activeGroup,
             visible,
-            group: group.id,
+            group: groupId(group.id),
             ...(params?.filePath === undefined ? {} : { filePath: params.filePath }),
             ...(type === "browser" ? { url: params?.url ?? "", unread: notified.has(id) } : {}),
             ...(params?.terminalId === undefined ? {} : terminalStatus(params.terminalId)),
@@ -166,9 +180,21 @@ export function worktreeTabs({
     ];
   });
 
+  if (!chosen) {
+    const nothing = { windowId: null, shown: false, maximized: null };
+    return { worktree, ...nothing, layout: [], columns: [], rows: [], tabs: waiting };
+  }
+  const { windowId, layout, maximizedGroup } = chosen;
+  const shown = windowId !== null && isShownIn(windowId);
+  const floating = detachedGroups(layout).map((group) => groupId(group.id));
   return {
     worktree,
-    windowId: chosen?.windowId ?? null,
-    tabs: [...(chosen ? tabsOf(chosen.layout) : []), ...waiting],
+    windowId,
+    shown,
+    // The state ends when the window leaves the worktree.
+    maximized: shown && maximizedGroup !== undefined ? groupId(maximizedGroup) : null,
+    ...layoutMap(layout.grid.root, layout.grid.orientation !== "VERTICAL", groupId),
+    ...(floating.length > 0 ? { floating } : {}),
+    tabs: [...tabsOf(layout), ...waiting],
   };
 }

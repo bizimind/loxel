@@ -16,10 +16,10 @@ export const WorktreeTabSchema = z.object({
   title: z.string(),
   /** The layout's active tab: at most one is. */
   active: z.boolean(),
-  /** The tab its group shows. */
+  /** The tab in front in its group. The user sees it if its group is on screen. */
   visible: z.boolean(),
   /**
-   * The group (split) the tab is in, shared by the tabs of one group; null for a running
+   * The group (split) the tab is in now, as `layout` names it, shared by the tabs of one group; null for a running
    * terminal with no saved tab: normally one `loxel terminal` started in a worktree no window has
    * shown since, which gets its tab then.
    */
@@ -40,6 +40,22 @@ export const WorktreeTabsSchema = z.object({
   worktree: z.string(),
   /** The window whose layout this is; null for one saved by a closed window, or for no layout. */
   windowId: z.string().nullable(),
+  /** Whether that window shows the worktree now, rather than another one. */
+  shown: z.boolean(),
+  /** The group filling the editor area while it is maximized, which hides the others. */
+  maximized: z.string().nullable(),
+  /**
+   * How the groups are arranged: one string per row of the editor area, naming the group in each
+   * column. A group that spans rows or columns is named in each (`["g1 g2", "g1 g3"]`). One that
+   * holds no listed tab, being empty or only incognito, is named too.
+   */
+  layout: z.array(z.string()),
+  /** The width of each column of `layout`, as a percentage. */
+  columns: z.array(z.string()),
+  /** The height of each row of `layout`, as a percentage. */
+  rows: z.array(z.string()),
+  /** The groups that float over the others, in no row or column; left out when there are none. */
+  floating: z.array(z.string()).optional(),
   tabs: z.array(WorktreeTabSchema),
 });
 export type WorktreeTabs = z.infer<typeof WorktreeTabsSchema>;
