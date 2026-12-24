@@ -45,18 +45,49 @@ export interface ServerIdentity {
   bootEpoch: string;
 }
 
+/**
+ * A page to open in an incognito tab (`loxel --incognito`). Never an inbox message: the inbox is
+ * saved on disk, and an incognito tab's URL never is.
+ */
+export interface IncognitoUrlMessage {
+  type: "open_url";
+  wtPath: string | null;
+  data: { url: string; incognito: true } & PanelOpenOptions;
+}
+
+/** What a window gets for `loxel --browser-use` (see `browser_control_request`). */
+export interface BrowserControlRequestData extends PanelOpenOptions {
+  requestId: string;
+  /** The worktree to open `url` in, or null for what the window shows. */
+  wtPath: string | null;
+  url?: string;
+  tab?: string;
+  incognito?: true;
+  /** The asking terminal's `LOXEL_TERMINAL_ID`, a hint for the prompt. */
+  terminalId?: string;
+}
+
 /** What `POST /api/open` (`loxel <path>`, `loxel terminal`) sends a window. */
 export type OpenRequestMessage =
   // Worktree-scoped, or for the window in use when no window shows the worktree. A null `wtPath`
-  // (a link opened with Loxel as the browser) is for the window in use, in what it shows.
-  | { type: "open_url"; wtPath: string | null; data: { url: string } & PanelOpenOptions }
+  // (a link opened with Loxel as the browser) is for the window in use, in what it shows. An
+  // incognito tab's is for the window in use only.
+  | {
+      type: "open_url";
+      wtPath: string | null;
+      data: { url: string; incognito?: never } & PanelOpenOptions;
+    }
+  | IncognitoUrlMessage
   // Window-scoped (sent to the window the user is working in)
   | { type: "open_file"; data: OpenFilePanel }
   | { type: "open_folder"; data: { path: string } }
   | { type: "open_terminal"; data: OpenTerminalPanel };
 
 /** What the open inbox keeps for a window to come: any open request but a folder's. */
-export type InboxOpenMessage = Exclude<OpenRequestMessage, { type: "open_folder" }>;
+export type InboxOpenMessage = Exclude<
+  OpenRequestMessage,
+  { type: "open_folder" } | IncognitoUrlMessage
+>;
 
 /** Server-to-client WebSocket message types (JSON text frames) */
 export type WsMessage =
@@ -122,6 +153,14 @@ export type WsMessage =
   | { type: "schema_consent_changed"; data: SchemaConsentState }
   /** Agents' terminals waiting for an answer, or the worktrees that always run them, changed. */
   | { type: "agent_terminals_changed"; data: AgentTerminalsState }
+  /**
+   * `loxel --browser-use`: open `url` in a new tab (as `open_url` does) or find the open tab `tab`
+   * matches, have the user asked, and answer with `POST /api/browser-control/answer`. Sent to one
+   * window.
+   */
+  | { type: "browser_control_request"; data: BrowserControlRequestData }
+  /** A terminal that asked for browser control ended: end the grants it holds. */
+  | { type: "browser_control_terminal_ended"; terminalId: string }
   // Some repository's trust or restrictions changed (global, like the worktrees sharing it)
   | { type: "repo_trust_changed" };
 

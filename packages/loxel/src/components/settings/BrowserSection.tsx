@@ -1,7 +1,9 @@
 import { XIcon } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 
 import { hostOf } from "@/components/browser/BrowserBookmarks";
 import { muteLabel, useActiveNotificationMutes } from "@/components/notifications/site-mute";
+import { browserControlSitesSchema } from "@/electron/browser-control-protocol";
 import {
   MEDIA_DEVICES,
   type MediaDevice,
@@ -9,6 +11,7 @@ import {
 } from "@/electron/browser-media-protocol";
 import { notificationSiteDecisionSchema } from "@/electron/browser-notification-protocol";
 import { type SiteDecision, siteDecisionSchema } from "@/electron/site-permission-protocol";
+import { frontendLog } from "@/lib/frontend-logger";
 import { BUDGET_PROFILES } from "@/store/browser-page-budget";
 import {
   BACKGROUND_TABS_MODES,
@@ -16,6 +19,8 @@ import {
   isBackgroundTabsMode,
   useSettingsStore,
 } from "@/store/settings-store";
+
+const log = frontendLog.child("ui");
 
 const MODE_LABELS: Record<BackgroundTabsMode, string> = {
   "save-memory": "Save memory",
@@ -212,6 +217,70 @@ function LocalNetworkSites() {
   );
 }
 
+/** The sites browser control is always allowed on, from main, which keeps them encrypted. */
+function useBrowserControlSites(): { sites: string[]; revoke: (site: string) => void } {
+  const [sites, setSites] = useState<string[]>([]);
+  const refresh = useCallback(async () => {
+    const electron = window.electronAPI;
+    if (!electron) return;
+    try {
+      const parsed = browserControlSitesSchema.safeParse(await electron.getBrowserControlSites());
+      if (parsed.success) setSites(parsed.data.toSorted(byHost));
+      else log.warn("Ignoring malformed browser control sites", { error: parsed.error.message });
+    } catch (error) {
+      log.warn("Could not read browser control sites", {
+        error: error instanceof Error ? error : undefined,
+      });
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  const revoke = useCallback(
+    (site: string) => {
+      window.electronAPI?.revokeBrowserControlSite(site);
+      void refresh();
+    },
+    [refresh],
+  );
+  return { sites, revoke };
+}
+
+/** The sites browser control is always allowed on, each revocable. Only in the desktop app. */
+function BrowserControlSites() {
+  const { sites, revoke } = useBrowserControlSites();
+  return (
+    <div className="space-y-1.5">
+      <label className="text-muted-foreground text-xs">Browser Control</label>
+      <p className="text-muted-foreground text-[10px]">
+        Programs in your terminals, such as coding agents, ask before they control a browser tab,
+        and act with your logins on its site. On these sites you chose Always allow, so they
+        don&apos;t ask. Revoke a site to have them ask again, and end its control now.
+      </p>
+      {sites.length === 0 ? (
+        <p className="text-muted-foreground pt-1 text-xs">No sites always allowed.</p>
+      ) : (
+        <div className="space-y-1 pt-1">
+          {sites.map((site) => (
+            <div key={site} className="flex items-center gap-2">
+              <span className="text-foreground min-w-0 flex-1 truncate text-xs" title={site}>
+                {hostOf(site)}
+              </span>
+              <button
+                aria-label={`Revoke browser control on ${hostOf(site)}`}
+                className="text-muted-foreground hover:text-foreground shrink-0 rounded px-1 text-xs underline-offset-2 hover:underline"
+                onClick={() => revoke(site)}
+              >
+                Revoke
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function BrowserSection() {
   const sites = useSettingsStore((s) => s.browser.notificationSites);
   const setNotificationSite = useSettingsStore((s) => s.setNotificationSite);
@@ -237,7 +306,8 @@ export function BrowserSection() {
           memory limit, the biggest tabs you haven&apos;t seen for longest are unloaded and reload
           when you come back. Tabs that keep using CPU are paused. Tabs that can notify you are
           unloaded last. Those tabs, pages on this Mac (dev servers), tabs playing sound and tabs
-          with DevTools open are never paused.
+          with DevTools open are never paused. Tabs under browser control are never paused or
+          unloaded.
         </p>
         <select
           id="browser-background-tabs"
@@ -315,6 +385,7 @@ export function BrowserSection() {
       <MediaSites />
       <ExternalAppSites />
       <LocalNetworkSites />
+      {window.electronAPI && <BrowserControlSites />}
     </div>
   );
 }
