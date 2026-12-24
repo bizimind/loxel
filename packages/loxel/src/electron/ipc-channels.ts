@@ -39,11 +39,16 @@ export const BROWSER_PAGE_USAGE = "browser:page-usage";
 export const BROWSER_PAGE_SET_FROZEN = "browser:page-set-frozen";
 /**
  * Renderer → main (invoke): a browser page's favicon as a `data:` URL, or null. Args: the favicon's
- * URL, the URL of the page it is shown for (its own origin's favicons load with cookies), and, for a
- * `blob:` favicon, the webContents id of the webview whose page made it. See
- * `browser-favicons.ts`.
+ * URL, the URL of the page it is shown for (its own origin's favicons load with cookies), for a
+ * `blob:` favicon the webContents id of the webview whose page made it, and whether the page is in
+ * an incognito tab (it then loads through the incognito session). See `browser-favicons.ts`.
  */
 export const BROWSER_FAVICON_LOAD = "browser:favicon-load";
+/**
+ * Renderer → main: whether this window has incognito browser tabs (a boolean), sent whenever that
+ * changes. Once no window has any, main ends the incognito session. See `incognito-session.ts`.
+ */
+export const BROWSER_INCOGNITO_TABS = "browser:incognito-tabs";
 /**
  * Webview preload → main, synchronous: a page called `alert()` / `confirm()` / `prompt()`. The
  * page stays blocked until main sets the return value. See `javascript-dialogs.ts`.
@@ -150,6 +155,36 @@ export const SITE_ACCESS_REQUEST = "site-access:request";
 export const SITE_ACCESS_RESPOND = "site-access:respond";
 /** Main → renderer: a site access request was withdrawn. */
 export const SITE_ACCESS_WITHDRAWN = "site-access:withdrawn";
+/** Renderer → main: this document shows browser control prompts and indicators. */
+export const BROWSER_CONTROL_LISTEN = "browser-control:listen";
+/** Renderer → main (invoke): ask the user to grant a terminal control of a tab (`BrowserControlAsk`). */
+export const BROWSER_CONTROL_ASK = "browser-control:ask";
+/** Main → renderer: show a browser control approval bar (`BrowserControlPrompt`). */
+export const BROWSER_CONTROL_PROMPT = "browser-control:prompt";
+/** Main → renderer: a browser control prompt was withdrawn. */
+export const BROWSER_CONTROL_WITHDRAWN = "browser-control:withdrawn";
+/** Renderer → main: the user answered a browser control prompt. */
+export const BROWSER_CONTROL_RESPOND = "browser-control:respond";
+/** Main → renderer: a tab's control indicator changed (`BrowserControlState`). */
+export const BROWSER_CONTROL_STATE = "browser-control:state";
+/** Renderer → main: the user pressed Stop on a controlled tab. */
+export const BROWSER_CONTROL_STOP = "browser-control:stop";
+/** Renderer → main: the user dismissed a controlled tab's refused-connection notice. */
+export const BROWSER_CONTROL_DISMISS_NOTICE = "browser-control:dismiss-notice";
+/** Main → renderer: a controlled page's client asked for a new tab (`BrowserControlOpenTab`). */
+export const BROWSER_CONTROL_OPEN_TAB = "browser-control:open-tab";
+/** Main → renderer: a controlled page's client closed its tab (`{ webContentsId }`): close the panel. */
+export const BROWSER_CONTROL_CLOSE_TAB = "browser-control:close-tab";
+/** Renderer → main: a new browser panel's webview is ready (`BrowserControlTabOpened`). */
+export const BROWSER_CONTROL_TAB_OPENED = "browser-control:tab-opened";
+/** Renderer → main: a terminal ended, and the grants it holds with it. */
+export const BROWSER_CONTROL_TERMINAL_ENDED = "browser-control:terminal-ended";
+/** Renderer → main: the server's live terminal ids; grants of any other terminal end. */
+export const BROWSER_CONTROL_LIVE_TERMINALS = "browser-control:live-terminals";
+/** Renderer → main (invoke): the sites control is always allowed on, for Settings. */
+export const BROWSER_CONTROL_SITES_GET = "browser-control:sites-get";
+/** Renderer → main: stop always allowing control on a site. */
+export const BROWSER_CONTROL_SITE_REVOKE = "browser-control:site-revoke";
 /**
  * Webview or service worker preload → main (invoke): `ServiceWorkerRegistration.showNotification()`.
  * See `service-worker-notifications.ts`.

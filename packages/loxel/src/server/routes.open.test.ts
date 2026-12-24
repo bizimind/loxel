@@ -96,6 +96,7 @@ describe("POST /api/open terminals and placement", () => {
         },
       }),
       agentTerminalPolicy: () => policy,
+      browserControl: {} as never,
     };
   });
 
@@ -422,7 +423,7 @@ describe("POST /api/open terminals and placement", () => {
   }
 
   test("sends a URL to the worktree's windows, with placement and focus only for the one in use", async () => {
-    const calls: Array<{ windowId: string | null; msg: WsMessage; primary: WsMessage }> = [];
+    const calls: Array<{ windowId: string | null; msg: WsMessage | null; primary: WsMessage }> = [];
     ctx.sendToWorktreeWindows = (_wtPath, windowId, msg, primary) => {
       calls.push({ windowId, msg, primary });
       return true;
@@ -487,6 +488,36 @@ describe("POST /api/open terminals and placement", () => {
 
     window = null;
     expect((await open({ url: "https://example.com" })).status).toBe(503);
+  });
+
+  test("an incognito URL goes to the window in use only, and never waits in the inbox", async () => {
+    const worktreeWindows: WsMessage[] = [];
+    ctx.sendToWorktreeWindows = (_wtPath, _windowId, msg) => {
+      if (msg) worktreeWindows.push(msg);
+      return true;
+    };
+    registerRootAsProject();
+    const page = { url: "https://example.com", wtPath: root, windowId: "w1", incognito: true };
+
+    expect((await open(page)).status).toBe(200);
+    expect(worktreeWindows).toEqual([]);
+    expect(sent).toEqual([
+      {
+        windowId: "w1",
+        msg: {
+          type: "open_url",
+          wtPath: root,
+          data: { url: "https://example.com", incognito: true },
+        },
+      },
+    ]);
+
+    window = null;
+    // Waits for a window while one may be coming, but is refused where a file would queue.
+    expect((await open(page)).status).toBe(503);
+    expect((await open({ ...page, queue: true })).status).toBe(409);
+    expect(queued).toEqual([]);
+    expect((await open({ ...page, incognito: "yes" })).status).toBe(400);
   });
 
   test("--worktree pins a file and a terminal, and any path in the worktree names it", async () => {
