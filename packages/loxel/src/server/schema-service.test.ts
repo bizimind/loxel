@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -112,9 +112,8 @@ describe("SchemaService local schemas", () => {
     await writeFile(join(dir, "schema.json"), JSON.stringify(SCHEMA));
     await symlink(join(dir, "schema.json"), join(dir, "linked.json"));
     await Bun.$`mkfifo ${join(dir, "pipe.json")}`;
-    // A sparse file just over the 32 MB local limit, so the test writes almost nothing.
-    await writeFile(join(dir, "huge.json"), "");
-    await truncate(join(dir, "huge.json"), 32 * 1024 * 1024 + 1);
+    // Valid JSON padded with whitespace to just over the 32 MB local limit.
+    await writeFile(join(dir, "huge.json"), JSON.stringify(SCHEMA) + " ".repeat(32 * 1024 * 1024));
   });
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
