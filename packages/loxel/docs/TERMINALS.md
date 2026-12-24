@@ -58,13 +58,13 @@ An app launched from Finder or the Dock inherits launchd's minimal environment, 
 
 `server.ts` then adds per-terminal overrides:
 
-| Variable            | Value                                                               | Why                                                                                            |
-| ------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `LOXEL`             | `1`                                                                 | Lets the CLI (and user scripts) detect they run inside a Loxel terminal                        |
-| `LOXEL_SOCKET`      | `config.cliSocketPath`                                              | The CLI talks to the exact server that owns the terminal (dev and prod differ)                 |
-| `LOXEL_WORKTREE`    | the panel's worktree (`msg.worktreePath`); unset in a Home terminal | CLI fallback for URL requests when the shell's cwd is not inside a git repository              |
-| `LOXEL_WINDOW_ID`   | the creating window's `WINDOW_ID`, if any                           | Routes `loxel <file>` back to the window the terminal belongs to                               |
-| `LOXEL_TERMINAL_ID` | the session's `terminalId`                                          | Names the source terminal of an agent's `loxel terminal` ([Agent terminals](#agent-terminals)) |
+| Variable            | Value                                                               | Why                                                                                                |
+| ------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `LOXEL`             | `1`                                                                 | Lets the CLI (and user scripts) detect they run inside a Loxel terminal                            |
+| `LOXEL_SOCKET`      | `config.cliSocketPath`                                              | The CLI talks to the exact server that owns the terminal (dev and prod differ)                     |
+| `LOXEL_WORKTREE`    | the panel's worktree (`msg.worktreePath`); unset in a Home terminal | CLI fallback for URL requests and `loxel tabs` when the shell's cwd is not inside a git repository |
+| `LOXEL_WINDOW_ID`   | the creating window's `WINDOW_ID`, if any                           | Routes `loxel <file>` back to the window the terminal belongs to, whose tabs `loxel tabs` lists    |
+| `LOXEL_TERMINAL_ID` | the session's `terminalId`                                          | Names the source terminal of an agent's `loxel terminal` ([Agent terminals](#agent-terminals))     |
 
 These are fixed at spawn. A session reattached by another window keeps the original `LOXEL_WINDOW_ID`.
 
@@ -192,7 +192,7 @@ In the renderer, every open takes the server it came from, and only that server'
 - **Which window.** `windowId`'s layout, else the window in use's (`activeWindow(null)`), else the session row saved last, else the canonical one. A terminal that outlived a Loxel restart names a window that is gone, so the fallback is common. Rows of another `CENTER_LAYOUT_VERSION`, which no window would restore, count as missing.
 - **Ids.** A tab's `id` is its dockview panel id, which its layout keeps across switches and reloads. A restarted terminal's panel keeps its id while its `terminalId` param changes, so status is looked up by the param. A controlled page's `lxp_` id is its credential and never enters a layout or this reply.
 - **Incognito tabs** are saved as flagged placeholders and left out.
-- **Terminals with no tab yet.** An open without focus for a worktree its window does not show waits in that window's memory (`queueOpen`) or in the open inbox, and is in no layout. The server knows the terminals among them: a running one of this worktree that is in none of its saved layouts is listed last, with a null `group` and the id its panel will get (`terminalPanelId`). Its title is the `loxel terminal --title` kept in the session's meta. Files and pages waiting the same way are not listed, since their tabs have no id until they are created.
+- **Terminals with no tab yet.** An open without focus for a worktree its window does not show waits in that window's memory (`queueOpen`) or in the open inbox, and is in no layout. The server knows the terminals among them: a running one of this worktree that is in none of its saved layouts is listed last, with a null `group` and the id its panel gets when the window creates it (`terminalPanelId`). Only terminals `loxel terminal` started count, told by the `title` that `startTerminal` keeps in the session's meta: a restarted terminal is in no layout for a moment either, but its panel keeps its old id. The window's queue is in memory, so a terminal whose window reloaded or closed before showing the worktree stays listed while it runs without getting a tab. Files and pages waiting the same way are not listed, since their tabs have no id until they are created.
 - **Status** is what the server has at hand: `running` from the terminal manager, `unread` from the notification store.
 
 ### The open inbox

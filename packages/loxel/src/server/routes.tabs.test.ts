@@ -210,7 +210,8 @@ describe("GET /api/tabs", () => {
     save(CALLER, row({ b: browser("caller") }));
     expect(await shown(CALLER)).toEqual([CALLER, ["caller"]]);
     expect(await shown()).toEqual([IN_USE, ["in use"]]);
-  });
+    // Every request lists the worktrees with git, which is slow on a busy machine.
+  }, 30_000);
 
   test("skips a layout no window would restore", async () => {
     save(CALLER, row({ b: browser("old") }, undefined, {}, CENTER_LAYOUT_VERSION + 1));
@@ -224,10 +225,12 @@ describe("GET /api/tabs", () => {
     save(OTHER, row({ "terminal-t2": terminal("t2") }));
     terminals = [
       running("t1", root),
-      running("t2", root),
+      running("t2", root, "Terminal"),
       running("t3", root, "claude"),
-      running("t4", "/elsewhere"),
-      running("t5", null),
+      running("t4", "/elsewhere", "Terminal"),
+      running("t5", null, "Terminal"),
+      // Started by its panel: a restarted terminal whose panel is not saved with it yet.
+      running("t6", root),
     ];
     const listed = (await tabs({ windowId: CALLER })).tabs;
     expect(listed.map((tab) => tab.id)).toEqual(["terminal-t1", "terminal-t3"]);

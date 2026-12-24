@@ -95,9 +95,10 @@ interface WorktreeTabsInput {
 
 /**
  * The tabs of one window's layout of the worktree, in layout order: a preferred window's, else the
- * first of `layouts`. Incognito tabs are left out. The worktree's running terminals that are in no
- * layout come last: `loxel terminal` started them without focus, and the window that got them
- * creates their tabs, with the ids given here, when it next shows the worktree.
+ * first of `layouts`. Incognito tabs are left out. Running terminals `loxel terminal` started for the
+ * worktree that are in no layout come last: the window that got them creates their tabs, with the
+ * ids given here, when it next shows the worktree. One a panel started is never among them: a
+ * restarted terminal's panel keeps its old id, and names the new terminal only once it is saved.
  */
 export function worktreeTabs({
   worktree,
@@ -150,17 +151,20 @@ export function worktreeTabs({
       Object.values(layout.panels).flatMap((panel) => panel.params?.terminalId ?? []),
     ),
   );
-  const waiting = terminals
-    .filter((terminal) => terminal.worktreePath === worktree && !placed.has(terminal.id))
-    .map(({ id, title }): WorktreeTab => ({
-      id: terminalPanelId(id),
-      type: "terminal",
-      title: title ?? "Terminal",
-      active: false,
-      visible: false,
-      group: null,
-      ...terminalStatus(id),
-    }));
+  const waiting = terminals.flatMap(({ id, title, worktreePath }): WorktreeTab[] => {
+    if (title === undefined || worktreePath !== worktree || placed.has(id)) return [];
+    return [
+      {
+        id: terminalPanelId(id),
+        type: "terminal",
+        title,
+        active: false,
+        visible: false,
+        group: null,
+        ...terminalStatus(id),
+      },
+    ];
+  });
 
   return {
     worktree,

@@ -52,7 +52,10 @@ const TerminalMetaSchema = z.object({
   cwd: z.string(),
   /** The window that created the terminal, if any. */
   windowId: z.string().optional(),
-  /** The title `loxel terminal --title` gave its tab, for `loxel tabs` until the tab exists. */
+  /**
+   * The title its tab will have, for `loxel tabs` until the tab exists. Only on a terminal the
+   * server started before its panel attached (`loxel terminal`).
+   */
   title: z.string().optional(),
 });
 export type TerminalMeta = z.infer<typeof TerminalMetaSchema>;

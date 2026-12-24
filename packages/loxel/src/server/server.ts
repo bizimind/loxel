@@ -1557,7 +1557,7 @@ const routeContext: RouteContext = {
   getDetectedFormatters: (wtPath) => formatService.getDetectedFormatters(wtPath),
   activeWindow,
   homeDrafts,
-  startTerminal: ({ command, title, ...target }) => {
+  startTerminal: ({ command, title = "Terminal", ...target }) => {
     const settings = terminalSpawnSettings();
     return terminalManager.ensureSpawned(target.id, {
       ...terminalSpawnTarget({ ...target, activatePythonEnv: settings.activatePythonEnv }),

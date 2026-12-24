@@ -17,7 +17,10 @@ export const RunningTerminalSchema = z.object({
   worktreePath: z.string().nullable(),
   /** The directory its shell started in. */
   cwd: z.string(),
-  /** The title `loxel terminal --title` gave its tab, which the user may have renamed since. */
+  /**
+   * The title `loxel terminal` gave its tab, which the user may have renamed since. Absent for a
+   * terminal its panel started.
+   */
   title: z.string().optional(),
   /**
    * It runs in a terminal host of another build than the server's: one another version of Loxel

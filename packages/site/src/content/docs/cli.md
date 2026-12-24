@@ -197,7 +197,7 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 
 Each window keeps its own tabs for a worktree. The command lists those of the window of the Loxel terminal it runs in; if that window has none saved for the worktree, or you run it outside Loxel, those of the most recently focused window, then of the window that saved the worktree's tabs last, then those of the last window you closed. `windowId` says which window they are from, or is `null` when they aren't an open window's. A worktree you never opened has an empty list.
 
-The list is what Loxel last saved, about half a second after a change. In a worktree no window is showing, a page keeps the title and address it had when you left. What `loxel` opened there in the background gets its tab when you next go there: a terminal is listed already, last and with `"group": null`, but files and pages aren't until then. Incognito tabs are never listed.
+The list is what Loxel last saved, about half a second after a change. In a worktree no window is showing, a page keeps the title and address it had when you left. What `loxel` opened there in the background gets its tab when you next go there: a terminal is listed while its shell runs, last and with `"group": null`, but files and pages aren't until then. If the window is reloaded or closed before you go there, such a terminal can keep running without getting a tab. Incognito tabs are never listed.
 
 `loxel tabs` never launches Loxel: if it isn't running, the command fails. Since `tabs` is a subcommand, open a file or folder of that name as `loxel ./tabs`.
 

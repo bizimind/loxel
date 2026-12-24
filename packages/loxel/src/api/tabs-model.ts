@@ -19,8 +19,9 @@ export const WorktreeTabSchema = z.object({
   /** The tab its group shows. */
   visible: z.boolean(),
   /**
-   * The group (split) the tab is in, shared by the tabs of one group; null for a terminal that has
-   * no tab yet, because no window has shown its worktree since `loxel terminal` started it.
+   * The group (split) the tab is in, shared by the tabs of one group; null for a running
+   * terminal with no saved tab: normally one `loxel terminal` started in a worktree no window has
+   * shown since, which gets its tab then.
    */
   group: z.string().nullable(),
   /** The file a tab shows. */

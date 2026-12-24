@@ -89,13 +89,14 @@ export interface SavedLayout {
  * the last closed window's.
  */
 export function listSavedLayouts(scope: string, worktreeKey: string): SavedLayout[] {
+  // Keys first: other worktrees' layouts can be large (a patch panel's params hold its patch).
   const rows = getDb()
-    .prepare("SELECT key, value FROM stores WHERE key LIKE ? || '%' ORDER BY updated_at DESC")
-    .all(LAYOUT_SESSION_PREFIX) as { key: string; value: string }[];
+    .prepare("SELECT key FROM stores WHERE key LIKE ? || '%' ORDER BY updated_at DESC")
+    .all(LAYOUT_SESSION_PREFIX) as { key: string }[];
   const suffix = `${scope}:${worktreeKey}`;
   const sessions = rows
     .filter((row) => layoutSessionSuffix(row.key) === suffix)
-    .map((row) => ({ windowId: layoutSessionWindowId(row.key), value: row.value }));
+    .map((row) => ({ windowId: layoutSessionWindowId(row.key), value: getStore(row.key) ?? "" }));
   const canonical = getStore(layoutCanonicalKey(scope, worktreeKey));
   return canonical === null ? sessions : [...sessions, { windowId: null, value: canonical }];
 }
