@@ -10,6 +10,8 @@ const REMOTE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const MAX_REMOTE_BYTES = 64 * 1024 * 1024; // 64 MB
 /** What goes inline to Monaco's JSON worker. */
 const MAX_INLINE_BYTES = 5 * 1024 * 1024; // 5 MB
+/** A local schema file read from disk; large enough for the biggest published schemas. */
+const MAX_LOCAL_BYTES = 32 * 1024 * 1024; // 32 MB
 const MAX_REDIRECTS = 5;
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -174,7 +176,7 @@ export class SchemaService {
         log.warn("Schema path is not a regular file, skipping", { path: absPath });
         return null;
       }
-      if (fileStat.size > MAX_INLINE_BYTES) {
+      if (fileStat.size > MAX_LOCAL_BYTES) {
         log.warn("Schema file too large, skipping", { path: absPath, bytes: fileStat.size });
         return null;
       }

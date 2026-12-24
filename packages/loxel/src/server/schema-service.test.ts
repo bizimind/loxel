@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -112,8 +112,9 @@ describe("SchemaService local schemas", () => {
     await writeFile(join(dir, "schema.json"), JSON.stringify(SCHEMA));
     await symlink(join(dir, "schema.json"), join(dir, "linked.json"));
     await Bun.$`mkfifo ${join(dir, "pipe.json")}`;
-    // Valid JSON just over the 5 MB inline limit.
-    await writeFile(join(dir, "huge.json"), JSON.stringify({ pad: "x".repeat(5 * 1024 * 1024) }));
+    // A sparse file just over the 32 MB local limit, so the test writes almost nothing.
+    await writeFile(join(dir, "huge.json"), "");
+    await truncate(join(dir, "huge.json"), 32 * 1024 * 1024 + 1);
   });
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -135,7 +136,7 @@ describe("SchemaService local schemas", () => {
     expect(await service.resolve("pipe.json", dir)).toBeNull();
   });
 
-  test("skips a file larger than the inline limit", async () => {
+  test("skips a file larger than the local limit", async () => {
     const service = new SchemaService(() => false);
     expect(await service.resolve("huge.json", dir)).toBeNull();
   });
