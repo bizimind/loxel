@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,6 +8,7 @@ import type { ServerWebSocket, Subprocess } from "bun";
 import type { PythonEnv } from "@/api/python-env-model";
 import { isRecord } from "@/lib/is-record";
 
+import { readConfigFile } from "./config-file-read";
 import { pathOutsideWorktree } from "./path-containment";
 import {
   environmentImportPaths,
@@ -24,7 +26,7 @@ import {
   type WtLspSession,
   WorktreeSessionLspManager,
 } from "./stdio-lsp-manager";
-import { readToml, recordAt } from "./toml-file";
+import { parseToml, readToml, recordAt } from "./toml-file";
 import { isShim } from "./version-manager-link";
 
 /** Another type checker that owns type checking for some files (mypy, see `mypy-lsp-manager.ts`). */
@@ -84,11 +86,42 @@ const BASEDPYRIGHT_SETTINGS = { analysis: { typeCheckingMode: "standard", autoSe
 export const PYTHON_REPO_TRUST_RESTRICTION =
   "basedpyright reads the Python environment's packages without running the environment.";
 /**
- * Reported for a shim whether or not it names a global interpreter, so it holds either way: the
- * global one stands in for the project's version, or there is none. Exported for tests.
+ * Reported when a version manager's shim is the interpreter and the project selects a version for
+ * it ({@link selectsPythonVersion}): the shim is asked from the filesystem root, where that choice
+ * does not apply. Exported for tests.
  */
 export const PYTHON_SHIM_REPO_TRUST_RESTRICTION =
   "basedpyright doesn't use the Python version this project selects through a version manager.";
+
+const miseSelectsPython = (text: string) =>
+  recordAt(parseToml(text), "tools")?.python !== undefined;
+
+/** Files pyenv, asdf and mise read a Python version from, and whether a file's text names one. */
+const PYTHON_VERSION_FILES: ReadonlyArray<[string, (text: string) => boolean]> = [
+  [".python-version", (text) => text.trim() !== ""],
+  [".tool-versions", (text) => /^python[ \t]/m.test(text)],
+  ["mise.toml", miseSelectsPython],
+  [".mise.toml", miseSelectsPython],
+  [path.join(".config", "mise", "config.toml"), miseSelectsPython],
+];
+
+/**
+ * Whether the worktree, or a folder above it short of the home directory, selects a Python version
+ * for a version manager. The home directory and above hold the user's own global choice, which a
+ * shim also follows from the filesystem root. Reads files only.
+ */
+function selectsPythonVersion(wtPath: string): boolean {
+  const home = homedir();
+  for (let dir = path.resolve(wtPath); dir !== home; dir = path.dirname(dir)) {
+    if (dir === path.dirname(dir)) return false;
+    const selects = PYTHON_VERSION_FILES.some(([file, names]) => {
+      const text = readConfigFile(path.join(dir, file));
+      return text !== undefined && names(text);
+    });
+    if (selects) return true;
+  }
+  return false;
+}
 
 /**
  * Settings answered for the `python` section: the resolved interpreter. Without one,
@@ -350,7 +383,7 @@ export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession
     session.answeredEnv = env;
     if (env && !session.repoTrusted) {
       if (env.envPath) reportRepoRestriction(session.wtPath, PYTHON_REPO_TRUST_RESTRICTION);
-      if (isShim(env.pythonPath)) {
+      if (isShim(env.pythonPath) && selectsPythonVersion(session.wtPath)) {
         reportRepoRestriction(session.wtPath, PYTHON_SHIM_REPO_TRUST_RESTRICTION);
       }
     }

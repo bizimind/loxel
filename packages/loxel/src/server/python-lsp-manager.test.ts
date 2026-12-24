@@ -514,11 +514,18 @@ describe.skipIf(python3 === null || process.platform === "win32")(
       expect(pathWithoutPythonShims(PATH)).toBe(system);
     });
 
-    test("an untrusted repository reports that a shim's global Python is used", async () => {
+    test("an untrusted repository reports a shim only where the project selects a version", async () => {
       const wt = await makeWorktree();
       setPythonOverride(wt, await makeShim(root ?? ""));
-      await new ConfigurationProbe().pythonSection(wt, false);
-      expect(getRepoTrustStatus(wt).restrictions).toEqual([PYTHON_SHIM_REPO_TRUST_RESTRICTION]);
+      const restrictions = async () => {
+        await new ConfigurationProbe().pythonSection(wt, false);
+        return getRepoTrustStatus(wt).restrictions;
+      };
+      expect(await restrictions()).toEqual([]);
+      await writeFile(join(wt, ".tool-versions"), "nodejs 22\n");
+      expect(await restrictions()).toEqual([]);
+      await writeFile(join(wt, ".tool-versions"), "nodejs 22\npython 3.13\n");
+      expect(await restrictions()).toEqual([PYTHON_SHIM_REPO_TRUST_RESTRICTION]);
     });
 
     test("a trusted repository gets the shim itself", async () => {
