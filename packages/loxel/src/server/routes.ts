@@ -35,6 +35,10 @@ import {
   AgentTerminalAnswerSchema,
   type AgentTerminalPolicy,
 } from "@/api/agent-terminal-model";
+import {
+  browserControlAnswerSchema,
+  browserControlRequestBodySchema,
+} from "@/api/browser-control-model";
 import type { DiffInfo } from "@/api/diff-model";
 import type { EditorConfigResponse } from "@/api/editorconfig-model";
 import type { FileOperationResult } from "@/api/file-operations-model";
@@ -63,7 +67,12 @@ import type {
   WorktreeRemovePlan,
   WorktreeRemoveResult,
 } from "@/api/worktree-removal-model";
-import type { TerminalSpawnTarget, WsMessage } from "@/api/ws-protocol";
+import type {
+  BrowserControlRequestData,
+  IncognitoUrlMessage,
+  TerminalSpawnTarget,
+  WsMessage,
+} from "@/api/ws-protocol";
 import { repoNameFromUrl } from "@/components/projects/wizard-detection";
 import type { FormatOnSaveSettings, FormatterOverride } from "@/lib/formatting-model";
 import { getMediaType } from "@/lib/media-extensions";
@@ -73,6 +82,7 @@ import { isRemoteSchemaUrl } from "@/lib/schema-references";
 import { isHttpUrl } from "@/url-utils";
 
 import type { AgentTerminals, StoredAsk } from "./agent-terminals";
+import type { BrowserControlRequests } from "./browser-control-requests";
 import { config } from "./config";
 import type { DetachedFilesService } from "./detached-files-service";
 import { getDiagnostics } from "./diagnostics";
@@ -166,13 +176,13 @@ export interface RouteContext {
   sendToActiveWindow: (windowId: string | null, msg: WsMessage) => boolean;
   /**
    * Send to every window subscribed to `wtPath`; the one the user is working in among them
-   * (`windowId`'s, else the most recently focused) gets `primary` instead. Returns false when no
-   * window shows the worktree.
+   * (`windowId`'s, else the most recently focused) gets `primary` instead, and with a null `msg`
+   * it is the only one sent anything. Returns false when no window shows the worktree.
    */
   sendToWorktreeWindows: (
     wtPath: string,
     windowId: string | null,
-    msg: WsMessage,
+    msg: WsMessage | null,
     primary: WsMessage,
   ) => boolean;
   /** Why a folder cannot be opened in an Others section, or null when it can. */
@@ -243,6 +253,8 @@ export interface RouteContext {
   agentTerminals: AgentTerminals;
   /** "When an Agent Starts a Terminal", read from the persisted settings on each call. */
   agentTerminalPolicy: () => AgentTerminalPolicy;
+  /** The `loxel --browser-use` requests waiting for, or holding, the user's answer. */
+  browserControl: BrowserControlRequests;
 }
 
 type RouteHandler = (req: Request, ctx: RouteContext) => Promise<Response> | Response;
@@ -383,14 +395,27 @@ function parseFormatOnSaveSettings(raw: unknown): FormatOnSaveSettings | undefin
 // Log param parser
 // ---------------------------------------------------------------------------
 
+/** The branch list is a JSON array of names, so every name arrives whole whatever it holds. */
+function parseBranchesParam(raw: string | null): string[] | null {
+  if (!raw) return [];
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (Array.isArray(value) && value.every((v) => typeof v === "string")) return value;
+  } catch {
+    // Not JSON: refused below like any other malformed list.
+  }
+  return null;
+}
+
 function parseLogParams(url: URL) {
   const limit = parseInt(url.searchParams.get("limit") ?? "100", 10);
   const all = url.searchParams.get("all") === "true";
-  const branchesParam = url.searchParams.get("branches");
-  const branches = branchesParam ? branchesParam.split(",") : [];
+  const branches = parseBranchesParam(url.searchParams.get("branches"));
   const since = url.searchParams.get("since") ?? undefined;
   return { limit, all, branches, since };
 }
+
+const INVALID_BRANCHES = "branches must be a JSON array of strings";
 
 // ---------------------------------------------------------------------------
 // Project-scoped routes (derive project from ?project= or ?wt= params)
@@ -402,6 +427,7 @@ async function handleLog(req: Request, ctx: RouteContext): Promise<Response> {
   if (resolved instanceof Response) return resolved;
   const url = new URL(req.url);
   const { limit, all, branches, since } = parseLogParams(url);
+  if (!branches) return error(INVALID_BRANCHES);
   const commits = await git.getLog(resolved.cwd, { limit, all, branches, since });
   return json(commits);
 }
@@ -412,6 +438,7 @@ async function handleGraph(req: Request, ctx: RouteContext): Promise<Response> {
   if (resolved instanceof Response) return resolved;
   const url = new URL(req.url);
   const { limit, all, branches, since } = parseLogParams(url);
+  if (!branches) return error(INVALID_BRANCHES);
   const [commits, refs] = await Promise.all([
     git.getLog(resolved.cwd, { limit, all, branches, since }),
     git.getRefs(resolved.cwd),
@@ -527,6 +554,12 @@ async function handleFileLines(req: Request, ctx: RouteContext): Promise<Respons
     return error("Invalid line range");
   }
 
+  // Without a ref the lines are the diff's worktree's own, read from disk.
+  const wt = url.searchParams.get("worktree") ?? url.searchParams.get("wt");
+  if (!ref && wt) {
+    const lines = await git.getWorkingTreeFileContent(resolved.cwd, wt, path);
+    return json({ lines: lines.slice(startLine - 1, endLine) });
+  }
   const lines = await git.getFileLines(resolved.cwd, path, startLine, endLine, ref);
   return json({ lines });
 }
@@ -708,9 +741,8 @@ async function handleMediaFrame(req: Request, ctx: RouteContext): Promise<Respon
   if (!mediaType) return error("Unsupported media type", 400);
   let bodyContent: string;
   if (mediaType === "svg") {
-    // SVGs are inlined so scripts can run (for WAAPI/JS-driven animations).
-    // Security is enforced by CSP: the SVG CSP has NO server origin and
-    // NO https:, so scripts cannot reach the loxel API or external servers.
+    // SVGs are inlined so scripts can run (for WAAPI/JS-driven animations). The CSP below
+    // sandboxes the page into an opaque origin and gives it no network access, wherever it loads.
     // Only data:/blob: resources are allowed (for embedded images/fonts).
     const file = Bun.file(fullPath);
     if (!(await file.exists())) return error("File not found", 404);
@@ -848,22 +880,26 @@ async function handleMediaFrame(req: Request, ctx: RouteContext): Promise<Respon
 </head>
 <body>${bodyContent}</body></html>`;
 
-  // CSP varies by media type (the iframe sandbox in MediaViewerPanel varies with it):
-  // - SVGs: inlined content may contain scripts (for animations). The frame has an opaque
-  //   origin (sandbox without allow-same-origin) and CSP blocks ALL network access (no server
-  //   origin, no https:) so scripts can't reach the loxel API or exfiltrate data. Only
-  //   data:/blob: for embedded resources.
-  // - Images/Videos: loaded from /api/file-raw, so CSP needs the server origin, and the frame
-  //   keeps the server origin (allow-same-origin) so that load is same-origin rather than a
-  //   cross-site subresource request, which request-origin.ts rejects. No untrusted scripts
-  //   run — only our trusted inline code (postMessage, controls).
+  // CSP varies by media type, and its sandbox matches the <iframe sandbox> in MediaViewerPanel.
+  // The response carries the sandbox itself, so the page is sandboxed wherever it loads, not only
+  // in the viewer's frame:
+  // - SVGs: inlined content may contain scripts (for animations). The page has an opaque origin
+  //   (sandbox without allow-same-origin) and CSP blocks ALL network access (no server origin, no
+  //   https:) so scripts can't reach the loxel API. Only data:/blob: for embedded resources.
+  //   Main keeps the frame on the server (will-frame-navigate in app-navigation.ts).
+  // - Images/Videos: loaded from /api/file-raw, so CSP needs the server origin, and the page keeps
+  //   the server origin (allow-same-origin) so that load is same-origin rather than a cross-site
+  //   subresource request, which request-origin.ts rejects. No untrusted scripts run — only our
+  //   trusted inline code (postMessage, controls).
   const baseCsp = [
+    mediaType === "svg" ? "sandbox allow-scripts" : "sandbox allow-scripts allow-same-origin",
     "default-src 'none'",
     "script-src 'unsafe-inline'",
     "style-src 'unsafe-inline'",
     "connect-src 'none'",
     "frame-src 'none'",
     "object-src 'none'",
+    "base-uri 'none'",
   ];
 
   let csp: string;
@@ -880,7 +916,11 @@ async function handleMediaFrame(req: Request, ctx: RouteContext): Promise<Respon
   }
 
   return new Response(html, {
-    headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": csp },
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": csp,
+      "X-Content-Type-Options": "nosniff",
+    },
   });
 }
 
@@ -1022,8 +1062,15 @@ async function handleDiscard(req: Request, ctx: RouteContext): Promise<Response>
   const body = await parseBody(req);
   const resolved = resolveProjectFromBody(body, ctx);
   if (resolved instanceof Response) return resolved;
-  const files = requireStringArray(body, "files");
   await git.validateWorktreePath(resolved.wtPath, resolved.cwd);
+  // The Files panel sends absolute paths; git gets them relative to the worktree.
+  const files: string[] = [];
+  for (const file of requireStringArray(body, "files")) {
+    const relPath = normalizeWorktreeRelativePath(file, resolved.wtPath);
+    if (relPath instanceof Response) return relPath;
+    if (!relPath) return error("Invalid path", 400);
+    files.push(relPath);
+  }
   await git.discardChanges(resolved.wtPath, files);
   return json({ success: true });
 }
@@ -1277,7 +1324,7 @@ async function handleListRepoTrust(): Promise<Response> {
   const worktrees = await Promise.all(
     projects.map(async (project) => {
       // A project whose folder is gone has nothing to answer through; its stored answer is still
-      // listed. A bare root's identity is not its worktrees', so it answers through those.
+      // listed. A bare root is not a worktree the trust route accepts, so it answers through those.
       if (!existsSync(project.path)) return [];
       if (!project.isBare) return [project.path];
       try {
@@ -3401,6 +3448,24 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
     if (!isHttpUrl(body.url)) {
       return error("Invalid URL — only http and https URLs are supported", 400);
     }
+    if (body.incognito !== undefined && body.incognito !== true) {
+      return error("incognito must be true", 400);
+    }
+
+    // An incognito tab opens in the window in use only, never in the other windows showing the
+    // worktree, and never waits in the inbox, which is saved on disk: its URL stays in memory.
+    if (body.incognito === true) {
+      const wtPath = body.wtPath === undefined ? null : await namedWorktree(ctx, body.wtPath);
+      if (body.wtPath !== undefined && !wtPath) return error("No project found for worktree", 404);
+      const message: IncognitoUrlMessage = {
+        type: "open_url",
+        wtPath,
+        data: { url: body.url, incognito: true, ...placed },
+      };
+      if (ctx.sendToActiveWindow(windowId, message)) return json({ ok: true });
+      // 409, not 503: waiting for a window ends in the inbox, which an incognito tab never enters.
+      return queue ? error(`${NO_WINDOW} to open an incognito tab in`, 409) : error(NO_WINDOW, 503);
+    }
 
     // A link opened with Loxel as the browser names no worktree: the window in use opens it in the
     // worktree it shows, or in Home.
@@ -3471,6 +3536,68 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
     return json({ ok: true, ...reply });
   }
   return queue ? error(NO_WINDOW_FOR_FOLDER, 409) : error(NO_WINDOW, 503);
+}
+
+// POST /api/browser-control — `loxel --browser-use`: hand one window a page to open (`url`) or an open
+// tab to find (`tab`) and ask the user about. Never kept in the open inbox: it needs an answer now.
+async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Promise<Response> {
+  const parsed = browserControlRequestBodySchema.safeParse(await parseBody(req));
+  if (!parsed.success) {
+    return error(parsed.error.issues[0]?.message ?? "Invalid browser control request", 400);
+  }
+  const body = parsed.data;
+  const { url, tab, wtPath: rawWtPath, windowId, focus, incognito, terminalId } = body;
+  let placement: PanelPlacement | undefined;
+  try {
+    placement = await canonicalPlacement(parsePanelPlacement(body.placement));
+  } catch (err) {
+    return error(err instanceof Error ? err.message : "Invalid placement", 400);
+  }
+  const wtPath = rawWtPath === undefined ? null : await namedWorktree(ctx, rawWtPath);
+  if (rawWtPath !== undefined && !wtPath) return error("No project found for worktree", 404);
+
+  const requestId = ctx.browserControl.create(terminalId ? { terminalId } : {});
+  if (!requestId) return error("Too many browser control requests are waiting in Loxel", 429);
+  const data: BrowserControlRequestData = {
+    requestId,
+    wtPath,
+    ...(url === undefined ? {} : { url }),
+    ...(tab === undefined ? {} : { tab }),
+    ...(incognito === true ? { incognito } : {}),
+    ...(terminalId ? { terminalId } : {}),
+    ...(placement ? { placement } : {}),
+    ...(focus === false ? { focus } : {}),
+  };
+  const message: WsMessage = { type: "browser_control_request", data };
+  const inUse = windowId ?? null;
+  // One window asks: the one in use among those showing the worktree, else the one in use. An
+  // incognito tab opens in the window in use only, as `POST /api/open` opens one.
+  const sent =
+    (wtPath !== null &&
+      incognito !== true &&
+      ctx.sendToWorktreeWindows(wtPath, inUse, null, message)) ||
+    ctx.sendToActiveWindow(inUse, message);
+  if (sent) return json({ requestId }, 202);
+  ctx.browserControl.discard(requestId);
+  return error(NO_WINDOW, 503);
+}
+
+// GET /api/browser-control/:id — whether the user answered a `loxel --browser-use` request yet
+function handleBrowserControlStatus(ctx: RouteContext, requestId: string): Response {
+  const status = ctx.browserControl.status(requestId);
+  if (!status) return error("No such browser control request; Loxel may have restarted", 404);
+  return json(status);
+}
+
+// POST /api/browser-control/answer — how a request ended, from the window that asked
+async function handleBrowserControlAnswer(req: Request, ctx: RouteContext): Promise<Response> {
+  const parsed = browserControlAnswerSchema.safeParse(await parseBody(req));
+  if (!parsed.success) return error("Invalid browser control answer", 400);
+  const { requestId, result } = parsed.data;
+  if (!ctx.browserControl.answer(requestId, result)) {
+    return error("This request was already answered, or has expired", 404);
+  }
+  return json({ ok: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -3928,6 +4055,8 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/schemas/consent": handleSchemaConsent,
     "/api/schemas/never-fetch": handleSchemaNeverFetch,
     "/api/open": handleOpen,
+    "/api/browser-control": handleBrowserControlRequest,
+    "/api/browser-control/answer": handleBrowserControlAnswer,
     "/api/agent-terminals/answer": handleAgentTerminalAnswer,
     "/api/agent-terminals/clear-always": handleClearAgentTerminalWorktrees,
     "/api/external-folders/add": handleExternalFolderAdd,
@@ -3956,6 +4085,12 @@ export async function handleRequest(req: Request, ctx: RouteContext): Promise<Re
       const message = err instanceof Error ? err.message : "Unknown error";
       return error(message, 500);
     }
+  }
+
+  // Dynamic route: /api/browser-control/:id (a `loxel --browser-use` request's answer, if any)
+  const browserControlMatch = pathname.match(/^\/api\/browser-control\/([^/]+)$/);
+  if (browserControlMatch?.[1] && method === "GET") {
+    return handleBrowserControlStatus(ctx, browserControlMatch[1]);
   }
 
   // Dynamic route: /api/projects/:id/delete (delete project from disk)

@@ -2,7 +2,7 @@ import { type ChildProcess, type StdioOptions, spawn } from "node:child_process"
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Writable } from "node:stream";
+import { Duplex, type Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import {
@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   dialog,
   powerMonitor,
+  type Session,
   session,
   shell,
   type WebFrameMain,
@@ -25,22 +26,25 @@ import {
 } from "../lib/quit-terminals";
 import {
   APP_ORIGIN,
-  APP_SESSION_SECRET,
+  APP_URL,
   SERVER_PORT,
   SERVER_URL,
   serverAuthorization,
   authorizeWindowRequests,
+  followServerChannel,
   serverFetch,
+  serverHasListened,
   setServerStartedByHand,
+  whenServerListening,
 } from "./app-server";
 import { getDek, initDek } from "./dek";
 import {
   DEMO_INSTANCE,
   DEMO_WINDOW_SIZE,
-  DEV_RENDERER_URL,
   IS_DEMO,
   IS_DEMO_HIDDEN,
   IS_DEV,
+  LAUNCH_ENV,
 } from "./env";
 
 /**
@@ -73,6 +77,7 @@ const SERVER_STABLE_UPTIME_MS = 60_000;
 let metaKeyHeld = false;
 
 import type { PromoteLayoutBody } from "../api/layout-promote-model";
+import { newSessionSecret } from "../app-session";
 import { type OpenRequest, requestOpen } from "../open-request";
 import {
   PARENT_CHANNEL_FD,
@@ -82,6 +87,7 @@ import {
 } from "../parent-channel-protocol";
 import { persistedWhenQuitting } from "../server/persisted-settings";
 import { isHttpUrl } from "../url-utils";
+import { guardAppNavigation } from "./app-navigation";
 import {
   installAppUpdater,
   isInstallingUpdate,
@@ -90,10 +96,12 @@ import {
 } from "./app-updater";
 import { appWindowList, isAppWindow, onAppWindowMessage, registerAppWindow } from "./app-windows";
 import { installClientCertificatePicker } from "./browser-client-certificates";
+import { installBrowserControl } from "./browser-control";
 import { installBrowserDownloads } from "./browser-downloads";
 import { requestExternalApp } from "./browser-external-apps";
 import { installBrowserFavicons } from "./browser-favicons";
-import { installLocalNetworkAccess } from "./browser-local-network";
+import { requestFileAccess } from "./browser-file-access";
+import { installLocalNetworkAccess, localNetworkPermitted } from "./browser-local-network";
 import {
   checkMediaPermission,
   installBrowserMedia,
@@ -102,7 +110,7 @@ import {
 } from "./browser-media";
 import { installBrowserNotifications, trackWebviewNotifications } from "./browser-notifications";
 import { installBrowserPageLifecycle } from "./browser-page-lifecycle";
-import { BROWSER_PARTITION } from "./browser-partition";
+import { BROWSER_PARTITION, isIncognitoSession } from "./browser-partition";
 import { installBrowserPermissions } from "./browser-permissions";
 import { installSiteAccess, trackWebviewSiteAccess } from "./browser-site-access";
 import { installDefaultBrowser } from "./default-browser";
@@ -112,6 +120,11 @@ import {
   noteWindowFocused,
   trackWebviewExclusiveAccess,
 } from "./exclusive-access";
+import {
+  currentIncognitoSession,
+  incognitoPartition,
+  installIncognitoSessions,
+} from "./incognito-session";
 import {
   APP_QUIT_ENDING_TERMINALS,
   APP_QUIT_KEEPING_TERMINALS,
@@ -160,6 +173,15 @@ function openInBrowserTab(url: string): void {
   BrowserWindow.getFocusedWindow()?.webContents.send(OPEN_IN_BROWSER_TAB, url);
 }
 
+/** Open a web link outside Loxel's windows: the system browser, or a browser panel with Cmd held. */
+function openLinkOutside(url: string): void {
+  if (metaKeyHeld) {
+    openInBrowserTab(url);
+  } else {
+    void shell.openExternal(url);
+  }
+}
+
 const VersionSchema = z.object({
   appOwned: z.boolean().optional(),
   shuttingDown: z.boolean().optional(),
@@ -192,10 +214,11 @@ function serverStdio(): StdioOptions {
   return ["pipe", "pipe", "pipe", "pipe"];
 }
 
-function startServer(): void {
+/** Start the server; resolves once it says it is listening (see `followServerChannel`). */
+function startServer(): Promise<void> {
   serverStartedAt = Date.now();
   // The server exits on its own if this process dies without stopping it.
-  const env = { ...process.env, LOXEL_PARENT_PID: String(process.pid) };
+  const env = { ...LAUNCH_ENV, LOXEL_PARENT_PID: String(process.pid) };
   const child = IS_DEV
     ? // In dev, spawn bun running the server source directly
       spawn("bun", ["run", "src/server/index.ts"], {
@@ -216,7 +239,7 @@ function startServer(): void {
         });
   const { stdin, stdout, stderr } = child;
   const channel = child.stdio[PARENT_CHANNEL_FD];
-  if (!stdin || !stdout || !stderr || !(channel instanceof Writable)) {
+  if (!stdin || !stdout || !stderr || !(channel instanceof Duplex)) {
     child.kill();
     throw new Error("The server was started without its pipes");
   }
@@ -224,14 +247,16 @@ function startServer(): void {
   serverChannel = channel;
   setServerStartedByHand(false);
   channel.on("error", () => {});
+  // Each server its own secret, so one that reached anything else on the port is never accepted.
+  const secret = newSessionSecret();
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", resolve);
+  });
+  const listening = followServerChannel(channel, secret, exited);
   // First on the channel: the server serves nothing over TCP until it has the secret.
   // The open windows too: a server restarting after a crash keeps their layout session rows.
   channel.write(
-    encodeParentMessage({
-      type: "session",
-      secret: APP_SESSION_SECRET,
-      windowIds: layoutWindows.openWindowIds(),
-    }),
+    encodeParentMessage({ type: "session", secret, windowIds: layoutWindows.openWindowIds() }),
   );
   // A binary that cannot be run (missing, not executable) fails here, after the spawn returned.
   child.on("error", (err) => {
@@ -257,8 +282,9 @@ function startServer(): void {
     if (serverProcess !== child) return;
     serverProcess = null;
     serverChannel = null;
-    if (!stoppingServer) scheduleServerRestart();
+    if (!stoppingServer && serverHasListened()) scheduleServerRestart();
   });
+  return listening;
 }
 
 /**
@@ -287,7 +313,7 @@ function scheduleServerRestart(): void {
   serverRestartTimer = setTimeout(() => {
     serverRestartTimer = null;
     if (stoppingServer || serverProcess) return;
-    startServer();
+    void startServer();
   }, delayMs);
 }
 
@@ -297,28 +323,6 @@ function cancelServerRestart(): boolean {
   clearTimeout(serverRestartTimer);
   serverRestartTimer = null;
   return true;
-}
-
-function waitForServer(url: string, timeoutMs = 10_000): Promise<void> {
-  const start = Date.now();
-  return new Promise((resolve, reject) => {
-    function check() {
-      fetch(url)
-        .then((res) => {
-          if (res.ok || res.status === 404) resolve();
-          else retry();
-        })
-        .catch(retry);
-    }
-    function retry() {
-      if (Date.now() - start > timeoutMs) {
-        reject(new Error(`Server did not start within ${timeoutMs}ms`));
-        return;
-      }
-      setTimeout(check, 100);
-    }
-    check();
-  });
 }
 
 function isLocal(url: string): boolean {
@@ -449,64 +453,7 @@ async function createWindow(): Promise<BrowserWindow> {
     win.webContents.send(WINDOW_FULL_SCREEN_CHANGE, false);
   });
 
-  const loadUrl = DEV_RENDERER_URL ?? SERVER_URL;
-  win.loadURL(loadUrl);
-
-  // Intercept external link clicks at the document level. Chromium 134+ blocks
-  // <a target="_blank" rel="noopener"> before setWindowOpenHandler fires when the
-  // opener can't be cleared ("Opening link blocked as opener could not be cleared").
-  // Converting clicks into same-window navigations routes them through will-navigate
-  // which opens them in the system browser.
-  win.webContents.on("dom-ready", () => {
-    win.webContents.executeJavaScript(`
-      if (!window.__externalLinkHandlerInstalled) {
-        window.__externalLinkHandlerInstalled = true;
-        document.addEventListener('click', (e) => {
-          const link = e.target.closest('a[href]');
-          if (!link) return;
-          try {
-            const url = new URL(link.href, window.location.href);
-            if (url.origin !== window.location.origin) {
-              e.preventDefault();
-              e.stopPropagation();
-              window.location.assign(url.href);
-            }
-          } catch { /* best-effort cleanup */ }
-        }, true);
-      }
-    `);
-  });
-
-  // Open external URLs in system browser (or browser panel tab when Cmd is held).
-  // Allow local URLs as new Electron windows.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isLocal(url)) {
-      return { action: "allow" };
-    }
-    if (isHttpUrl(url)) {
-      if (metaKeyHeld) {
-        openInBrowserTab(url);
-      } else {
-        shell.openExternal(url);
-      }
-    }
-    return { action: "deny" };
-  });
-
-  // Prevent the window from navigating away — open external URLs in the browser instead.
-  // When Cmd is held, open in a browser panel tab instead of the system browser.
-  win.webContents.on("will-navigate", (event, url) => {
-    if (!isLocal(url)) {
-      event.preventDefault();
-      if (isHttpUrl(url)) {
-        if (metaKeyHeld) {
-          openInBrowserTab(url);
-        } else {
-          shell.openExternal(url);
-        }
-      }
-    }
-  });
+  win.loadURL(APP_URL);
 
   return win;
 }
@@ -535,7 +482,7 @@ function stopServer(terminals: ShutdownTerminals): void {
  */
 function startServerToStop(): void {
   try {
-    startServer();
+    void startServer();
   } catch (err) {
     console.error("[electron] Could not start a server to carry the quit to the terminals:", err);
   }
@@ -725,7 +672,8 @@ function buildAppMenu(): void {
       submenu: [
         {
           label: "New Window",
-          accelerator: "CmdOrCtrl+Shift+N",
+          // ⇧⌘N is New Incognito Tab, in the renderer: macOS menus take their keys before the page.
+          accelerator: "Alt+CmdOrCtrl+N",
           click: () => {
             openNewWindow();
           },
@@ -829,25 +777,26 @@ app.on("web-contents-created", (_, contents) => {
     // popups child windows. Each webview gets its own webContents, so mainWindow's handler
     // doesn't cover them.
     handleWebviewWindowOpens(contents);
+  } else if (contents.getType() === "window" && contents.session === session.defaultSession) {
+    // Loxel's windows, and any other window of their session, stay on the app's page. DevTools
+    // (type "remote") keeps the deny-all handler below.
+    guardAppNavigation(contents, APP_URL, {
+      openAppWindow: openNewWindow,
+      openOutside: openLinkOutside,
+    });
   } else {
     // Never let other web contents create windows: open their links in the system browser
-    // (or a browser panel tab when Cmd is held). createWindow replaces this for app windows, and
-    // webview-new-tabs.ts for browser panel popups.
+    // (or a browser panel tab when Cmd is held). webview-new-tabs.ts replaces this for browser
+    // panel popups.
     contents.setWindowOpenHandler(({ url }) => {
-      if (!isLocal(url) && isHttpUrl(url)) {
-        if (metaKeyHeld) {
-          openInBrowserTab(url);
-        } else {
-          shell.openExternal(url);
-        }
-      }
+      if (!isLocal(url) && isHttpUrl(url)) openLinkOutside(url);
       return { action: "deny" };
     });
   }
 
   // Lock down every webview's preferences, whatever its element asks for.
   contents.on("will-attach-webview", (event, webPreferences, params) => {
-    if (!secureWebviewAttach(webPreferences, params)) event.preventDefault();
+    if (!secureWebviewAttach(webPreferences, params, incognitoPartition)) event.preventDefault();
   });
 });
 
@@ -857,12 +806,13 @@ app.on("web-contents-created", (_, contents) => {
 let serverStarting: Promise<void> | null = null;
 
 /**
- * Start the app's server and wait until it answers, or join the start already in flight. A server
- * already answering on the port that an app started is one a previous run left shutting down (in
- * dev, also the one an Electron that just restarted on a main-process rebuild leaves behind), so
- * launch waits for it to go. Any other server on the port was not started by an app: in dev, a dev
- * server started by hand (`pnpm run dev:server`), which the app uses instead; in production, one
- * from an earlier version or started by hand, which can stay up for minutes, so launch fails.
+ * Start the app's server and wait until it says it is listening, or join the start already in
+ * flight. A server already answering on the port that an app started is one a previous run left
+ * shutting down (in dev, also the one an Electron that just restarted on a main-process rebuild
+ * leaves behind), so launch waits for it to go. Any other server on the port was not started by an
+ * app: in dev, a dev server started by hand (`pnpm run dev:server`), which the app uses instead; in
+ * production, one from an earlier version or started by hand, which can stay up for minutes, so
+ * launch fails.
  */
 function startAppServer(): Promise<void> {
   serverStarting ??= (async () => {
@@ -878,8 +828,7 @@ function startAppServer(): Promise<void> {
       );
     }
     if (running) await waitForServerToStop();
-    startServer();
-    await waitForServer(SERVER_URL);
+    await startServer();
   })().finally(() => {
     serverStarting = null;
   });
@@ -920,6 +869,7 @@ installNativeTheme();
 installBrowserNotifications();
 installBrowserMedia();
 installSiteAccess();
+installBrowserControl();
 installPointerLockReports();
 
 // Sync so the first render is right: a window can open straight into a fullscreen space.
@@ -952,16 +902,17 @@ app.on("new-window-for-tab", () => {
 });
 
 /**
- * Wait until the server answers. One restarting after a crash is waited for; in dev, a dev server
- * started by hand that has since shut down (it does when idle) is replaced by one this app starts.
+ * Wait until the server is listening. One restarting after a crash is waited for; in dev, a dev
+ * server started by hand is used while it runs, and once it has shut down (it does when idle) is
+ * replaced by one this app starts.
  */
 async function serverReady(): Promise<void> {
   if (serverStarting) {
     await serverStarting;
     return;
   }
-  if (serverProcess || serverRestartTimer || (await isServerRunning())) {
-    await waitForServer(SERVER_URL);
+  if (serverProcess || serverRestartTimer) {
+    await whenServerListening();
     return;
   }
   await startAppServer();
@@ -1109,6 +1060,25 @@ if (IS_DEMO)
     "userData",
     `${app.getPath("userData")} Demo${DEMO_INSTANCE ? ` ${DEMO_INSTANCE}` : ""}`,
   );
+// Chromium's Local Network Access checks, which only the patched Electron lets an app turn on
+// (PATCHED_ELECTRON.md): a public page's request to this machine or the local network then also
+// waits on the browser session's permission check (browser-local-network.ts). Read when the main
+// script has run, so it must be set before then.
+app.commandLine.appendSwitch(
+  "enable-features",
+  [app.commandLine.getSwitchValue("enable-features"), "LocalNetworkAccessChecks"]
+    .filter(Boolean)
+    .join(","),
+);
+// Browser control's scoped endpoint is the only DevTools protocol access to the browser profile
+// (docs/BROWSER_CONTROL_SPEC.md#threat-model). Chromium's own debugging switches would hand any
+// local process every page, cookie and Loxel window, so the installed app refuses them. Checked
+// while the main script runs, before Chromium opens the port.
+const DEBUGGING_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe"];
+if (app.isPackaged && DEBUGGING_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
+  console.error("Loxel does not start with remote debugging. Use `loxel --browser-use` instead.");
+  process.exit(1);
+}
 // A hidden demo is a background app: no Dock icon, no menu bar, never activated.
 if (IS_DEMO_HIDDEN) app.setActivationPolicy("accessory");
 const isPrimaryInstance = !app.isPackaged || app.requestSingleInstanceLock();
@@ -1168,23 +1138,36 @@ app.whenReady().then(async () => {
     });
     if (passkeysEnabled) console.log("[electron] Passkeys enabled for browser panels");
     const browserSession = session.fromPartition(BROWSER_PARTITION);
-    installAccountChooser(browserSession, promptForAccount);
-    installHybridQrCode(browserSession, browserPanelFrame);
     // Installed fonts are for Loxel's own window (the font pickers); browser panels never get
     // them, nor any permission outside their short allowlist.
     session.defaultSession.setPermissionCheckHandler(localFontsCheckHandler(isLocal));
-    installBrowserPermissions(
-      browserSession,
-      {
-        media: { check: checkMediaPermission, request: requestMediaPermission },
-        openExternal: requestExternalApp,
-      },
-      noteExclusiveAccessGrant,
+    const handleDownloads = installBrowserDownloads();
+    // What every browser session gets: the browser partition's now, each incognito one's when an
+    // incognito tab first needs it.
+    const setUpBrowserSession = (pages: Session) => {
+      installAccountChooser(pages, promptForAccount);
+      installHybridQrCode(pages, browserPanelFrame);
+      installBrowserPermissions(
+        pages,
+        {
+          media: { check: checkMediaPermission, request: requestMediaPermission },
+          openExternal: requestExternalApp,
+          fileSystem: requestFileAccess,
+          localNetwork: (contents, requestingOrigin, embeddingOrigin) =>
+            localNetworkPermitted(pages, contents, requestingOrigin, embeddingOrigin),
+        },
+        noteExclusiveAccessGrant,
+      );
+      installLocalNetworkAccess(pages);
+      handleDownloads(pages);
+    };
+    setUpBrowserSession(browserSession);
+    installIncognitoSessions(setUpBrowserSession);
+    installBrowserFavicons((incognito) => (incognito ? currentIncognitoSession() : browserSession));
+    installClientCertificatePicker(
+      (pages) => pages === browserSession || isIncognitoSession(pages),
     );
-    installBrowserFavicons(browserSession);
-    installLocalNetworkAccess(browserSession);
-    installBrowserDownloads(browserSession);
-    installClientCertificatePicker(browserSession);
+    // Not for incognito sessions, whose pages get no notifications.
     installServiceWorkerNotifications(browserSession);
 
     buildAppMenu();

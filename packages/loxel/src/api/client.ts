@@ -3,6 +3,7 @@ import type { SchemaFileMatch } from "@/lib/schema-glob";
 import type { OpenRequest, OpenResult } from "@/open-request";
 
 import type { AgentTerminalAnswer } from "./agent-terminal-model";
+import type { BrowserControlAnswer } from "./browser-control-model";
 import type { TypeScriptDiagnostic } from "./diagnostics-model";
 import type { DiffInfo } from "./diff-model";
 import type { EditorConfigResponse } from "./editorconfig-model";
@@ -123,7 +124,7 @@ function buildLogParams(options?: LogQueryOptions): string {
   const params = new URLSearchParams();
   if (options?.limit) params.set("limit", String(options.limit));
   if (options?.all) params.set("all", "true");
-  if (options?.branches?.length) params.set("branches", options.branches.join(","));
+  if (options?.branches?.length) params.set("branches", JSON.stringify(options.branches));
   if (options?.since) params.set("since", options.since);
   const query = params.toString();
   return query ? `?${query}` : "";
@@ -211,7 +212,7 @@ export async function getRefs(wt: WorktreeRef) {
 
 export async function getFileLines(
   wt: WorktreeRef,
-  options: { path: string; startLine: number; endLine: number; ref?: string },
+  options: { path: string; startLine: number; endLine: number; ref?: string; worktree?: string },
 ) {
   const params = new URLSearchParams();
   params.set("wt", wt.path);
@@ -219,6 +220,7 @@ export async function getFileLines(
   params.set("startLine", String(options.startLine));
   params.set("endLine", String(options.endLine));
   if (options.ref) params.set("ref", options.ref);
+  if (options.worktree) params.set("worktree", options.worktree);
 
   return on(wt).fetchJson<{ lines: string[] }>(`/file-lines?${params.toString()}`);
 }
@@ -771,6 +773,19 @@ export async function answerAgentTerminal(
 /** Ask again in every worktree where the user chose "Always in this worktree". */
 export async function clearAgentTerminalWorktrees(server: ServerId): Promise<void> {
   await connectionOf(server).fetchJson("/agent-terminals/clear-always", { method: "POST" });
+}
+
+// --- Browser control API ---
+
+/** Tell `server` how its `loxel --browser-use` request ended, for the CLI waiting on it. */
+export async function answerBrowserControl(
+  server: ServerId,
+  answer: BrowserControlAnswer,
+): Promise<void> {
+  await connectionOf(server).fetchJson("/browser-control/answer", {
+    method: "POST",
+    body: JSON.stringify(answer),
+  });
 }
 
 // --- Worktree API ---

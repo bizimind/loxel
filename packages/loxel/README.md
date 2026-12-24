@@ -17,7 +17,7 @@ The user documentation lives in the site package ([`packages/site/src/content/do
 - **Projects and worktrees** — manage several repositories and their worktrees (bare or regular repos, managed by `wt` under `.worktrees/`) from one window and switch between them instantly. Each project + worktree combination keeps its own panel layout, and dirty status is visible across all worktrees of a repo. See [Worktrees & Tasks](../site/src/content/docs/worktrees-and-tasks.md).
 - **Panels** — a Dockview layout with center panels (editors, diffs, markdown, Excalidraw, terminals, browser) and dockable tool panels in the left, right and bottom zones (project files, changes, comments, git graph, logs). Everything is reachable from the keyboard and remappable. See [Panel Layout](../site/src/content/docs/panel-layout.md) and [Keyboard Shortcuts](../site/src/content/docs/reference-keybindings.md).
 - **Terminals** — xterm.js terminals for CLI agents (Claude Code, Codex, etc.) and everyday commands. Sessions survive project and worktree switches, Loxel restarts and updates, and `loxel terminal` opens a terminal panel and runs a command in it. See [Terminals](../site/src/content/docs/terminals.md).
-- **Browser panels** — web pages in `<webview>` tabs, in tasks and in Home (the layout shown with no worktree), with bookmarks, a right-click menu, find in page, page dialogs (`alert`/`confirm`/`prompt`) shown in the panel, and passkeys on macOS, with Touch ID or from your phone by QR code.
+- **Browser panels** — web pages in `<webview>` tabs, in tasks and in Home (the layout shown with no worktree), with bookmarks, a right-click menu, find in page, page dialogs (`alert`/`confirm`/`prompt`) shown in the panel, passkeys on macOS, with Touch ID or from your phone by QR code, and tabs a terminal's CDP tool (Playwright, Puppeteer) controls with the user's approval (`loxel --browser-use`). See [Browser](../site/src/content/docs/browser.md).
 - **Editor and file explorer** — Monaco with Quick Open, Go to Symbol across the language servers, find in files, command palette, autosave, format on save with auto-detected project formatters, and conflict detection when files change on disk. Folders and files outside every project open in the file tree's Others section. See [Editor](../site/src/content/docs/editor.md).
 - **Language intelligence** — TypeScript 7 (`tsc --lsp`) per worktree for TypeScript and JavaScript, with a project's ESLint, oxlint or Biome next to it, and a shared, always-running YAML server, plus lazily started servers for other languages (Python with basedpyright, Ruff and mypy, its environment detected per worktree or chosen in an interpreter picker; Go with gopls and golangci-lint; Rust through the user's rust-analyzer; C and C++ with clangd; Java with Eclipse JDT LS on the user's JDK; C# through the user's csharp-ls; Kotlin lint diagnostics from detekt and ktlint; TOML, Docker, Terraform, Astro, XML), proxied to Monaco over WebSockets. Servers run a repository's own code only once the user trusts the repository. See [Language Intelligence](../site/src/content/docs/language-intelligence.md); to add a language, follow the [add-language-server skill](../../.agents/skills/add-language-server/SKILL.md).
 - **Diff viewer** — side-by-side (JetBrains-style synchronized scrolling), split and unified Monaco diffs with intra-line highlights, for git changes and for comparing any two files with both sides editable. See [Diff Viewer](../site/src/content/docs/diff-viewer.md).
@@ -63,9 +63,9 @@ pnpm run e2e              # Playwright tests against an isolated server
 pnpm run typecheck
 ```
 
-Dev mode (`LOXEL_DEV=1`, set by the dev scripts) uses its own state directory and port and shows a red "DEV" badge in the top bar. The server's `/api` and `/ws` take only requests that carry its session secret: a server you start yourself writes it to `<stateDir>/run/session-token`, which the Vite dev proxy adds to what it forwards, so open the app through Vite (port 5173), not the server's port; a script that calls the server sends it as `Authorization: Bearer <secret>`. The server takes an optional repo path to register as a project: `bun src/server/index.ts /path/to/repo`.
+Dev mode (`LOXEL_DEV=1`, set by the dev scripts) uses its own state directory and port and shows a red "DEV" badge in the top bar. The server's `/api` and `/ws` take only requests that carry its session secret: a server you start yourself writes it to `<stateDir>/run/session-token`. Open the app through Vite with the "Open Loxel" link it prints at startup (port 5173, not the server's port): the link lets that browser in, and the Vite dev proxy then adds the secret to what that browser sends, and nothing to anyone else's requests. A script that calls the server, directly or through Vite, sends the secret itself as `Authorization: Bearer <secret>`. The server takes an optional repo path to register as a project: `bun src/server/index.ts /path/to/repo`.
 
-To run a second web dev instance beside one already on the default ports (for example from another worktree), give it its own ports and state directory: `LOXEL_SERVE_PORT=7444 LOXEL_VITE_PORT=5183 LOXEL_STATE_DIR=~/.local/state/loxel/loxel-dev-2 pnpm run dev`, then open `http://127.0.0.1:5183`.
+To run a second web dev instance beside one already on the default ports (for example from another worktree), give it its own ports and state directory: `LOXEL_SERVE_PORT=7444 LOXEL_VITE_PORT=5183 LOXEL_STATE_DIR=~/.local/state/loxel/loxel-dev-2 pnpm run dev`, then open the link it prints on port 5183.
 
 Demo mode (`LOXEL_DEMO=1`, set by the demo scripts) runs beside the installed app with its own port, state and data directories, and shows no badge; it stages the site's screenshots from generated demo projects. See [scripts/demo/shots.md](scripts/demo/shots.md) for the shot list and [docs/ELECTRON.md](docs/ELECTRON.md#demo-mode) for how it differs from dev mode.
 
@@ -82,7 +82,7 @@ Demo mode (`LOXEL_DEMO=1`, set by the demo scripts) runs beside the installed ap
 | `LOXEL_VITE_PORT`     | Vite dev server port (default 5173), also the origin a dev server admits                                          |
 | `LOXEL_STATIC_DIR`    | Directory of the built renderer the server serves (from source: `dist/`; compiled: `renderer/` beside the binary) |
 
-Shells opened in a Loxel terminal inherit the app's `LOXEL_STATIC_DIR`, which points at the renderer inside the installed app. When testing a local build from such a shell, set `LOXEL_STATIC_DIR=$PWD/dist`, and use `LOXEL_STATE_DIR` and `LOXEL_SERVE_PORT` to keep a throwaway instance away from your real state. Variables Loxel injects into its terminals (`LOXEL_SOCKET`, `LOXEL_WORKTREE`, `LOXEL_WINDOW_ID`) are documented on the site's [Environment Variables & Settings](../site/src/content/docs/reference-env-files-cli-settings.md) page.
+These variables are for running Loxel from source and in tests. The installed app ignores them, and shells opened in a Loxel terminal do not inherit the ones the app or server was started with, so a dev server, demo or test started in one runs as it would anywhere else: when testing a local build there, use `LOXEL_STATE_DIR` and `LOXEL_SERVE_PORT` to keep a throwaway instance away from your real state. Variables Loxel injects into its terminals (`LOXEL_SOCKET`, `LOXEL_WORKTREE`, `LOXEL_WINDOW_ID`) are documented on the site's [Environment Variables & Settings](../site/src/content/docs/reference-env-files-cli-settings.md) page.
 
 ### Releases
 
@@ -90,7 +90,7 @@ Shells opened in a Loxel terminal inherit the app's `LOXEL_STATIC_DIR`, which po
 
 ## Data storage
 
-Server-side state lives under `~/.local/state/loxel/loxel/` (production) or `~/.local/state/loxel/loxel-dev/` (dev mode):
+Server-side state lives under `~/.local/state/loxel/loxel/` (production) or `~/.local/state/loxel/loxel-dev/` (dev mode), each readable only by your account:
 
 - `stores.db` — UI state and panel layouts per project + worktree, settings, and other client stores (SQLite)
 - `projects.db` — registered projects
@@ -113,7 +113,7 @@ Architecture, conventions and design rationale for contributors. Start with [doc
 - [docs/STATE_AND_STORAGE.md](docs/STATE_AND_STORAGE.md) — zustand stores and their scopes, server-side persistence into SQLite, settings, secrets, the state directory
 - [docs/WATCHERS.md](docs/WATCHERS.md) — filesystem and git watchers, their ownership, the status refresh pipeline and the tests that lock it
 - [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md) — macOS code signing and the provisioning profile behind passkeys
-- [docs/PATCHED_ELECTRON.md](docs/PATCHED_ELECTRON.md) — the patched Electron releases ship with: its patches, building and uploading it, and keeping it current
+- [docs/PATCHED_ELECTRON.md](docs/PATCHED_ELECTRON.md) — the patched Electron releases ship with: its patches and their docs, building, testing and uploading it, and keeping it current
 
 **Workspace**
 
@@ -129,6 +129,7 @@ Architecture, conventions and design rationale for contributors. Start with [doc
 - [docs/THEMES.md](docs/THEMES.md) — color themes: the model and its storage, the UI token stylesheet, terminal colors, syntax colors in Monaco and Shiki, theme.json, ANSI colors from other terminals' scheme files
 - [docs/TERMINALS.md](docs/TERMINALS.md) — terminal sessions and their emulator in the terminal host, with attach, snapshot and resume, several windows on one session, login-shell environment capture, toolchain environments (Python activation), the terminal WebSocket protocol, xterm.js client and its colors, notifications, the `loxel` CLI and the setting that decides whether an agent's `loxel terminal` runs
 - [docs/TERMINAL_HOST.md](docs/TERMINAL_HOST.md) — the terminal host: what owns the sessions versus the server's terminal policy, the `TerminalHost` interface and its events, ordering, the detached `loxel-terminal-host` process, its socket protocol and compatibility, versioning and capabilities, generations, lifetime and grace period, reconnecting, files on disk, the import boundary
+- [docs/BROWSER_CONTROL_SPEC.md](docs/BROWSER_CONTROL_SPEC.md) — browser control: terminals driving approved browser panel tabs with `loxel browser-use <page>` commands (playwright-core in main) or their own CDP clients through page-scoped endpoints, with grants per terminal, page ids, sites, the threat model, the command filter, pausing on another site, approval and indicator UI, the CLI request flow, sharing the debugger with page freezing
 - [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) — review and comment storage, content anchoring and placement, rendering in diffs, export
 - [docs/DIFF_VIEW_SPEC.md](docs/DIFF_VIEW_SPEC.md) — diff views: components shared by git diffs, file comparisons and patches, synchronized scrolling, intra-line highlights, gutter connectors
 - [docs/FILES_TREE.md](docs/FILES_TREE.md) — the shared `FilesTree` component: path identity, expansion, focus, reveal
