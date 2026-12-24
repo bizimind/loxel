@@ -1,6 +1,6 @@
 /**
- * Routes browser panel pages' requests to open a link in another app or to reach the local
- * network, which the Electron main process sends to the window (see
+ * Routes browser panel pages' requests to open a link in another app, to reach the local network,
+ * or to read or write a file, which the Electron main process sends to the window (see
  * `src/electron/browser-site-access.ts`), to the panel whose `<webview>` the page is in, for its
  * permission bar. Also keeps main's copy of the per-site decisions in step with settings.
  */
@@ -74,12 +74,13 @@ function listen(): void {
 /**
  * The site access requests of the webview with this guest webContents id (null until it is
  * ready). `request` is the oldest open one, for the panel's prompt, and `answer` replies to it:
- * Allow and Block are saved for the site.
+ * Allow and Block are saved for the site (file access is never saved), except in an incognito tab
+ * (`incognito`), where main keeps them for the incognito session.
  */
-export function useSiteAccess(webContentsId: number | null): {
-  request: SiteAccessRequest | null;
-  answer: (answer: SitePermissionAnswer) => void;
-} {
+export function useSiteAccess(
+  webContentsId: number | null,
+  incognito: boolean,
+): { request: SiteAccessRequest | null; answer: (answer: SitePermissionAnswer) => void } {
   const { requests, add, remove } = useWebviewRequests<SiteAccessRequest>(webContentsId);
 
   useEffect(() => {
@@ -93,18 +94,18 @@ export function useSiteAccess(webContentsId: number | null): {
     (reply: SitePermissionAnswer) => {
       if (!request) return;
       window.electronAPI?.respondToSiteAccess({ id: request.id, answer: reply });
-      if (reply === "allow" || reply === "block") {
+      if (!incognito && (reply === "allow" || reply === "block")) {
         const { access } = request;
         const store = useSettingsStore.getState();
         if (access.kind === "external-app") {
           store.setExternalAppSite(access.origin, access.scheme, reply);
-        } else {
+        } else if (access.kind === "local-network") {
           store.setLocalNetworkSite(access.origin, reply);
         }
       }
       remove(request.id);
     },
-    [request, remove],
+    [request, remove, incognito],
   );
 
   return { request, answer };

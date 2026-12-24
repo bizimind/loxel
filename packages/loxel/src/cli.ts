@@ -1,6 +1,20 @@
 #!/usr/bin/env bun
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { AgentOrigin } from "./api/agent-terminal-model";
-import { parseOpenArgs, parseTerminalArgs, planOpens } from "./cli-args";
+import type { BrowserControlRequestBody } from "./api/browser-control-model";
+import { requestBrowserControl, sendBrowserCommand } from "./browser-control-request";
+import {
+  BROWSER_USE_USAGE,
+  type BrowserCommandArgs,
+  type BrowserUseArgs,
+  type ControlArgs,
+  parseBrowserUseArgs,
+  parseOpenArgs,
+  parseTerminalArgs,
+  planOpens,
+} from "./cli-args";
 import { codingAgentName, isCodingAgent } from "./coding-agent-env";
 import { SOCKET_URL, findServer, givenServerGone, waitForServer } from "./find-server";
 import { WINDOW_WAIT_MS, requestOpenAll } from "./open-request";
@@ -36,6 +50,113 @@ function launchLoxel({ background = false } = {}): void {
   Bun.spawn(args, { stdout: "ignore", stderr: "ignore" });
 }
 
+/** Prints "waiting for a Loxel window" once, however many waits call it. */
+function windowWaitAnnouncer(): () => void {
+  let announced = false;
+  return () => {
+    if (!announced) process.stderr.write("loxel: waiting for a Loxel window...\n");
+    announced = true;
+  };
+}
+
+/**
+ * Find the server, and bring Loxel to the front or launch it; without focus, only launch it, in
+ * the background. A server a Loxel terminal names belongs to the window the terminal is in, so it
+ * is not focused, and is launched (in the background) only when it is gone for good (#1387).
+ * Resolves to its socket, and whether Loxel was launched or brought to the front.
+ */
+async function reachServer(
+  focus: boolean,
+  onWaiting: () => void,
+): Promise<{ socket: string; launched: boolean }> {
+  const found = await findServer(process.env);
+  const launched = found?.given
+    ? await givenServerGone(found.socket, { onWaiting })
+    : focus || !found;
+  if (launched) launchLoxel({ background: found?.given === true || !focus });
+  const socket = found?.socket ?? (await waitForServer(process.env, { onWaiting }));
+  return { socket, launched };
+}
+
+/**
+ * `loxel --browser-use`: ask for control of a tab, and print the page id once the user allows it.
+ * The worktree is resolved as for a URL open, except that an open tab needs none. The terminal ID
+ * labels the prompt, and control ends with that terminal.
+ */
+async function controlTab(parsed: ControlArgs, focus: boolean): Promise<void> {
+  const isInsideLoxel = process.env.LOXEL === "1";
+  const envWorktree = process.env.LOXEL_WORKTREE;
+  const envWindowId = process.env.LOXEL_WINDOW_ID;
+  let wtPath: string | null = null;
+  if (parsed.worktree) wtPath = await detectWorktree(parsed.worktree);
+  else {
+    try {
+      wtPath = await detectWorktree(process.cwd());
+    } catch (err) {
+      if (isInsideLoxel && envWorktree) wtPath = envWorktree;
+      // A Home terminal's window, or for an open tab the window in use, looks in what it shows.
+      else if (!(isInsideLoxel && envWindowId) && !("tab" in parsed.control)) throw err;
+    }
+  }
+
+  const announceWaiting = windowWaitAnnouncer();
+  const { socket } = await reachServer(focus, announceWaiting);
+  const terminalId = process.env.LOXEL_TERMINAL_ID;
+  const body: BrowserControlRequestBody = {
+    ...parsed.control,
+    ...(wtPath ? { wtPath } : {}),
+    ...(isInsideLoxel && envWindowId ? { windowId: envWindowId } : {}),
+    ...(isInsideLoxel && terminalId ? { terminalId } : {}),
+    ...(parsed.placement ? { placement: parsed.placement } : {}),
+    ...(parsed.incognito ? { incognito: true } : {}),
+    focus,
+  };
+  const result = await requestBrowserControl(SOCKET_URL, body, {
+    unix: socket,
+    onWaiting: announceWaiting,
+    onAsked: () => process.stderr.write("loxel: waiting for you to allow control in Loxel...\n"),
+  });
+  if (result.status !== "allowed") {
+    process.stderr.write(`loxel: ${result.message}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(result.page);
+}
+
+/** `loxel browser-use`: print its usage, or run a command on a controlled page. */
+async function browserUse(parsed: BrowserUseArgs): Promise<void> {
+  if ("help" in parsed) {
+    console.log(BROWSER_USE_USAGE);
+    return;
+  }
+  await browserCommand(parsed);
+}
+
+/** Send a command to the page and print its answer; a screenshot is saved first. */
+async function browserCommand({ page, request, file }: BrowserCommandArgs): Promise<void> {
+  const result = await sendBrowserCommand(page, request);
+  if (result.status === "ended") {
+    process.stderr.write(
+      `loxel: page ${page.id} is no longer controlled: ask again with \`loxel --browser-use <url>\`\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  if (result.status === "failed") {
+    process.stderr.write(`loxel: ${result.message}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const { output, png } = result.reply;
+  if (output) console.log(output);
+  if (request.command !== "screenshot") return;
+  if (!png) throw new Error("Loxel sent no image for the screenshot");
+  const path = file ?? join(tmpdir(), `loxel-screenshot-${Date.now()}.png`);
+  await Bun.write(path, Buffer.from(png, "base64"));
+  console.log(path);
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
 
@@ -51,6 +172,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  // `loxel browser-use <page> ...` drives a controlled page.
+  if (args[0] === "browser-use") {
+    await browserUse(parseBrowserUseArgs(args.slice(1), process.cwd()));
+    return;
+  }
+
   // `loxel terminal ...` opens a terminal panel, anything else files, folders and URLs. Parsed first
   // so bad flags fail before any launch.
   const parsed =
@@ -61,6 +188,10 @@ async function main(): Promise<void> {
   // the user away from what they are looking at, while a user's own opens show what they asked for.
   const codingAgent = isCodingAgent(process.env);
   const focus = parsed.focus ?? !codingAgent;
+  if ("control" in parsed) {
+    await controlTab(parsed, focus);
+    return;
+  }
 
   // Check env vars (inside loxel terminal)
   const isInsideLoxel = process.env.LOXEL === "1";
@@ -89,22 +220,8 @@ async function main(): Promise<void> {
     }
   }
 
-  let announced = false;
-  const announceWaiting = () => {
-    if (!announced) process.stderr.write("loxel: waiting for a Loxel window...\n");
-    announced = true;
-  };
-
-  // Find the server, and bring Loxel to the front or launch it; without focus, only launch it, in
-  // the background. A server a Loxel terminal names belongs to the window the terminal is in, so
-  // it is not focused, and is launched (in the background) only when it is gone for good (#1387).
-  const found = await findServer(process.env);
-  const launched = found?.given
-    ? await givenServerGone(found.socket, { onWaiting: announceWaiting })
-    : focus || !found;
-  if (launched) launchLoxel({ background: found?.given === true || !focus });
-  const socket =
-    found?.socket ?? (await waitForServer(process.env, { onWaiting: announceWaiting }));
+  const announceWaiting = windowWaitAnnouncer();
+  const { socket, launched } = await reachServer(focus, announceWaiting);
 
   // The window in use: from a loxel terminal, that terminal's window; otherwise the focused one.
   const windowId = isInsideLoxel && envWindowId ? envWindowId : undefined;
