@@ -6,7 +6,7 @@
 # Install dependencies
 pnpm install
 
-# Install git hooks (runs automatically via prepare script; rerun after a hook changes)
+# Install git hooks into the git directory (runs automatically via prepare script; rerun after a hook changes)
 pnpm run prepare
 ```
 
