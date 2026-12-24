@@ -1,0 +1,3 @@
+# Findings that are not secrets, by gitleaks fingerprint (commit:file:rule:line).
+# A made-up page secret in a unit test, replaced by an obviously fake value in the next commit.
+54a4e9b3103fe43caa8989fe3e48e75c2cf79853:packages/loxel/src/api/browser-page-id.test.ts:generic-api-key:6
