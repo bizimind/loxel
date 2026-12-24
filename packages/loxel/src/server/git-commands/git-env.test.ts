@@ -10,7 +10,7 @@ import { getRepoTrustStatus, setRepoTrusted } from "../repo-trust";
 import { getCommitDiff, getUnstagedDiff, getWorkingTreeDiff } from "./diff";
 import { getFileContent } from "./file-content";
 import { readOnlyGitEnv, worktreeReadEnv } from "./git-env";
-import { ContentAwaitsTrustError, type GitCommandError, runGit } from "./run-git";
+import { ContentAwaitsTrustError, GitCommandError, runGit } from "./run-git";
 import { getStatus } from "./status";
 import { commit, createRepo, writeFile } from "./test-utils";
 
@@ -186,9 +186,12 @@ describe("a partial clone in an untrusted repository", () => {
       const error = await getCommitDiff(clone, second).catch((err: unknown) => err);
       expect(error).toBeInstanceOf(ContentAwaitsTrustError);
       expect(getRepoTrustStatus(clone).restrictions).toHaveLength(1);
-      // A path the commit doesn't have, or a commit the repository doesn't have, is no such content.
+      // A path the commit doesn't have is no such content, and a commit the repository doesn't have
+      // is an ordinary failure.
       expect(await getFileContent(clone, "missing.txt", second)).toEqual([]);
-      expect(await getCommitDiff(clone, "1a2b".repeat(10))).toMatchObject({ files: [] });
+      const unknown = await getCommitDiff(clone, "1a2b".repeat(10)).catch((err: unknown) => err);
+      expect(unknown).toBeInstanceOf(GitCommandError);
+      expect(unknown).not.toBeInstanceOf(ContentAwaitsTrustError);
 
       // A git too old for GIT_NO_LAZY_FETCH ignores it; the transport setting still refuses.
       const { GIT_NO_LAZY_FETCH: _ignored, ...olderGitEnv } = readOnlyGitEnv(clone);

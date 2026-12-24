@@ -58,7 +58,7 @@ export class ContentAwaitsTrustError extends GitCommandError {
     super(result);
     this.name = "ContentAwaitsTrustError";
     this.message =
-      "This content isn't downloaded yet. The repository is a partial clone, and Git downloads what it is missing once you trust the repository. Click Restricted in the status bar to choose.";
+      "This content isn't downloaded yet. The repository is a partial clone, and Git downloads what it is missing once you trust the repository. Run Manage Repository Trust from the command palette to choose.";
   }
 }
 
