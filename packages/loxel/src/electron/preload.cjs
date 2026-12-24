@@ -16,6 +16,7 @@ const COPY_WEBVIEW_IMAGE = "browser:copy-image-at";
 const BROWSER_PAGE_USAGE = "browser:page-usage";
 const BROWSER_PAGE_SET_FROZEN = "browser:page-set-frozen";
 const BROWSER_FAVICON_LOAD = "browser:favicon-load";
+const BROWSER_INCOGNITO_TABS = "browser:incognito-tabs";
 const JAVASCRIPT_DIALOG_LISTEN = "javascript-dialog:listen";
 const JAVASCRIPT_DIALOG_OPEN = "javascript-dialog:open";
 const JAVASCRIPT_DIALOG_RESPOND = "javascript-dialog:respond";
@@ -53,6 +54,21 @@ const SITE_ACCESS_SET_SITES = "site-access:set-sites";
 const SITE_ACCESS_REQUEST = "site-access:request";
 const SITE_ACCESS_RESPOND = "site-access:respond";
 const SITE_ACCESS_WITHDRAWN = "site-access:withdrawn";
+const BROWSER_CONTROL_LISTEN = "browser-control:listen";
+const BROWSER_CONTROL_ASK = "browser-control:ask";
+const BROWSER_CONTROL_PROMPT = "browser-control:prompt";
+const BROWSER_CONTROL_WITHDRAWN = "browser-control:withdrawn";
+const BROWSER_CONTROL_RESPOND = "browser-control:respond";
+const BROWSER_CONTROL_STATE = "browser-control:state";
+const BROWSER_CONTROL_STOP = "browser-control:stop";
+const BROWSER_CONTROL_DISMISS_NOTICE = "browser-control:dismiss-notice";
+const BROWSER_CONTROL_OPEN_TAB = "browser-control:open-tab";
+const BROWSER_CONTROL_CLOSE_TAB = "browser-control:close-tab";
+const BROWSER_CONTROL_TAB_OPENED = "browser-control:tab-opened";
+const BROWSER_CONTROL_TERMINAL_ENDED = "browser-control:terminal-ended";
+const BROWSER_CONTROL_LIVE_TERMINALS = "browser-control:live-terminals";
+const BROWSER_CONTROL_SITES_GET = "browser-control:sites-get";
+const BROWSER_CONTROL_SITE_REVOKE = "browser-control:site-revoke";
 const APP_QUIT_ENDING_TERMINALS = "app:quit-ending-terminals";
 const SET_WHEN_QUITTING = "quit:set-when-quitting";
 const QUIT_QUESTION = "quit:question";
@@ -115,8 +131,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getBrowserPageUsage: (webContentsIds) => ipcRenderer.invoke(BROWSER_PAGE_USAGE, webContentsIds),
   setBrowserPageFrozen: (webContentsId, frozen) =>
     ipcRenderer.invoke(BROWSER_PAGE_SET_FROZEN, webContentsId, frozen),
-  loadFavicon: (url, pageUrl, webContentsId) =>
-    ipcRenderer.invoke(BROWSER_FAVICON_LOAD, url, pageUrl, webContentsId),
+  loadFavicon: (url, pageUrl, webContentsId, incognito) =>
+    ipcRenderer.invoke(BROWSER_FAVICON_LOAD, url, pageUrl, webContentsId, incognito),
+  setHasIncognitoTabs: (hasTabs) => ipcRenderer.send(BROWSER_INCOGNITO_TABS, hasTabs),
   onJavaScriptDialog: (onOpen, onClosed) => {
     const openHandler = (_event, request) => onOpen(request);
     const closedHandler = (_event, closed) => onClosed(closed);
@@ -214,6 +231,32 @@ contextBridge.exposeInMainWorld("electronAPI", {
   },
   setSiteAccessSites: (sites) => ipcRenderer.send(SITE_ACCESS_SET_SITES, sites),
   respondToSiteAccess: (response) => ipcRenderer.send(SITE_ACCESS_RESPOND, response),
+  onBrowserControl: (handlers) => {
+    const subscriptions = [
+      [BROWSER_CONTROL_PROMPT, (_event, prompt) => handlers.onPrompt(prompt)],
+      [BROWSER_CONTROL_WITHDRAWN, (_event, withdrawn) => handlers.onWithdrawn(withdrawn)],
+      [BROWSER_CONTROL_STATE, (_event, state) => handlers.onState(state)],
+      [BROWSER_CONTROL_OPEN_TAB, (_event, open) => handlers.onOpenTab(open)],
+      [BROWSER_CONTROL_CLOSE_TAB, (_event, close) => handlers.onCloseTab(close)],
+    ];
+    for (const [channel, handler] of subscriptions) ipcRenderer.on(channel, handler);
+    ipcRenderer.send(BROWSER_CONTROL_LISTEN);
+    return () => {
+      for (const [channel, handler] of subscriptions) ipcRenderer.removeListener(channel, handler);
+    };
+  },
+  askBrowserControl: (ask) => ipcRenderer.invoke(BROWSER_CONTROL_ASK, ask),
+  respondToBrowserControl: (response) => ipcRenderer.send(BROWSER_CONTROL_RESPOND, response),
+  stopBrowserControl: (webContentsId) => ipcRenderer.send(BROWSER_CONTROL_STOP, webContentsId),
+  dismissBrowserControlNotice: (webContentsId) =>
+    ipcRenderer.send(BROWSER_CONTROL_DISMISS_NOTICE, webContentsId),
+  browserControlTabOpened: (opened) => ipcRenderer.send(BROWSER_CONTROL_TAB_OPENED, opened),
+  browserControlTerminalEnded: (terminalId) =>
+    ipcRenderer.send(BROWSER_CONTROL_TERMINAL_ENDED, terminalId),
+  browserControlLiveTerminals: (terminalIds) =>
+    ipcRenderer.send(BROWSER_CONTROL_LIVE_TERMINALS, terminalIds),
+  getBrowserControlSites: () => ipcRenderer.invoke(BROWSER_CONTROL_SITES_GET),
+  revokeBrowserControlSite: (site) => ipcRenderer.send(BROWSER_CONTROL_SITE_REVOKE, site),
   quitEndingTerminals: () => ipcRenderer.send(APP_QUIT_ENDING_TERMINALS),
   setWhenQuitting: (setting) => ipcRenderer.send(SET_WHEN_QUITTING, setting),
   onQuitQuestion: (callback) => {

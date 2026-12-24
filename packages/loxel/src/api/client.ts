@@ -3,6 +3,7 @@ import type { SchemaFileMatch } from "@/lib/schema-glob";
 import type { OpenRequest, OpenResult } from "@/open-request";
 
 import type { AgentTerminalAnswer } from "./agent-terminal-model";
+import type { BrowserControlAnswer } from "./browser-control-model";
 import type { TypeScriptDiagnostic } from "./diagnostics-model";
 import type { DiffInfo } from "./diff-model";
 import type { EditorConfigResponse } from "./editorconfig-model";
@@ -772,6 +773,19 @@ export async function answerAgentTerminal(
 /** Ask again in every worktree where the user chose "Always in this worktree". */
 export async function clearAgentTerminalWorktrees(server: ServerId): Promise<void> {
   await connectionOf(server).fetchJson("/agent-terminals/clear-always", { method: "POST" });
+}
+
+// --- Browser control API ---
+
+/** Tell `server` how its `loxel --browser-use` request ended, for the CLI waiting on it. */
+export async function answerBrowserControl(
+  server: ServerId,
+  answer: BrowserControlAnswer,
+): Promise<void> {
+  await connectionOf(server).fetchJson("/browser-control/answer", {
+    method: "POST",
+    body: JSON.stringify(answer),
+  });
 }
 
 // --- Worktree API ---

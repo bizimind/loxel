@@ -48,7 +48,3 @@ packages/site/.astro/
 # Whisper model files (large, download separately)
 *.bin
 *.mlmodelc
-
-# Treemap skill per-use generated inputs (user writes these per invocation)
-.agents/skills/treemap/resources/data.json
-.agents/skills/treemap/resources/config.json

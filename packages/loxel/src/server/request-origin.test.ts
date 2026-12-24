@@ -117,7 +117,8 @@ describe("checkRequest: Sec-Fetch-Site", () => {
 
   test("admits cross-site top-level document navigations (a link into the app)", () => {
     const navigation = { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate" };
-    expect(status(request("GET", { ...navigation, "Sec-Fetch-Dest": "document" }))).toBeNull();
+    const headers = { ...navigation, "Sec-Fetch-Dest": "document" };
+    expect(status(request("GET", headers, "/"))).toBeNull();
   });
 
   test("rejects cross-site fetches, subresource loads and framing of any method", () => {
@@ -141,10 +142,62 @@ describe("checkRequest: Sec-Fetch-Site", () => {
 
   test("admits same-origin subresource loads such as the media viewer's frame content", () => {
     const image = { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "no-cors" };
-    expect(status(request("GET", { ...image, "Sec-Fetch-Dest": "image" }))).toBeNull();
-    expect(status(request("GET", { ...image, "Sec-Fetch-Dest": "video" }))).toBeNull();
+    const raw = "/api/file-raw";
+    expect(status(request("GET", { ...image, "Sec-Fetch-Dest": "image" }, raw))).toBeNull();
+    expect(status(request("GET", { ...image, "Sec-Fetch-Dest": "video" }, raw))).toBeNull();
     const frame = { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate" };
-    expect(status(request("GET", { ...frame, "Sec-Fetch-Dest": "iframe" }))).toBeNull();
+    const mediaFrame = "/api/media-frame";
+    expect(status(request("GET", { ...frame, "Sec-Fetch-Dest": "iframe" }, mediaFrame))).toBeNull();
+  });
+});
+
+describe("checkRequest: Sec-Fetch-Dest", () => {
+  const sameOrigin = (dest: string) => ({
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Dest": dest,
+  });
+
+  test("admits the app's own fetches and WebSockets on every endpoint", () => {
+    for (const dest of ["empty", "websocket", "EMPTY"]) {
+      expect(status(request("GET", sameOrigin(dest)))).toBeNull();
+      expect(status(jsonPost(sameOrigin(dest)))).toBeNull();
+      expect(status(request("GET", sameOrigin(dest), "/ws"))).toBeNull();
+    }
+    expect(status(request("GET"))).toBeNull();
+    // The CLI's socket has no pages.
+    expect(status(request("GET", sameOrigin("image"), "/api/version"), prod, "cli")).toBeNull();
+  });
+
+  test("admits page elements only on the routes built for them", () => {
+    for (const [pathname, dest] of [
+      ["/api/file-raw", "image"],
+      ["/api/file-raw", "video"],
+      ["/api/media-frame", "iframe"],
+      ["/api/open-in/app-icon", "image"],
+    ]) {
+      expect(status(request("GET", sameOrigin(dest!), pathname))).toBeNull();
+    }
+  });
+
+  test("refuses page elements on every other endpoint, and other elements on those routes", () => {
+    for (const dest of ["image", "video", "audio", "style", "font", "script", "iframe", "object"]) {
+      expect(status(request("GET", sameOrigin(dest)))).toBe(403);
+      expect(status(request("GET", sameOrigin(dest), "/api/file-content"))).toBe(403);
+    }
+    expect(status(request("GET", sameOrigin("style"), "/api/file-raw"))).toBe(403);
+    expect(status(request("GET", sameOrigin("iframe"), "/api/file-raw"))).toBe(403);
+    expect(status(request("GET", sameOrigin("image"), "/api/media-frame"))).toBe(403);
+    expect(status(request("POST", sameOrigin("image"), "/api/file-raw"))).toBe(403);
+    expect(status(request("HEAD", sameOrigin("image"), "/api/file-raw"))).toBe(403);
+    expect(status(request("GET", sameOrigin("image"), "/api/file-raw/"))).toBe(403);
+    expect(status(request("GET", sameOrigin("Image"), "/api/projects"))).toBe(403);
+    expect(status(request("GET", sameOrigin("document")))).toBe(403);
+  });
+
+  test("leaves static files to page elements", () => {
+    for (const dest of ["image", "script", "style", "font", "worker"]) {
+      expect(status(request("GET", sameOrigin(dest), "/assets/index.js"))).toBeNull();
+    }
   });
 });
 
@@ -205,6 +258,20 @@ describe("checkRequest: principals", () => {
     expect(cli("GET", "/api/version")).toBeNull();
     expect(cli("GET", "/api/version", { Host: "localhost" })).toBeNull();
     expect(cli("POST", "/api/open", { "Content-Type": "application/json" })).toBeNull();
+    const json = { "Content-Type": "application/json" };
+    expect(cli("POST", "/api/browser-control", json)).toBeNull();
+    expect(cli("GET", "/api/browser-control/0b6e8c1e-41a3-4f0c-9d6c-1b0c6b4a2f10")).toBeNull();
+  });
+
+  test("the CLI cannot answer a browser control request: a client could approve its own", () => {
+    const json = { "Content-Type": "application/json" };
+    expect(cli("POST", "/api/browser-control/answer", json)).toBe(403);
+    expect(cli("POST", "/api/browser-control/some-id", json)).toBe(403);
+    expect(cli("GET", "/api/browser-control/a/b")).toBe(403);
+    expect(cli("GET", "/api/browser-control/terminal/t1")).toBe(403);
+    expect(cli("GET", "/api/browser-control/")).toBe(403);
+    const answer = request("POST", json, "/api/browser-control/answer");
+    expect(status(answer)).toBeNull();
   });
 
   test("the CLI gets no other route, WebSocket or static file", () => {
