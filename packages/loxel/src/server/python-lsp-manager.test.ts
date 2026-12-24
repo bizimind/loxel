@@ -12,8 +12,13 @@ import type { ExternalTypeChecker } from "./python-lsp-manager";
 // Interpreter overrides live in the store database; keep the tests' state out of the real one.
 const stateDir = await mkdtemp(join(tmpdir(), "python-lsp-state-"));
 process.env.LOXEL_STATE_DIR = stateDir;
-const { PYTHON_REPO_TRUST_RESTRICTION, PythonLspManager, pathWithoutPythonShims, pythonSettings } =
-  await import("./python-lsp-manager");
+const {
+  PYTHON_REPO_TRUST_RESTRICTION,
+  PYTHON_SHIM_REPO_TRUST_RESTRICTION,
+  PythonLspManager,
+  pathWithoutPythonShims,
+  pythonSettings,
+} = await import("./python-lsp-manager");
 const { getRepoTrustStatus, setRepoTrusted } = await import("./repo-trust");
 const { setPythonOverride } = await import("./python-override-store");
 const { refreshPythonEnv } = await import("./python-env");
@@ -258,6 +263,14 @@ class UnresolvedEnvManager extends PythonLspManager {
   }
 }
 
+/** A manager whose answer to basedpyright's `python` configuration request can be asked directly. */
+class ConfigurationProbe extends PythonLspManager {
+  pythonSection(wtPath: string, repoTrusted: boolean): Promise<unknown> {
+    type Session = Parameters<InstanceType<typeof PythonLspManager>["workspaceConfiguration"]>[0];
+    return this.workspaceConfiguration({ wtPath, repoTrusted } as Session, "python");
+  }
+}
+
 /** Start a client on `wt` and wait for the first finished analysis of main.py. */
 async function analyzeMain(
   wt: string,
@@ -499,6 +512,13 @@ describe.skipIf(python3 === null || process.platform === "win32")(
       await writeExecutable(join(system, "python3"));
       const PATH = [shimsDir, linked, "relative/bin", system].join(delimiter);
       expect(pathWithoutPythonShims(PATH)).toBe(system);
+    });
+
+    test("an untrusted repository reports that a shim's global Python is used", async () => {
+      const wt = await makeWorktree();
+      setPythonOverride(wt, await makeShim(root ?? ""));
+      await new ConfigurationProbe().pythonSection(wt, false);
+      expect(getRepoTrustStatus(wt).restrictions).toEqual([PYTHON_SHIM_REPO_TRUST_RESTRICTION]);
     });
 
     test("a trusted repository gets the shim itself", async () => {

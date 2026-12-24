@@ -83,6 +83,9 @@ const BASEDPYRIGHT_SETTINGS = { analysis: { typeCheckingMode: "standard", autoSe
 /** Exported for tests. */
 export const PYTHON_REPO_TRUST_RESTRICTION =
   "basedpyright reads the Python environment's packages without running the environment.";
+/** Exported for tests. */
+export const PYTHON_SHIM_REPO_TRUST_RESTRICTION =
+  "basedpyright uses the version manager's global Python, not the version this project selects.";
 
 /**
  * Settings answered for the `python` section: the resolved interpreter. Without one,
@@ -140,7 +143,7 @@ export function basedpyrightSettings(env: PythonEnv | null, repoTrusted: boolean
 export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession> {
   protected override readonly forwardWatchedFiles = true;
   protected override readonly repoTrustRestriction = PYTHON_REPO_TRUST_RESTRICTION;
-  // Held back only once an environment resolved; see workspaceConfiguration.
+  // Held back only once an environment or a version manager's shim resolved; see workspaceConfiguration.
   protected override readonly reportsRestrictionAtStart = false;
   // basedpyright's snippets are method overrides, at most a selected `pass` as a tab stop, and hold
   // default values unescaped: inserted as snippets, `x="$HOME"` would become `x=""`.
@@ -342,8 +345,11 @@ export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession
     const env = await getPythonEnvNow(session.wtPath);
     if (section === "basedpyright") return basedpyrightSettings(env, session.repoTrusted);
     session.answeredEnv = env;
-    if (env?.envPath && !session.repoTrusted) {
-      reportRepoRestriction(session.wtPath, PYTHON_REPO_TRUST_RESTRICTION);
+    if (env && !session.repoTrusted) {
+      if (env.envPath) reportRepoRestriction(session.wtPath, PYTHON_REPO_TRUST_RESTRICTION);
+      if (isShim(env.pythonPath)) {
+        reportRepoRestriction(session.wtPath, PYTHON_SHIM_REPO_TRUST_RESTRICTION);
+      }
     }
     return pythonSettings(env, session.wtPath, session.repoTrusted);
   }
