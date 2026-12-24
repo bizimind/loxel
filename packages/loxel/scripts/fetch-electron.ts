@@ -28,6 +28,7 @@ import {
   pinnedSha256,
   r2Client,
   sha256File,
+  uploadedSha256,
 } from "./electron-dist";
 
 const arg = Bun.argv[2];
@@ -50,9 +51,9 @@ if (arg === "--check") {
     }
     // The uploaded checksum is not trusted, but one that differs from the pin means the fetch
     // would fail, so stop here, before the release commit and tag.
-    const checksumKey = objectKey(id, `${distZipName(version, arch)}.sha256`);
-    if ((await client.file(checksumKey).text()).trim() !== pinned)
+    if ((await uploadedSha256(client, id, version, arch)) !== pinned) {
       mismatched.push(`darwin-${arch}`);
+    }
   }
   if (missing.length > 0) {
     throw new Error(

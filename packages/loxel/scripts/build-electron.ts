@@ -9,7 +9,7 @@
  * architecture (x64 is cross-compiled on Apple silicon). Each zip is checked for the right version
  * and architecture, kept under its build ID, copied to build/electron-dist for local packaging,
  * pinned by its SHA-256 in electron/builds.json (commit that file with the change it builds), and
- * uploaded. A build already in R2 and pinned is skipped, and one already built for this ID (e.g.
+ * uploaded. A build already in R2 as pinned is skipped, and one already built for this ID (e.g.
  * by a --no-upload run) is only pinned and uploaded, unless --force.
  *
  * `--testing` builds Electron's `testing` configuration for this Mac's architecture only, into its
@@ -45,6 +45,7 @@ import {
   r2Client,
   readPatches,
   sha256File,
+  uploadedSha256,
 } from "./electron-dist";
 
 const { values } = parseArgs({
@@ -258,13 +259,12 @@ async function buildArch(arch: ElectronArch): Promise<string> {
 const keptZip = (arch: ElectronArch) =>
   path.join(root, "loxel-dist", id, distZipName(version, arch));
 
-/** Whether electron/builds.json pins this build's zip for `arch`. */
-function isPinned(arch: ElectronArch): boolean {
+/** The SHA-256 electron/builds.json pins for this build's zip for `arch`, if any. */
+function pinFor(arch: ElectronArch): string | undefined {
   try {
-    pinnedSha256(id, arch);
-    return true;
+    return pinnedSha256(id, arch);
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -274,13 +274,16 @@ async function buildRelease(): Promise<void> {
   const toUpload: ElectronArch[] = [];
   const toBuild: ElectronArch[] = [];
   for (const arch of arches) {
+    // Skip only when R2 holds the pinned zip; one from an earlier build of this ID is replaced.
+    const pinned = pinFor(arch);
     if (
       client &&
       !values.force &&
-      isPinned(arch) &&
-      (await isUploaded(client, id, version, arch))
+      pinned &&
+      (await isUploaded(client, id, version, arch)) &&
+      (await uploadedSha256(client, id, version, arch)) === pinned
     ) {
-      log(`${id} darwin-${arch} is already in R2 and pinned; skipping (--force rebuilds it)`);
+      log(`${id} darwin-${arch} is already in R2 as pinned; skipping (--force rebuilds it)`);
       continue;
     }
     toUpload.push(arch);

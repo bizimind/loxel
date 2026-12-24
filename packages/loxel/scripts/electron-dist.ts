@@ -193,6 +193,19 @@ export async function sha256File(file: string): Promise<string> {
 }
 
 /**
+ * The checksum uploaded beside a build's zip for `arch`. It marks the upload complete and tells
+ * whether R2 holds the pinned build, but is never what a zip is checked against.
+ */
+export async function uploadedSha256(
+  client: S3Client,
+  id: string,
+  version: string,
+  arch: ElectronArch,
+): Promise<string> {
+  return (await client.file(objectKey(id, `${distZipName(version, arch)}.sha256`)).text()).trim();
+}
+
+/**
  * Whether a build's zip for `arch` is fully in R2. Its checksum is uploaded after the zip, so a
  * zip without one is an interrupted upload, not a build. The checksum only marks the upload as
  * complete: the release checks the zip against BUILDS_FILE.
