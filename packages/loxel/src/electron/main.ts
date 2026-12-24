@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   dialog,
   powerMonitor,
+  type Session,
   session,
   shell,
   type WebFrameMain,
@@ -95,10 +96,12 @@ import {
 } from "./app-updater";
 import { appWindowList, isAppWindow, onAppWindowMessage, registerAppWindow } from "./app-windows";
 import { installClientCertificatePicker } from "./browser-client-certificates";
+import { installBrowserControl } from "./browser-control";
 import { installBrowserDownloads } from "./browser-downloads";
 import { requestExternalApp } from "./browser-external-apps";
 import { installBrowserFavicons } from "./browser-favicons";
-import { installLocalNetworkAccess } from "./browser-local-network";
+import { requestFileAccess } from "./browser-file-access";
+import { installLocalNetworkAccess, localNetworkPermitted } from "./browser-local-network";
 import {
   checkMediaPermission,
   installBrowserMedia,
@@ -107,7 +110,7 @@ import {
 } from "./browser-media";
 import { installBrowserNotifications, trackWebviewNotifications } from "./browser-notifications";
 import { installBrowserPageLifecycle } from "./browser-page-lifecycle";
-import { BROWSER_PARTITION } from "./browser-partition";
+import { BROWSER_PARTITION, isIncognitoSession } from "./browser-partition";
 import { installBrowserPermissions } from "./browser-permissions";
 import { installSiteAccess, trackWebviewSiteAccess } from "./browser-site-access";
 import { installDefaultBrowser } from "./default-browser";
@@ -117,6 +120,11 @@ import {
   noteWindowFocused,
   trackWebviewExclusiveAccess,
 } from "./exclusive-access";
+import {
+  currentIncognitoSession,
+  incognitoPartition,
+  installIncognitoSessions,
+} from "./incognito-session";
 import {
   APP_QUIT_ENDING_TERMINALS,
   APP_QUIT_KEEPING_TERMINALS,
@@ -664,7 +672,8 @@ function buildAppMenu(): void {
       submenu: [
         {
           label: "New Window",
-          accelerator: "CmdOrCtrl+Shift+N",
+          // ⇧⌘N is New Incognito Tab, in the renderer: macOS menus take their keys before the page.
+          accelerator: "Alt+CmdOrCtrl+N",
           click: () => {
             openNewWindow();
           },
@@ -787,7 +796,7 @@ app.on("web-contents-created", (_, contents) => {
 
   // Lock down every webview's preferences, whatever its element asks for.
   contents.on("will-attach-webview", (event, webPreferences, params) => {
-    if (!secureWebviewAttach(webPreferences, params)) event.preventDefault();
+    if (!secureWebviewAttach(webPreferences, params, incognitoPartition)) event.preventDefault();
   });
 });
 
@@ -860,6 +869,7 @@ installNativeTheme();
 installBrowserNotifications();
 installBrowserMedia();
 installSiteAccess();
+installBrowserControl();
 installPointerLockReports();
 
 // Sync so the first render is right: a window can open straight into a fullscreen space.
@@ -1050,6 +1060,25 @@ if (IS_DEMO)
     "userData",
     `${app.getPath("userData")} Demo${DEMO_INSTANCE ? ` ${DEMO_INSTANCE}` : ""}`,
   );
+// Chromium's Local Network Access checks, which only the patched Electron lets an app turn on
+// (PATCHED_ELECTRON.md): a public page's request to this machine or the local network then also
+// waits on the browser session's permission check (browser-local-network.ts). Read when the main
+// script has run, so it must be set before then.
+app.commandLine.appendSwitch(
+  "enable-features",
+  [app.commandLine.getSwitchValue("enable-features"), "LocalNetworkAccessChecks"]
+    .filter(Boolean)
+    .join(","),
+);
+// Browser control's scoped endpoint is the only DevTools protocol access to the browser profile
+// (docs/BROWSER_CONTROL_SPEC.md#threat-model). Chromium's own debugging switches would hand any
+// local process every page, cookie and Loxel window, so the installed app refuses them. Checked
+// while the main script runs, before Chromium opens the port.
+const DEBUGGING_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe"];
+if (app.isPackaged && DEBUGGING_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
+  console.error("Loxel does not start with remote debugging. Use `loxel --browser-use` instead.");
+  process.exit(1);
+}
 // A hidden demo is a background app: no Dock icon, no menu bar, never activated.
 if (IS_DEMO_HIDDEN) app.setActivationPolicy("accessory");
 const isPrimaryInstance = !app.isPackaged || app.requestSingleInstanceLock();
@@ -1109,23 +1138,36 @@ app.whenReady().then(async () => {
     });
     if (passkeysEnabled) console.log("[electron] Passkeys enabled for browser panels");
     const browserSession = session.fromPartition(BROWSER_PARTITION);
-    installAccountChooser(browserSession, promptForAccount);
-    installHybridQrCode(browserSession, browserPanelFrame);
     // Installed fonts are for Loxel's own window (the font pickers); browser panels never get
     // them, nor any permission outside their short allowlist.
     session.defaultSession.setPermissionCheckHandler(localFontsCheckHandler(isLocal));
-    installBrowserPermissions(
-      browserSession,
-      {
-        media: { check: checkMediaPermission, request: requestMediaPermission },
-        openExternal: requestExternalApp,
-      },
-      noteExclusiveAccessGrant,
+    const handleDownloads = installBrowserDownloads();
+    // What every browser session gets: the browser partition's now, each incognito one's when an
+    // incognito tab first needs it.
+    const setUpBrowserSession = (pages: Session) => {
+      installAccountChooser(pages, promptForAccount);
+      installHybridQrCode(pages, browserPanelFrame);
+      installBrowserPermissions(
+        pages,
+        {
+          media: { check: checkMediaPermission, request: requestMediaPermission },
+          openExternal: requestExternalApp,
+          fileSystem: requestFileAccess,
+          localNetwork: (contents, requestingOrigin, embeddingOrigin) =>
+            localNetworkPermitted(pages, contents, requestingOrigin, embeddingOrigin),
+        },
+        noteExclusiveAccessGrant,
+      );
+      installLocalNetworkAccess(pages);
+      handleDownloads(pages);
+    };
+    setUpBrowserSession(browserSession);
+    installIncognitoSessions(setUpBrowserSession);
+    installBrowserFavicons((incognito) => (incognito ? currentIncognitoSession() : browserSession));
+    installClientCertificatePicker(
+      (pages) => pages === browserSession || isIncognitoSession(pages),
     );
-    installBrowserFavicons(browserSession);
-    installLocalNetworkAccess(browserSession);
-    installBrowserDownloads(browserSession);
-    installClientCertificatePicker(browserSession);
+    // Not for incognito sessions, whose pages get no notifications.
     installServiceWorkerNotifications(browserSession);
 
     buildAppMenu();
