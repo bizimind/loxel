@@ -183,8 +183,7 @@ interface ManagedSession {
   syncing: Promise<void> | null;
   /**
    * Set once its program ended while no server was connected, and the host kept it: the next
-   * attach shows what its client missed, then its exit. It no longer counts as running, nor as an
-   * orphan to end, so a panel that mounts later still gets what it missed.
+   * attach shows what its client missed, then its exit. It no longer counts as running.
    */
   ended: TerminalSessionEnd | null;
 }
@@ -642,26 +641,9 @@ export class TerminalManager {
     }
   }
 
-  /** True if any running session has no client attached, other than those `kept`. */
-  hasOrphanSessions(kept: (id: string) => boolean = () => false): boolean {
-    return this.orphans(kept).length > 0;
-  }
-
-  /**
-   * Destroy every running session without an attached client, other than those `kept` (a panel
-   * for them is on its way). Ended ones are kept for their panels to show what they missed.
-   * Returns the number destroyed.
-   */
-  destroyOrphans(kept: (id: string) => boolean = () => false): number {
-    const orphans = this.orphans(kept);
-    for (const id of orphans) this.destroy(id);
-    return orphans.length;
-  }
-
-  private orphans(kept: (id: string) => boolean): string[] {
-    return [...this.sessions]
-      .filter(([id, s]) => !s.clients.attached && !s.ended && !kept(id))
-      .map(([id]) => id);
+  /** True if any running session has no client attached. */
+  hasOrphanSessions(): boolean {
+    return [...this.sessions.values()].some((s) => !s.clients.attached && !s.ended);
   }
 
   destroyAll(): void {
