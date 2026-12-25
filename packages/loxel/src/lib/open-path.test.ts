@@ -7,9 +7,19 @@ const actualProjects = await import("@/store/projects");
 mock.module("@/store/projects", () => ({ ...actualProjects, whenProjectsLoaded: async () => {} }));
 
 const { onLoxelEvent } = await import("./loxel-events");
-const { dispatchPendingOpen, openFile, openFromInbox, openPath, openUrl, dropInboxOpen } =
-  await import("./open-path");
-const { wsClient } = await import("@/api/client");
+const {
+  dispatchPendingOpen,
+  openFile,
+  openFromInbox,
+  openPath,
+  openUrl,
+  dropInboxOpen,
+  showLinked,
+} = await import("./open-path");
+const { isPanelFocusHeld, releasePanelFocus } = await import("./focus-hold");
+const client = await import("@/api/client");
+const toast = await import("@/components/ui/toast");
+const { wsClient } = client;
 const { useProjectStore } = actualProjects;
 const { setCenterApi } = await import("@/store/tools-bar");
 const { HOME_LAYOUT_KEY, layoutKeyOf } = await import("@/store/active-worktree");
@@ -361,5 +371,162 @@ describe("opens from outside the window", () => {
       { kind: "url", panelId: expect.any(String), url: URL_TARGET, focus: false },
     ]);
     getWorktreeUI(localRef(fresh)).getState().takePendingOpens();
+  });
+});
+
+describe("links to a worktree or tab", () => {
+  const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  let toasts: string[];
+  let switched: string[];
+  let restore: Array<{ mockRestore: () => void }>;
+
+  interface FakePanel {
+    id: string;
+    group: object;
+    api: { setActive: () => void };
+  }
+
+  /** A layout of `groups` of tabs, the first tab active, as far as showing a tab reads it. */
+  function layout(...groups: string[][]) {
+    const panels: FakePanel[] = [];
+    const center = {
+      activePanel: undefined as FakePanel | undefined,
+      getPanel: (id: string) => panels.find((panel) => panel.id === id),
+    };
+    for (const ids of groups) {
+      const group = {};
+      for (const id of ids) {
+        const panel: FakePanel = {
+          id,
+          group,
+          api: { setActive: () => void (center.activePanel = panel) },
+        };
+        panels.push(panel);
+      }
+    }
+    center.activePanel = panels[0];
+    return center;
+  }
+
+  beforeEach(() => {
+    toasts = [];
+    switched = [];
+    restore = [
+      spyOn(client, "findWorktree").mockImplementation(async (_server, id) => ({
+        path: id === ID ? OTHER : null,
+      })),
+      spyOn(toast, "showToast").mockImplementation((message) => void toasts.push(message)),
+    ];
+    useProjectStore.setState({
+      projects: [
+        { server: HERE, path: MAIN, isBare: false, worktrees: [{ path: OTHER }] },
+      ] as never,
+    });
+    useWorktreeStore.setState({
+      byProject: {},
+      ...activeWorktreeFields(localRef(MAIN)),
+      switchWorktree: async (wt) => {
+        switched.push(wt.path);
+        useWorktreeStore.setState(activeWorktreeFields(wt));
+      },
+    });
+    setCenterApi(layout(["home"]) as never, layoutKeyOf(localRef(MAIN)));
+  });
+
+  afterEach(() => {
+    for (const spy of restore) spy.mockRestore();
+    releasePanelFocus();
+    getWorktreeUI(localRef(OTHER)).getState().takePendingOpens();
+    setCenterApi(null);
+  });
+
+  test("a worktree is shown without focus", async () => {
+    await showLinked({ worktreeId: ID, tabId: null });
+
+    expect(switched).toEqual([OTHER]);
+    expect(isPanelFocusHeld()).toBe(true);
+  });
+
+  test("a tab of another worktree waits for its editor area to mount", async () => {
+    await showLinked({ worktreeId: ID, tabId: "terminal-1" });
+    expect(switched).toEqual([OTHER]);
+
+    const center = layout(["editor-1"], ["terminal-1"]);
+    setCenterApi(center as never, layoutKeyOf(localRef(OTHER)));
+    for (const open of getWorktreeUI(localRef(OTHER)).getState().takePendingOpens())
+      dispatchPendingOpen(open);
+
+    expect(center.activePanel?.id).toBe("terminal-1");
+    expect(isPanelFocusHeld()).toBe(true);
+    expect(toasts).toEqual([]);
+  });
+
+  test("a tab beside the page with the link leaves that page active", async () => {
+    useWorktreeStore.setState(activeWorktreeFields(localRef(OTHER)));
+    const center = layout(["browser-list"], ["terminal-1", "terminal-2"]);
+    const shown = spyOn(center.getPanel("terminal-2")!.api, "setActive");
+    setCenterApi(center as never, layoutKeyOf(localRef(OTHER)));
+
+    await showLinked({ worktreeId: ID, tabId: "terminal-2" });
+
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect(center.activePanel?.id).toBe("browser-list");
+    expect(isPanelFocusHeld()).toBe(false);
+    expect(switched).toEqual([]);
+  });
+
+  test("a tab that covers the page with the link gets no focus", async () => {
+    useWorktreeStore.setState(activeWorktreeFields(localRef(OTHER)));
+    const center = layout(["browser-list", "terminal-1"]);
+    setCenterApi(center as never, layoutKeyOf(localRef(OTHER)));
+
+    await showLinked({ worktreeId: ID, tabId: "terminal-1" });
+
+    expect(center.activePanel?.id).toBe("terminal-1");
+    expect(isPanelFocusHeld()).toBe(true);
+  });
+
+  test("a tab still waiting when the user leaves its worktree is forgotten", async () => {
+    await showLinked({ worktreeId: ID, tabId: "terminal-1" });
+    expect(getWorktreeUI(localRef(OTHER)).getState().pendingOpens).toHaveLength(1);
+    useWorktreeStore.setState(activeWorktreeFields(localRef(MAIN)));
+
+    expect(getWorktreeUI(localRef(OTHER)).getState().pendingOpens).toEqual([]);
+  });
+
+  test("a click while the layout mounts doesn't give the linked tab focus", async () => {
+    await showLinked({ worktreeId: ID, tabId: "terminal-1" });
+    window.dispatchEvent(new Event("pointerdown"));
+    setCenterApi(layout(["terminal-1"]) as never, layoutKeyOf(localRef(OTHER)));
+    for (const open of getWorktreeUI(localRef(OTHER)).getState().takePendingOpens())
+      dispatchPendingOpen(open);
+
+    expect(isPanelFocusHeld()).toBe(true);
+  });
+
+  test("a page opened with focus afterwards gets it", async () => {
+    await showLinked({ worktreeId: ID, tabId: null });
+    await openUrl(HERE, OTHER, { url: URL_TARGET, focus: false });
+    expect(isPanelFocusHeld()).toBe(true);
+    await openUrl(HERE, OTHER, { url: URL_TARGET });
+    expect(isPanelFocusHeld()).toBe(false);
+  });
+
+  test("a tab that is gone still shows the worktree, with a notice", async () => {
+    await showLinked({ worktreeId: ID, tabId: "gone" });
+    setCenterApi(layout(["editor-1"]) as never, layoutKeyOf(localRef(OTHER)));
+    for (const open of getWorktreeUI(localRef(OTHER)).getState().takePendingOpens())
+      dispatchPendingOpen(open);
+
+    expect(switched).toEqual([OTHER]);
+    expect(toasts).toEqual(["That link's tab is no longer open."]);
+  });
+
+  test("an unknown worktree leaves the window where it is, with a notice", async () => {
+    await showLinked({ worktreeId: "00000000-0000-0000-0000-000000000000", tabId: "terminal-1" });
+
+    expect(switched).toEqual([]);
+    expect(isPanelFocusHeld()).toBe(false);
+    expect(toasts).toEqual(["That link's worktree isn't in Loxel. It may have been removed."]);
   });
 });

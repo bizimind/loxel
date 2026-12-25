@@ -3,6 +3,8 @@ import type { DockviewApi } from "dockview-react";
 import "dockview-react/dist/styles/dockview.css";
 import { useEffect, useRef } from "react";
 
+import { useLoxelLinks } from "@/lib/loxel-link-navigation";
+
 import { BrowserPagePool } from "./components/browser/BrowserPagePool";
 import { CommandPaletteModal } from "./components/command-palette/CommandPaletteModal";
 import { HomeCenter } from "./components/dockview/CenterHost";
@@ -82,6 +84,7 @@ export default function App() {
   // WS subscription lifecycle
   useWsSubscription(activeWorktree);
   useWindowPresence();
+  useLoxelLinks();
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">

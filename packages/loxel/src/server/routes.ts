@@ -81,6 +81,7 @@ import { getMediaType } from "@/lib/media-extensions";
 import { findTreeRoot, isWithin } from "@/lib/project-file-helpers";
 import { classifySchemaGlob, schemaFilePatterns } from "@/lib/schema-glob";
 import { isRemoteSchemaUrl } from "@/lib/schema-references";
+import { formatLoxelLink } from "@/loxel-link";
 import { isHttpUrl } from "@/url-utils";
 
 import type { AgentTerminals, StoredAsk } from "./agent-terminals";
@@ -105,6 +106,8 @@ import * as projectStore from "./project-store";
 import {
   childWorktreeOptions,
   titleMeta,
+  findProjectWorktree,
+  worktreeIdOf,
   listProjectWorktrees,
   nestedBelow,
   projectWorktreesResponse,
@@ -3211,6 +3214,24 @@ async function owningWorktree(ctx: RouteContext, dir: string): Promise<string | 
   return findTreeRoot(dir, project.isBare ? worktrees : [...worktrees, project.cwd]);
 }
 
+// GET /api/worktree/find?id= — the path of the worktree with a `wt-id` in any project, or null.
+async function handleFindWorktree(req: Request, ctx: RouteContext): Promise<Response> {
+  const id = new URL(req.url).searchParams.get("id");
+  if (!id) return error("Missing id parameter", 400);
+  const { projects } = await projectStore.loadProjects();
+  const paths = await Promise.all(
+    projects.map(async ({ path }) => {
+      const project = ctx.getProject(path);
+      if (!project) return null;
+      return findProjectWorktree(project.cwd, id).catch((err: unknown) => {
+        wtLog.warn("Could not look for a worktree in a project", { project: path, error: err });
+        return null;
+      });
+    }),
+  );
+  return json({ path: paths.find((path) => path !== null) ?? null });
+}
+
 /** The worktree a request names (any path in it), or null when it names none that exists. */
 async function namedWorktree(ctx: RouteContext, path: unknown): Promise<string | null> {
   if (typeof path !== "string") return null;
@@ -3575,12 +3596,17 @@ async function handleListTabs(req: Request, ctx: RouteContext): Promise<Response
   const notified = new Set(
     ctx.notifications().flatMap(({ source }) => (isPanelSource(source) ? [source.panelId] : [])),
   );
+  const worktreeId = await worktreeIdOf(worktree);
+  const linkTo = (tabId: string | null) =>
+    worktreeId === undefined ? {} : { link: formatLoxelLink({ worktreeId, tabId }) };
   const { tabs, ...layout } = asked.answer;
   const reply: WorktreeTabs = {
     worktree,
+    ...linkTo(null),
     windowId: asked.windowId,
     ...layout,
-    tabs: tabs.map(({ terminalId, ...tab }) => {
+    tabs: tabs.map(({ terminalId, ...listed }) => {
+      const tab = { ...listed, ...linkTo(listed.id) };
       if (terminalId === undefined) {
         return tab.type === "browser" ? { ...tab, unread: notified.has(tab.id) } : tab;
       }
@@ -4043,6 +4069,7 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/detached-file-content": handleDetachedFileContent,
     "/api/external-files": handleExternalFiles,
     "/api/path-info": handlePathInfo,
+    "/api/worktree/find": handleFindWorktree,
     "/api/terminals": handleListTerminals,
     "/api/tabs": handleListTabs,
     "/api/search": handleSearch,

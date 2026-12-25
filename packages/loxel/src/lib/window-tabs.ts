@@ -124,6 +124,9 @@ function waitingTab(open: PendingOpen): WindowTab[] {
       const { panelId: id, url } = open;
       return [{ id, ...PUBLIC_TYPES.browser, title: "Browser", ...place, url }];
     }
+    // A link's tab, listed already if it is open.
+    case "tab":
+      return [];
     default: {
       const _exhaustive: never = open;
       throw new Error(`Unknown pending open: ${String(_exhaustive)}`);

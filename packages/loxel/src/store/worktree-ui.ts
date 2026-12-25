@@ -44,7 +44,10 @@ export interface PendingReveal {
   expand: boolean;
 }
 
-/** A panel waiting for its worktree's editor area to mount: a file, a page or a terminal. */
+/**
+ * What waits for a worktree's editor area to mount: a file, a page or a terminal to open, or an open
+ * tab to show.
+ */
 export type PendingOpen = (
   | ({ kind: "file"; path: string; location?: FileLocation } & PanelOpenOptions)
   | ({
@@ -60,6 +63,8 @@ export type PendingOpen = (
       panelId?: string;
     } & PanelOpenOptions)
   | { kind: "terminal"; terminal: OpenTerminalPanel }
+  /** `fromHere`: the link to it was followed in this layout (see `showTab`). */
+  | { kind: "tab"; tabId: string; fromHere: boolean }
 ) & {
   /** The server's open inbox request this opens, which the server keeps until it is placed. */
   inboxId?: string;
@@ -124,6 +129,8 @@ interface WorktreeUIState {
   pendingOpens: PendingOpen[];
   queueOpen: (open: PendingOpen) => void;
   takePendingOpens: () => PendingOpen[];
+  /** Forget a queued open, if it is still waiting. */
+  dropPendingOpen: (open: PendingOpen) => void;
 }
 
 export const {
@@ -182,6 +189,12 @@ export const {
     if (opens.length > 0) set({ pendingOpens: [] });
     return opens;
   },
+  dropPendingOpen: (open) =>
+    set((s) =>
+      s.pendingOpens.includes(open)
+        ? { pendingOpens: s.pendingOpens.filter((other) => other !== open) }
+        : s,
+    ),
   renameProjectPaths: (oldPrefix, newPrefix) =>
     set((s) => {
       let sel = s.selectedProjectFile;

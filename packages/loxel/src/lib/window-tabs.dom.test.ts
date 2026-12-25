@@ -140,6 +140,16 @@ describe("windowTabs", () => {
     ]);
   });
 
+  test("leaves out a link's tab waiting to be shown, which opens nothing", async () => {
+    const ui = getWorktreeUI(localRef("/repo/other")).getState();
+    ui.queueOpen({ kind: "tab", tabId: "terminal-gone", fromHere: false });
+    try {
+      expect((await windowTabs(localRef("/repo/other"))).tabs).toEqual([]);
+    } finally {
+      ui.takePendingOpens();
+    }
+  });
+
   test("shows how nested splits are arranged, without splits of one part", async () => {
     const layoutOf = async (root: Node, orientation?: string) => {
       store(root, {}, orientation);

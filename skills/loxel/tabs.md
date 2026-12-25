@@ -11,6 +11,7 @@ It prints, for a worktree with one group on the left and two stacked on the righ
 ```json
 {
   "worktree": "/me/app",
+  "link": "loxel://…",
   "windowId": "0b6e…",
   "shown": true,
   "maximized": null,
@@ -36,6 +37,7 @@ Use it to understand what the user means by "the right panel", "the one below Ap
 Each tab has:
 
 - `id`: identifies the tab in its worktree, also after it moves, a worktree switch or a reload. Treat it as opaque. It is not the `lxp_…` page id that `loxel browser-use` takes.
+- `link`: a URL that takes the user to the tab ([below](#linking-to-worktrees-and-tabs)). The top-level `link` is the worktree's own.
 - `type` (`terminal`, `browser`, `code-editor`, `markdown-editor`, `drawing`, `media`, `diff`, `database`) and `title`.
 - `source`: what a `diff` shows (`git` changes, a `patch`, or two `files`) or a `code-editor` shows (a `file`, or `virtual` text with no file).
 - `active`: the worktree's active tab. `visible`: the tab in front in its group. `group`: where the tab is now, a name from `layout`. Read it again before using it: a closed group's id can be reused.
@@ -49,3 +51,17 @@ Things to know:
 - What you open in the background in a worktree the user isn't looking at is listed with `"group": null` until they go there.
 - Incognito tabs are never listed.
 - It never launches Loxel or opens a window: with none open it fails.
+
+## Linking to worktrees and tabs
+
+In a page you build for the user and open in a Loxel browser panel, use each `link` as an `<a href>`: clicking it switches their window to that worktree or tab. Use it for a dashboard of the agents you run in other worktrees, or a page beside the tabs that lists them.
+
+```sh
+loxel tabs --json --worktree ../fix-login | jq -r '.link, (.tabs[] | "\(.title)\t\(.link)")'
+```
+
+- Copy links from this output, never build or edit them: any other form is refused. There are none when the worktree has no `wt-id` (`wt init --worktree-metadata on` adds them; it changes the repository's git config, so ask the user first).
+- Use plain links, not scripts: `window.open` never follows them, and `location.href` doesn't in some embedded pages.
+- The first click asks the user to allow the page's site, by origin, so serve the page from a fixed port.
+- A link shows only what is open. If the tab was closed, the user lands in its worktree with a notice, so list the tabs again when you refresh the page. The page can't tell whether a link worked.
+- What a link shows doesn't get keyboard focus, and a link works only when the user clicks it: it can't start or type anything.

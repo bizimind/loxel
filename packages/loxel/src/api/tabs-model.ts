@@ -24,6 +24,11 @@ export const WorktreeTabSchema = z.object({
    * credential for controlling the page.
    */
   id: z.string(),
+  /**
+   * Takes the user to the tab when they click it in a browser panel's page (`loxel-link.ts`). Left
+   * out when the worktree has no `wt-id`.
+   */
+  link: z.string().optional(),
   /** The kind of panel: `terminal`, `browser`, `code-editor`, `diff`, ... */
   type: z.string(),
   /**
@@ -55,6 +60,8 @@ export type WorktreeTab = z.infer<typeof WorktreeTabSchema>;
 export const WorktreeTabsSchema = z.object({
   /** The worktree's root. */
   worktree: z.string(),
+  /** Takes the user to the worktree, as a tab's `link` does to the tab. */
+  link: z.string().optional(),
   /** The window that answered: a worktree can have other tabs in another window. */
   windowId: z.string(),
   /** Whether that window shows the worktree now, rather than another one. */
@@ -76,7 +83,9 @@ const WindowTabSchema = WorktreeTabSchema.omit({ running: true, unread: true }).
 export type WindowTab = z.infer<typeof WindowTabSchema>;
 
 /** What a window answers the server's `tabs_request` with. */
-export const WindowTabsSchema = WorktreeTabsSchema.omit({ worktree: true, windowId: true }).extend({
-  tabs: z.array(WindowTabSchema),
-});
+export const WindowTabsSchema = WorktreeTabsSchema.omit({
+  worktree: true,
+  link: true,
+  windowId: true,
+}).extend({ tabs: z.array(WindowTabSchema) });
 export type WindowTabs = z.infer<typeof WindowTabsSchema>;

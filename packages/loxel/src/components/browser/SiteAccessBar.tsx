@@ -1,9 +1,10 @@
-import { AppWindowIcon, FileIcon, FolderIcon, NetworkIcon } from "lucide-react";
+import { AppWindowIcon, FileIcon, FolderIcon, NetworkIcon, PanelsTopLeftIcon } from "lucide-react";
 
-import type {
-  SiteAccess,
-  SiteAccessRequest,
-  SitePermissionAnswer,
+import {
+  type SiteAccess,
+  type SiteAccessRequest,
+  type SitePermissionAnswer,
+  isAskedEachTime,
 } from "@/electron/site-permission-protocol";
 
 import { hostOf } from "./BrowserBookmarks";
@@ -16,6 +17,8 @@ function asks(access: SiteAccess): string {
       return "wants to connect to apps and devices on this Mac and your local network";
     case "external-app":
       return access.app ? `wants to open ${access.app}` : `wants to open a ${access.scheme}: link`;
+    case "loxel-link":
+      return "wants to switch Loxel to another tab or worktree";
     case "file-system": {
       const verb = access.write ? "edit" : "view";
       return access.directory
@@ -35,6 +38,8 @@ function iconOf(access: SiteAccess) {
       return NetworkIcon;
     case "external-app":
       return AppWindowIcon;
+    case "loxel-link":
+      return PanelsTopLeftIcon;
     case "file-system":
       return access.directory ? FolderIcon : FileIcon;
     default: {
@@ -45,9 +50,10 @@ function iconOf(access: SiteAccess) {
 }
 
 /**
- * A site asks to open a link in another app (the launch waits), to reach this Mac or the local
+ * A site asks to open a link in another app or to follow one to a worktree or tab (both wait), to reach this Mac or the local
  * network (its requests wait), or to read or write a file or folder the user gave it. File access
- * is never saved: Allow and Block last as long as the page holds the file or folder.
+ * is never saved: Allow and Block last as long as the page holds the file or folder. Nor is an
+ * answer to a page with no origin, which covers the one link.
  */
 export function SiteAccessBar({
   request,
@@ -57,7 +63,9 @@ export function SiteAccessBar({
   onAnswer: (answer: SitePermissionAnswer) => void;
 }) {
   const { access } = request;
-  const once = access.kind === "file-system";
+  const once = isAskedEachTime(access);
+  const name =
+    access.kind === "loxel-link" && access.opaque ? access.opaque : hostOf(access.origin);
   return (
     <SitePermissionBar
       requestKey={JSON.stringify(request)}
@@ -67,7 +75,7 @@ export function SiteAccessBar({
       onBlock={() => onAnswer(once ? "dismiss" : "block")}
       onDismiss={() => onAnswer("dismiss")}
     >
-      <span className="font-medium">{hostOf(access.origin)}</span> {asks(access)}
+      <span className="font-medium">{name}</span> {asks(access)}
     </SitePermissionBar>
   );
 }

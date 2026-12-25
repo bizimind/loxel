@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
 const OPEN_IN_BROWSER_TAB = "open-in-browser-tab";
 const OPEN_IN_NEW_BROWSER_TAB = "browser:open-in-new-tab";
+const LOXEL_LINK_FOLLOW = "loxel-link:follow";
 const SET_DOCK_BADGE = "set-dock-badge";
 const WINDOW_FOCUS_CHANGE = "window:focus-change";
 const WINDOW_FULL_SCREEN_CHANGE = "window:full-screen-change";
@@ -98,6 +99,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
       callback(webContentsId, url, background);
     ipcRenderer.on(OPEN_IN_NEW_BROWSER_TAB, handler);
     return () => ipcRenderer.removeListener(OPEN_IN_NEW_BROWSER_TAB, handler);
+  },
+  onFollowLoxelLink: (callback) => {
+    const handler = (_event, link) => callback(link);
+    ipcRenderer.on(LOXEL_LINK_FOLLOW, handler);
+    return () => ipcRenderer.removeListener(LOXEL_LINK_FOLLOW, handler);
   },
   macOSVersion: process.platform === "darwin" ? process.getSystemVersion() : undefined,
   setDockBadge: (count) => ipcRenderer.send(SET_DOCK_BADGE, count),

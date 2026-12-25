@@ -36,7 +36,7 @@ Relative paths resolve against your current directory and take no `:line` suffix
 - [browser.md](browser.md): opening pages and PRs, incognito tabs, and testing a page yourself: `--browser-use` and `loxel browser-use` to click, fill, read the console and take screenshots, or another CDP tool.
 - [terminals.md](terminals.md): starting dev servers, watchers and other agents in new terminals, and the user's setting that may ask first.
 - [layout.md](layout.md): which worktree a panel opens in, where in the layout (`--split`, `--group`, `--replace`), and focus.
-- [tabs.md](tabs.md): listing the tabs open in your worktree or another one, and whether their terminals still run.
+- [tabs.md](tabs.md): listing the tabs open in your worktree or another one, whether their terminals still run, and links that take the user to a worktree or tab from a page you build, such as a dashboard of your agents.
 
 ## Keep the user oriented
 

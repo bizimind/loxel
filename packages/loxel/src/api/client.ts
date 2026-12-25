@@ -460,6 +460,13 @@ export async function getPathInfo(server: ServerId, path: string) {
   }>(`/path-info?${new URLSearchParams({ path }).toString()}`);
 }
 
+/** The path of `server`'s worktree with `wt-id` `id`, or null when none of its projects has it. */
+export async function findWorktree(server: ServerId, id: string) {
+  return connectionOf(server).fetchJson<{ path: string | null }>(
+    `/worktree/find?${new URLSearchParams({ id }).toString()}`,
+  );
+}
+
 export async function createDetachedFile(
   wt: WorktreeRef,
   options: { prefix: string; ext?: string; content?: string },
