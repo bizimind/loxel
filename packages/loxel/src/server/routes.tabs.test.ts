@@ -153,7 +153,7 @@ describe("POST /api/tabs", () => {
     for (const command of [
       undefined,
       { action: "explode" },
-      { action: "close", tabs: [], force: false },
+      { action: "close", tabs: [] },
       { action: "move", tab: "diff", target: both },
     ]) {
       expect((await post({ worktree, command })).status).toBe(400);

@@ -64,7 +64,7 @@ loxel group maximize <tab|group>
 loxel group restore                          # undo maximize
 ```
 
-- They print nothing on success. Otherwise each problem is a line on stderr, and the exit code is 1; `close` still closes the other tabs.
-- `close` leaves a tab with unsaved edits open, always. It leaves a terminal running a program open unless you pass `--force`, which ends the program: another agent, a dev server, or your own terminal. Use it only when the user asked for that terminal to go.
+- They print nothing on success. Otherwise each problem is a line on stderr, and the exit code is 1.
+- `close` asks the user in a dialog, and exits with code 3 at once, before they answer. Name all the tabs in one command so they are asked once, tell them the question is waiting in Loxel, and don't retry. List the tabs later to see whether they agreed.
 - Only `focus` moves the user: use it when they asked to see the tab. The others keep their tab and cursor, though closing the tab they are on, or maximizing another group, takes the keyboard from them.
 - They work in a worktree the user isn't looking at, except `maximize`. A tab with `"group": null` can't be moved yet.

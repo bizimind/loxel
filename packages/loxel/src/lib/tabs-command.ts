@@ -5,11 +5,13 @@
  */
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
 
-import * as api from "@/api/client";
 import type { TabTarget, TabsCommand, TabsCommandResult } from "@/api/tabs-command-model";
+import type { WindowTab } from "@/api/tabs-model";
 import type { WorktreeRef } from "@/api/worktree-ref";
 import { changeCenterLayout, settledCenter } from "@/components/dockview/change-center-layout";
+import { askToCloseTabs } from "@/components/dockview/close-tabs-dialog";
 import { endTerminal } from "@/components/dockview/closed-panels";
+import { showToast } from "@/components/ui/toast";
 import { layoutKeyOf } from "@/store/active-worktree";
 import { closeBrowserPage } from "@/store/browser-pages";
 import { closeTabOf } from "@/store/closed-tabs";
@@ -19,10 +21,14 @@ import { canToggleGroupMaximized } from "./center-maximize";
 import { holdFocusOn, holdPanelFocus, releasePanelFocus } from "./focus-hold";
 import { focusActiveCenterPanel } from "./focus-navigation";
 import { FOCUS_AREA_ATTR, type FocusAreaName } from "./focus-targets";
+import { frontendLog } from "./frontend-logger";
 import { cancelPendingOpen, opensFinished, showWorktree } from "./open-path";
 import { keepingUserFocus } from "./panel-creators";
-import { hasUnsavedEdits } from "./unsaved-edits";
+import { pathName } from "./project-file-helpers";
+import { discardEdits, hasUnsavedEdits, saveEdits } from "./unsaved-edits";
 import { waitingTab, windowTabs } from "./window-tabs";
+
+const uiLog = frontendLog.child("ui");
 
 /** The command cannot be done, for a reason to print; anything else thrown is a bug. */
 class Refusal extends Error {}
@@ -38,7 +44,11 @@ export function runTabsCommand(
   worktree: WorktreeRef,
   command: TabsCommand,
 ): Promise<TabsCommandResult> {
-  const result = commandChain.then(() => runNext(worktree, command));
+  return inOrder(() => runNext(worktree, command));
+}
+
+function inOrder<T>(run: () => Promise<T>): Promise<T> {
+  const result = commandChain.then(run);
   commandChain = result.catch(() => {});
   return result;
 }
@@ -47,27 +57,29 @@ async function runNext(worktree: WorktreeRef, command: TabsCommand): Promise<Tab
   // So that `loxel a.ts && loxel tabs move ...` finds the tab.
   await opensFinished();
   try {
-    return { failures: await run(worktree, command) };
+    if (command.action === "close") return await askToClose(worktree, command.tabs);
+    await run(worktree, command);
+    return { failures: [] };
   } catch (err) {
     if (err instanceof Refusal) return { failures: [err.message] };
     throw err;
   }
 }
 
-/** Resolves to what could not be done, when some of it was. */
-async function run(worktree: WorktreeRef, command: TabsCommand): Promise<string[]> {
+async function run(
+  worktree: WorktreeRef,
+  command: Exclude<TabsCommand, { action: "close" }>,
+): Promise<void> {
   switch (command.action) {
     case "move":
       await change(worktree, (dv) => moveTab(worktree, dv, command.tab, command.target));
-      return [];
+      return;
     case "focus":
       await focusTab(worktree, command.tab);
-      return [];
-    case "close":
-      return closeTabs(worktree, command.tabs, command.force);
+      return;
     case "merge-groups":
       await change(worktree, (dv) => mergeGroups(dv, command.group, command.into));
-      return [];
+      return;
     case "maximize":
       await changeCenterLayout(layoutKeyOf(worktree), (dv, shown) => {
         // Not saved with a layout (`layoutSnapshot`), so there is nothing to change.
@@ -78,12 +90,12 @@ async function run(worktree: WorktreeRef, command: TabsCommand): Promise<string[
         }
         maximize(dv, command.target);
       });
-      return [];
+      return;
     case "restore":
       await changeCenterLayout(layoutKeyOf(worktree), (dv) => {
         if (dv.hasMaximizedGroup()) keepingUserPlace(dv, () => dv.exitMaximizedGroup());
       });
-      return [];
+      return;
     default: {
       const _exhaustive: never = command;
       throw new Error(`Unknown tabs command: ${String(_exhaustive)}`);
@@ -281,70 +293,63 @@ async function pendingOpensPlaced(worktree: WorktreeRef): Promise<void> {
   unsubscribe();
 }
 
-/** Close each tab that can be; resolves to why the others stay open. */
-async function closeTabs(worktree: WorktreeRef, refs: string[], force: boolean): Promise<string[]> {
-  // First, so that what the terminals run is not asked long before they close.
-  await settledCenter(layoutKeyOf(worktree));
-  const busy = force ? () => null : await busyTerminal(worktree);
-  return change(worktree, (dv) => {
-    // Once each: a tab named twice, in either form, would be reported missing the second time.
-    const byTab = new Map(refs.map((ref) => [findTab(dv, ref)?.id ?? ref, ref]));
-    return [...byTab.values()].flatMap((ref) => {
-      const problem = closeTab(worktree, dv, ref, busy);
-      return problem === null ? [] : [problem];
-    });
+// -- Closing --
+
+/**
+ * Ask the user to close `refs`, and close them once they agree. Resolves as soon as they are asked:
+ * they may be away, and other commands must not wait for them.
+ */
+async function askToClose(worktree: WorktreeRef, refs: string[]): Promise<TabsCommandResult> {
+  const { tabs } = await windowTabs(worktree);
+  const found = new Map<string, WindowTab>();
+  const failures: string[] = [];
+  for (const ref of refs) {
+    const tab = tabs.find(({ id, group }) => names(ref, id, group));
+    if (tab) found.set(tab.id, tab);
+    else failures.push(noTab(ref));
+  }
+  if (found.size === 0) return { failures };
+  void closeOnceAgreed(worktree, [...found.values()]).catch((err: unknown) => {
+    uiLog.error("Could not close tabs", { error: err instanceof Error ? err : undefined });
+    showToast("Could not close the tabs");
   });
+  return { failures, asked: true };
 }
 
-type BusyCheck = (terminalId: string) => string | null;
-
-/** Tells why a terminal must not be closed: what it runs. */
-async function busyTerminal({ server }: WorktreeRef): Promise<BusyCheck> {
-  const running = await api.getRunningTerminals(server, { programs: true });
-  const programs = new Map(running.map(({ id, program }) => [id, program]));
-  return (terminalId) => {
-    // Its shell ended, or it is at its prompt.
-    if (!programs.has(terminalId)) return null;
-    const program = programs.get(terminalId);
-    if (program === null) return null;
-    return program === undefined
-      ? "it may be running a program (--force closes it anyway)"
-      : `${program} is running in it (--force closes it anyway)`;
-  };
-}
-
-/** Returns why the tab stays open, or null once it is closed. */
-function closeTab(
-  worktree: WorktreeRef,
-  dv: DockviewApi,
-  ref: string,
-  busy: BusyCheck,
-): string | null {
-  const panel = findTab(dv, ref);
-  if (!panel) return closeWaiting(worktree, ref, busy);
-  if (hasUnsavedEdits(worktree, panel)) return `${ref} stays open: it has unsaved edits`;
-  const terminalId: unknown = panel.params?.terminalId;
-  const reason = typeof terminalId === "string" ? busy(terminalId) : null;
-  if (reason) return `${ref} stays open: ${reason}`;
-  closeTabOf(layoutKeyOf(worktree), panel);
-  // Or the tab would come back with the worktree.
-  for (const open of findWaiting(worktree, panel.id)) cancelPendingOpen(worktree, open);
-  return null;
-}
-
-/** Close a tab before it is created: give up its open, and end what already runs for it. */
-function closeWaiting(worktree: WorktreeRef, ref: string, busy: BusyCheck): string | null {
-  const opens = findWaiting(worktree, ref);
-  if (opens.length === 0) return noTab(ref);
-  for (const open of opens) {
-    if (open.kind === "terminal") {
-      const { terminalId } = open.terminal;
-      const reason = busy(terminalId);
-      if (reason) return `${ref} stays open: ${reason}`;
-      endTerminal(worktree.server, terminalId);
+async function closeOnceAgreed(worktree: WorktreeRef, tabs: WindowTab[]): Promise<void> {
+  const answer = await askToCloseTabs({
+    worktree: pathName(worktree.path),
+    tabs: tabs.map((tab) => ({
+      title: tab.title,
+      isTerminal: tab.type === "terminal",
+      isUnsaved: hasUnsavedEdits(worktree, tab),
+    })),
+  });
+  if (answer === "cancel") return;
+  const closing: WindowTab[] = [];
+  for (const tab of tabs) {
+    if (answer === "discard") discardEdits(worktree, tab);
+    if (answer === "save" && !(await saveEdits(worktree, tab))) {
+      showToast(`Could not save ${tab.title}, so its tab stays open`);
+      continue;
     }
-    if (open.kind === "url") closeBrowserPage(ref);
+    closing.push(tab);
+  }
+  await inOrder(() =>
+    change(worktree, (dv) => {
+      for (const { id } of closing) closeTab(worktree, dv, id);
+    }),
+  );
+}
+
+/** Close a tab, unless it closed while the user was asked. */
+function closeTab(worktree: WorktreeRef, dv: DockviewApi, id: string): void {
+  const panel = dv.getPanel(id);
+  if (panel) closeTabOf(layoutKeyOf(worktree), panel);
+  // Or the tab would come back with the worktree.
+  for (const open of findWaiting(worktree, id)) {
+    if (open.kind === "terminal") endTerminal(worktree.server, open.terminal.terminalId);
+    if (open.kind === "url") closeBrowserPage(id);
     cancelPendingOpen(worktree, open);
   }
-  return null;
 }

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DockviewApi } from "dockview-react";
 
 import { localRef } from "@/api/local-server";
-import type { RunningTerminal } from "@/api/running-terminals-model";
 import type { TabsCommand } from "@/api/tabs-command-model";
 
 // The editors' module-level caches pull in Milkdown and Excalidraw.
@@ -17,20 +17,30 @@ mock.module("@/components/excalidraw-editor/ExcalidrawEditor", () => ({
 
 /** What the server's store holds, by key. */
 const stored = new Map<string, string>();
-let running: Array<Pick<RunningTerminal, "id" | "program">> = [];
+/** The files written, unless `failWrites`. */
+let writes: Array<{ path: string; content: string }> = [];
+let failWrites = false;
 let sent: Array<{ type: string; id?: string }> = [];
 const actualClient = await import("@/api/client");
 mock.module("@/api/client", () => ({
   ...actualClient,
   getStore: async (key: string) => stored.get(key) ?? null,
   putStore: async (key: string, value: string) => void stored.set(key, value),
-  getRunningTerminals: async () => running,
+  writeFileContent: async (
+    _server: string,
+    { path, content }: { path: string; content: string },
+  ) => {
+    if (failWrites) throw new Error("read-only");
+    writes.push({ path, content });
+    return { success: true };
+  },
   sendTo: (_server: string, message: { type: string }) => void sent.push(message),
 }));
 const actualProjects = await import("@/store/projects");
 mock.module("@/store/projects", () => ({ ...actualProjects, whenProjectsLoaded: async () => {} }));
 
 const { createDockview } = await import("dockview-react");
+const { CloseTabsDialogHost } = await import("@/components/dockview/close-tabs-dialog");
 const { releaseClosedPanels } = await import("@/components/dockview/closed-panels");
 const { layoutSnapshot } = await import("@/components/dockview/layout-snapshot");
 const { replaceSavedLayout } = await import("@/components/dockview/PersistedLayout");
@@ -99,8 +109,21 @@ async function tabsOf(worktree = SHOWN): Promise<string[]> {
 
 const run = async (command: TabsCommand, worktree = SHOWN) =>
   (await runTabsCommand(worktree, command)).failures;
-const close = (tabs: string[], { force = false, worktree = SHOWN } = {}) =>
-  run({ action: "close", tabs, force }, worktree);
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+/** Ask to close `tabs`, which renders the question. */
+const askToClose = (tabs: string[], worktree = SHOWN) =>
+  act(() => runTabsCommand(worktree, { action: "close", tabs }));
+/** Ask to close `tabs`, answer the question with `answer`, and wait for them to be gone. */
+async function close(tabs: string[], { answer = "Close", worktree = SHOWN } = {}) {
+  const { failures, asked } = await askToClose(tabs, worktree);
+  expect(asked).toBe(true);
+  press(answer);
+  await waitFor(async () => {
+    const open = (await windowTabs(worktree)).tabs;
+    expect(open.filter(({ id }) => tabs.includes(id))).toHaveLength(0);
+  });
+  return failures;
+}
 const [left, right] = [0, 1].map((index) => () => dv.groups[index]!.id) as [
   () => string,
   () => string,
@@ -113,8 +136,10 @@ let stopReleasing: () => void;
 
 beforeEach(() => {
   stored.clear();
-  running = [];
+  writes = [];
+  failWrites = false;
   sent = [];
+  render(<CloseTabsDialogHost />);
   center = document.createElement("div");
   for (const [name, value] of Object.entries(focusAreaProps("center"))) {
     center.setAttribute(name, value);
@@ -142,6 +167,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   setCenterApi(null);
   stopReleasing();
   dv.dispose();
@@ -181,21 +207,21 @@ describe.each([
     expect((await windowTabs(worktree)).layout).toEqual({ group: second });
   });
 
-  test("closing leaves out what is missing or busy, and closes the rest", async () => {
-    running = [
-      { id: "t1", program: "claude" },
-      { id: "t2", program: null },
-    ];
-    expect(await close([file("a"), "gone", "terminal-t1", "terminal-t2"], { worktree })).toEqual([
-      "no open tab gone in this worktree",
-      "terminal-t1 stays open: claude is running in it (--force closes it anyway)",
-    ]);
+  test("closing asks first, and reports a tab it does not have", async () => {
+    const before = await tabsOf(worktree);
+    expect(await askToClose([file("a"), "gone", "terminal-t2"], worktree)).toEqual({
+      failures: ["no open tab gone in this worktree"],
+      asked: true,
+    });
+    expect(screen.getByText("Close 2 tabs?")).toBeDefined();
+    press("Cancel");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await tabsOf(worktree)).toEqual(before);
+
+    await close([file("a"), "terminal-t2"], { worktree });
     expect(await tabsOf(worktree)).toEqual(["b c*", "t1*"]);
     expect(endedTerminals()).toEqual(["t2"]);
     expect(takeLastClosedTab(worktree, () => false)?.id).toBe("terminal-t2");
-
-    expect(await close(["terminal-t1"], { worktree, force: true })).toEqual([]);
-    expect(await tabsOf(worktree)).toEqual(["b c*"]);
   });
 
   test("an unknown tab or group changes nothing", async () => {
@@ -238,11 +264,12 @@ describe("a worktree that is not shown", () => {
     const data = layoutSnapshot(hidden);
     stored.set(key, JSON.stringify({ version: CENTER_LAYOUT_VERSION, data }));
     hidden.dispose();
-    const options = { worktree: FETCHED, force: true };
+    const beside = (tab: string, after: string) =>
+      run({ action: "move", tab, target: { after } }, FETCHED);
     expect(
-      await Promise.all([close(["terminal-t1"], options), close([file("a")], options)]),
+      await Promise.all([beside("terminal-t1", file("c")), beside(file("a"), "terminal-t2")]),
     ).toEqual([[], []]);
-    expect(await tabsOf(FETCHED)).toEqual(["b c*", "t2*"]);
+    expect(await tabsOf(FETCHED)).toEqual(["b c* t1", "t2* a"]);
   });
 
   test("a closed tab does not come back from opens of its file still waiting", async () => {
@@ -268,9 +295,7 @@ describe("a worktree that is not shown", () => {
     const move: TabsCommand = { action: "move", tab: "terminal-w", target: { group: left() } };
     expect((await run(move, HIDDEN))[0]).toContain("terminal-w is in no group yet");
 
-    running = [{ id: "w", program: "vite" }];
-    expect((await close(["terminal-w"], { worktree: HIDDEN }))[0]).toContain("vite is running");
-    expect(await close(["terminal-w"], { worktree: HIDDEN, force: true })).toEqual([]);
+    expect(await close(["terminal-w"], { worktree: HIDDEN })).toEqual([]);
     expect(endedTerminals()).toEqual(["w"]);
     expect(getWorktreeUI(HIDDEN).getState().pendingOpens).toEqual([]);
   });
@@ -316,7 +341,8 @@ describe("in the shown worktree", () => {
   });
 
   test("a tab named in both forms closes once", async () => {
-    expect(await close([file("a"), `${left()}/${file("a")}`])).toEqual([]);
+    await close([file("a"), `${left()}/${file("a")}`]);
+    expect(await tabsOf()).toEqual(["b c*", "t1 t2*"]);
   });
 
   test("no tab gets the keyboard in place of the one that closed", async () => {
@@ -326,20 +352,50 @@ describe("in the shown worktree", () => {
     expect(isPanelFocusHeld()).toBe(true);
   });
 
-  test("a tab with unsaved edits stays open, with --force too", async () => {
-    const store = useEditorStateStore.getState();
+  describe("a tab with unsaved edits", () => {
     const key = fileEditorKey(SHOWN.server, "/a");
-    store.openFile(key, SHOWN.server, "/a");
-    store.markDirty(key);
-    expect(await close([file("a"), file("b")], { force: true })).toEqual([
-      `${file("a")} stays open: it has unsaved edits`,
-    ]);
-    expect(await tabsOf()).toEqual(["a c*", "t1 t2*"]);
+    let taken: number;
+
+    beforeEach(() => {
+      taken = 0;
+      const store = useEditorStateStore.getState();
+      store.openFile(key, SHOWN.server, "/a");
+      store.markDirty(key);
+      store.registerPendingEdit(key, () => {
+        taken++;
+        return { content: "mine" };
+      });
+    });
+
+    test("is saved, then closed", async () => {
+      await close([file("a")], { answer: "Save and Close" });
+      expect(writes).toEqual([{ path: "/a", content: "mine" }]);
+    });
+
+    test("is closed without saving", async () => {
+      await close([file("a")], { answer: "Discard and Close" });
+      expect(writes).toEqual([]);
+      // Its autosave is off, and nothing is left for the outbox to keep.
+      expect(taken).toBe(1);
+      expect(useEditorStateStore.getState().files.get(key)?.state).toBe("clean");
+    });
+
+    test("stays open when it cannot be saved, while the others close", async () => {
+      failWrites = true;
+      await askToClose([file("a"), file("b")]);
+      press("Save and Close");
+      await waitFor(async () => expect(await tabsOf()).toEqual(["a c*", "t1 t2*"]));
+    });
   });
 
-  test("a terminal whose program is unknown stays open", async () => {
-    running = [{ id: "t1", program: undefined }];
-    expect((await close(["terminal-t1"]))[0]).toContain("may be running a program");
+  test("several questions wait their turn", async () => {
+    const closing = (tab: string) => runTabsCommand(SHOWN, { action: "close", tabs: [tab] });
+    await act(() => Promise.all([closing(file("a")), closing(file("b"))]));
+    expect(screen.getByText('Close "a"?')).toBeDefined();
+    press("Cancel");
+    expect(screen.getByText('Close "b"?')).toBeDefined();
+    press("Close");
+    await waitFor(async () => expect(await tabsOf()).toEqual(["a c*", "t1 t2*"]));
   });
 
   test("a group is maximized with its front tab or the one named, and restored", async () => {
@@ -378,6 +434,8 @@ describe("in the shown worktree", () => {
 
   test("an incognito tab is not found", async () => {
     dv.addPanel({ id: "browser-x", component: "browser", params: { incognito: true, url: "" } });
-    expect(await close(["browser-x"])).toEqual(["no open tab browser-x in this worktree"]);
+    expect(await run({ action: "close", tabs: ["browser-x"] })).toEqual([
+      "no open tab browser-x in this worktree",
+    ]);
   });
 });

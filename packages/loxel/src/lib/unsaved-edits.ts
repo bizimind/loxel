@@ -1,46 +1,71 @@
-/** Whether closing a center tab would leave edits behind that its file does not have. */
-import type { IDockviewPanel } from "dockview-react";
-
-import { type WorktreeRef, sameOptionalWorktreeRef } from "@/api/worktree-ref";
+/** The unsaved edits a center tab holds, to save or discard before it closes. */
+import type { WorktreeRef } from "@/api/worktree-ref";
 import { editableSideKey, workingTreeSideKey } from "@/components/diff/use-editable-side";
-import { useCommentStore } from "@/store/comments";
 import { type EditorKey, fileEditorKey, useEditorStateStore } from "@/store/editor-state";
 import { getCenterPanelDef } from "@/store/panel-config";
 import { getWorktreeUI } from "@/store/worktree-ui";
-import { useWorktreeStore } from "@/store/worktrees";
 
-import { findAdoptableEntry } from "./save-outbox";
+import { saveEditorContent } from "./save-editor-content";
+import { forgetEditorSave } from "./save-outbox";
 
-/**
- * Whether `panel`, a tab of `worktree`, has unsaved edits. A tab not mounted has none in an editor,
- * but its last save can still wait in the outbox, for the tab to show again.
- */
-export function hasUnsavedEdits(worktree: WorktreeRef, panel: IDockviewPanel): boolean {
-  const { files } = useEditorStateStore.getState();
-  const isUnsaved = (key: EditorKey) => (files.get(key)?.state ?? "clean") !== "clean";
-  const { server } = worktree;
-  const type = getCenterPanelDef(panel.id)?.type;
-  if (type === "compare") {
-    return (["old", "new"] as const).some((side) => isUnsaved(editableSideKey(panel.id, side)));
-  }
+/** A center tab: its id, and the file it shows, if any. */
+interface EditorTab {
+  id: string;
+  filePath?: string;
+}
+
+/** The keys of the editors a tab can have. */
+function editorKeys(worktree: WorktreeRef, { id, filePath }: EditorTab): EditorKey[] {
+  const { server, path } = worktree;
+  const type = getCenterPanelDef(id)?.type;
+  if (type === "compare") return [editableSideKey(id, "old"), editableSideKey(id, "new")];
   if (type === "diff") {
     const { selectedDiffFile } = getWorktreeUI(worktree).getState();
-    if (
-      selectedDiffFile !== null &&
-      isUnsaved(workingTreeSideKey(server, `${worktree.path}/${selectedDiffFile}`))
-    ) {
-      return true;
-    }
-    // A review comment being written. The store holds the shown worktree's.
-    const { activeWorktree } = useWorktreeStore.getState();
-    return (
-      sameOptionalWorktreeRef(worktree, activeWorktree) &&
-      useCommentStore.getState().pendingAnchor !== null
-    );
+    return selectedDiffFile === null
+      ? []
+      : [workingTreeSideKey(server, `${path}/${selectedDiffFile}`)];
   }
-  const filePath: unknown = panel.params?.filePath;
-  if (typeof filePath !== "string") return false;
-  return (
-    isUnsaved(fileEditorKey(server, filePath)) || findAdoptableEntry(server, filePath) !== null
-  );
+  return filePath === undefined ? [] : [fileEditorKey(server, filePath)];
+}
+
+/**
+ * The editors of `tab` with unsaved edits. A tab not mounted has none: a save that failed as it
+ * unmounted waits in the outbox, which keeps it when the tab closes.
+ */
+function unsavedEditors(worktree: WorktreeRef, tab: EditorTab): EditorKey[] {
+  const { files } = useEditorStateStore.getState();
+  return editorKeys(worktree, tab).filter((key) => (files.get(key)?.state ?? "clean") !== "clean");
+}
+
+export function hasUnsavedEdits(worktree: WorktreeRef, tab: EditorTab): boolean {
+  return unsavedEditors(worktree, tab).length > 0;
+}
+
+/** Save the tab's edits, over a version on disk they conflict with too. Resolves to whether it did. */
+export async function saveEdits(worktree: WorktreeRef, tab: EditorTab): Promise<boolean> {
+  for (const key of unsavedEditors(worktree, tab)) {
+    const editor = useEditorStateStore.getState().files.get(key);
+    if (!editor) continue;
+    const edit = editor.takePendingEdit?.();
+    const content = edit?.content ?? editor.getEditorContent?.() ?? null;
+    if (content === null) return false;
+    const { server, filePath } = editor;
+    if (!(await saveEditorContent(server, filePath, content, worktree, edit?.options, key))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Give up the tab's edits, so that closing it neither saves nor keeps them. */
+export function discardEdits(worktree: WorktreeRef, tab: EditorTab): void {
+  for (const key of unsavedEditors(worktree, tab)) {
+    const store = useEditorStateStore.getState();
+    const editor = store.files.get(key);
+    if (!editor) continue;
+    // Taking them cancels the autosave.
+    editor.takePendingEdit?.();
+    forgetEditorSave(editor);
+    store.acceptDiskVersion(key);
+  }
 }

@@ -532,10 +532,8 @@ describe("commands on open tabs", () => {
     expect(command("close", "t1", "editor-/a b.md")).toEqual({
       action: "close",
       tabs: ["t1", "editor-/a b.md"],
-      force: false,
     });
-    expect(command("close", "t1", "--force")).toMatchObject({ force: true });
-    expect(() => command("close", "--force")).toThrow("close needs a tab");
+    expect(() => command("close")).toThrow("close needs a tab");
     // An unset variable in a script.
     expect(() => command("close", "t1", "")).toThrow("an id cannot be empty");
   });

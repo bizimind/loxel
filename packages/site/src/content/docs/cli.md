@@ -38,7 +38,7 @@ loxel terminal [--cwd <dir>] [--title <name>] [open flags] [--] [command...]
 loxel tabs --json [--worktree <path>]
 loxel tabs move <tab> (--group <group> [--first] | --before <tab> | --after <tab>) [--worktree <path>]
 loxel tabs focus <tab> [--worktree <path>]
-loxel tabs close <tab>... [--force] [--worktree <path>]
+loxel tabs close <tab>... [--worktree <path>]
 loxel group merge <group> --into <group> [--worktree <path>]
 loxel group maximize <tab | group> [--worktree <path>]
 loxel group restore [--worktree <path>]
@@ -242,7 +242,7 @@ These commands change the tabs that `loxel tabs --json` lists, so you can tell a
 | `loxel tabs move <tab> --group <group>`    | Moves the tab to the end of a group, or to its start with `--first`                               |
 | `loxel tabs move <tab> --before <tab>`     | Moves the tab right before another tab, in that tab's group. `--after <tab>` moves it right after |
 | `loxel tabs focus <tab>`                   | Shows the tab and gives it the keyboard, switching the window to its worktree if needed           |
-| `loxel tabs close <tab>...`                | Closes one or more tabs                                                                           |
+| `loxel tabs close <tab>...`                | Closes one or more tabs, once you agree                                                           |
 | `loxel group merge <group> --into <group>` | Moves all of a group's tabs to the end of another group                                           |
 | `loxel group maximize <tab \| group>`      | [Maximizes](/docs/panel-layout#center) a group, bringing the tab to its front if you name one     |
 | `loxel group restore`                      | Brings back the groups behind a maximized one                                                     |
@@ -252,9 +252,9 @@ These commands change the tabs that `loxel tabs --json` lists, so you can tell a
 loxel tabs --json | jq -r '.tabs[] | select(.type == "diff") | .id' | xargs loxel tabs close
 ```
 
-They print nothing when they succeed. An unknown tab or group, or anything else Loxel can't do, is an error and exits with status 1.
+Apart from `close`, they print nothing when they succeed. An unknown tab or group, or anything else Loxel can't do, is an error and exits with status 1.
 
-**Closing never discards your work.** A tab with unsaved edits stays open, even with `--force`. A terminal that is running a program stays open unless you add `--force`, which ends the program. The command says which tabs stayed open and why, closes the others, and exits with status 1. A closed tab can be reopened like any other.
+**Closing asks you first.** A dialog in Loxel lists the tabs, and nothing closes until you click **Close**. If any has unsaved changes, you choose **Save and Close**, **Discard and Close** or **Cancel** instead. Closing a terminal ends anything running in it. The command doesn't wait for you: it prints that Loxel is asking you, and exits with status 3. A closed tab can be reopened like any other.
 
 **Only `focus` takes you somewhere.** The other commands never switch your worktree, and leave the tab you are on active with your cursor in it. If a command closes that tab or hides it behind a maximized group, no other tab gets the keyboard until you click, so nothing you type ends up in the wrong terminal. Run outside a Loxel terminal, `focus` also brings Loxel to the front.
 

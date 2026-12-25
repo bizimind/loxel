@@ -16,12 +16,8 @@ export type TabTarget = z.infer<typeof TabTargetSchema>;
 export const TabsCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("move"), tab: z.string().min(1), target: TabTargetSchema }),
   z.strictObject({ action: z.literal("focus"), tab: z.string().min(1) }),
-  z.strictObject({
-    action: z.literal("close"),
-    tabs: z.array(z.string().min(1)).min(1),
-    /** Close terminals that are running a program too. Never closes unsaved edits. */
-    force: z.boolean(),
-  }),
+  /** Closes them once the user says so in the window. */
+  z.strictObject({ action: z.literal("close"), tabs: z.array(z.string().min(1)).min(1) }),
   z.strictObject({
     action: z.literal("merge-groups"),
     group: z.string().min(1),
@@ -41,6 +37,10 @@ export const TabsCommandBodySchema = z.object({
 });
 export type TabsCommandBody = z.infer<typeof TabsCommandBodySchema>;
 
-/** What the window could not do, one message each: none when it did all of it. */
-export const TabsCommandResultSchema = z.object({ failures: z.array(z.string()) });
+export const TabsCommandResultSchema = z.object({
+  /** What the window could not do, one message each: none when it did all of it. */
+  failures: z.array(z.string()),
+  /** The window is asking the user, and has not done it yet. */
+  asked: z.literal(true).optional(),
+});
 export type TabsCommandResult = z.infer<typeof TabsCommandResultSchema>;

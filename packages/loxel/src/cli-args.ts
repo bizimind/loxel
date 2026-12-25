@@ -42,7 +42,7 @@ const TABS_SYNOPSIS = [
   "loxel tabs --json [--worktree <path>]",
   "loxel tabs move <tab> (--group <group> [--first] | --before <tab> | --after <tab>) [--worktree <path>]",
   "loxel tabs focus <tab> [--worktree <path>]",
-  "loxel tabs close <tab>... [--force] [--worktree <path>]",
+  "loxel tabs close <tab>... [--worktree <path>]",
 ].join("\n       ");
 
 const GROUP_SYNOPSIS = [
@@ -488,15 +488,9 @@ export function parseTabsArgs(args: string[], baseDir: string): TabsArgs {
       };
     }
     case "close": {
-      let force = false;
-      const { ids, worktree } = parseIds(rest, baseDir, TABS_USAGE, (flag) => {
-        if (flag.name !== "--force") return false;
-        flag.noValue();
-        force = true;
-        return true;
-      });
+      const { ids, worktree } = parseIds(rest, baseDir, TABS_USAGE);
       if (ids.length === 0) throw usageError("close needs a tab", TABS_USAGE);
-      return { command: { action: "close", tabs: ids, force }, ...worktree };
+      return { command: { action: "close", tabs: ids }, ...worktree };
     }
     case undefined:
     default:

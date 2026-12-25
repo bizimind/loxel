@@ -26,8 +26,8 @@ import { requestTabs, requestTabsCommand } from "./tabs-request";
 import { isHttpUrl } from "./url-utils";
 
 /**
- * The exit status when an agent's terminal waits for the user's answer in Loxel ("When an Agent
- * Starts a Terminal" is Ask): nothing started, and nothing failed either.
+ * The exit status when the user has yet to answer in Loxel, about closing tabs or an agent's terminal
+ * ("When an Agent Starts a Terminal" is Ask): nothing was done, and nothing failed either.
  */
 const ASKED_EXIT_CODE = 3;
 
@@ -187,8 +187,14 @@ async function manageTabs(parsed: TabsArgs): Promise<void> {
     return;
   }
   const body = { worktree, ...(windowId ? { windowId } : {}), command };
-  const { failures } = await requestTabsCommand(SOCKET_URL, body, options);
+  const { failures, asked } = await requestTabsCommand(SOCKET_URL, body, options);
   for (const message of failures) process.stderr.write(`loxel: ${message}\n`);
+  if (asked) {
+    process.stderr.write(
+      "loxel: Loxel is asking the user whether to close the tabs. They close only if the user agrees. Do not retry: tell the user the question waits for them in Loxel.\n",
+    );
+    process.exitCode = ASKED_EXIT_CODE;
+  }
   if (failures.length > 0) process.exitCode = 1;
   // As for an open with focus: typed outside Loxel, it also brings Loxel to the front.
   else if (command.action === "focus" && !server.given) launchLoxel();
