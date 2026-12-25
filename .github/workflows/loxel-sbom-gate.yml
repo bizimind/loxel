@@ -5,10 +5,6 @@ name: Loxel SBOM gate
 # Linux, so the platform packages differ from the macOS app's: each macOS build scans its own SBOM.
 on:
   workflow_call:
-    inputs:
-      ref:
-        description: "The ref to scan (the caller's commit by default)"
-        type: string
 
 permissions:
   contents: read
@@ -20,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          # The pull request's merge commit, or, for a release, main's tip: what check-and-bump
+          # releases, which may be newer than the commit that triggered the run.
+          ref: ${{ github.event_name != 'pull_request' && 'main' || '' }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
