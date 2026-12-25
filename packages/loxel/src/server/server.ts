@@ -1197,8 +1197,8 @@ function teardownProject(cwd: string): void {
 // --- Idle cleanup and auto-shutdown ---
 
 const IDLE_SHUTDOWN_MS = 30_000;
-/** Grace period for orphaned terminals to be reattached before they are destroyed. */
-const ORPHAN_CLEANUP_MS = 5 * 60_000;
+/** The wait before an idle shutdown that would end running terminals. */
+const IDLE_WITH_TERMINALS_MS = 5 * 60_000;
 /** Runs while no app client is connected; a connecting client cancels it. */
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let shuttingDown = false;
@@ -1245,8 +1245,6 @@ const terminalManager = new TerminalManager(terminalHosts, {
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
-/** A panel for the terminal is waiting in the inbox: it is not an orphan. */
-const queuedTerminal = (id: string) => openInbox.holdsTerminal(id);
 const AGENT_TERMINAL_WORKTREES_STORE_KEY = "agent-terminal-worktrees";
 /** The terminals agents asked for while the user has to answer, and where they always run. */
 const agentTerminals = new AgentTerminals({
@@ -1951,10 +1949,8 @@ logger.setErrorCountBroadcast((delta) => broadcastAll({ type: "log_error_count",
 // windows the app no longer has.
 recoverOrphanLayoutSessions(appWindowIds);
 
-// Terminals from before a restart are orphans until their windows reattach: the same rule as when
-// the last window closes gives them time to. Ones the open inbox holds wait for their requests.
-if (terminalManager.hasOrphanSessions(queuedTerminal)) startIdleTimer();
-else if (config.parentPid !== null) cleanUpOrphans();
+// Terminals from before a restart have no client yet. If none connects, shut down as usual.
+if (terminalManager.hasOrphanSessions()) startIdleTimer();
 
 log.info(`Server listening on http://${server.hostname}:${server.port}`);
 if (cliSocket) log.info(`Listening for the loxel CLI on ${config.cliSocketPath}`);
@@ -1971,43 +1967,18 @@ const perfMonitor = createServerPerfMonitor();
 const SHUTDOWN_LSP_WAIT_MS = SERVER_STOP_GRACE_MS + 1000;
 
 /**
- * The last app client disconnected. Orphaned sessions get time to be reattached (a window
- * reloading, or waking from sleep) before they are destroyed. A server the desktop app started
- * stays up until the app quits; a standalone one shuts down.
+ * Shut down a server the desktop app did not start, some time after its last client disconnected.
+ * It waits longer when terminals are running, because a window may be reloading or waking from
+ * sleep. The app's own server keeps running, with its terminals, until the app quits.
  */
 function startIdleTimer(): void {
-  const ownedByApp = config.parentPid !== null;
-  const hasOrphans = terminalManager.hasOrphanSessions();
-  // A server the app owns always arms the cleanup: a terminal still resolving its environment is
-  // not an orphan yet, but becomes one when it spawns with no client attached.
-  if (hasOrphans || ownedByApp) {
-    log.info(
-      `No clients remaining, detached terminals have ${ORPHAN_CLEANUP_MS / 1000}s to be reattached`,
-    );
-    idleTimer = setTimeout(() => {
-      if (ownedByApp) {
-        cleanUpOrphans();
-        return;
-      }
-      idleTimer = null;
-      terminalManager.destroyOrphans(queuedTerminal);
-      log.info("Idle timeout reached, shutting down");
-      shutdown();
-    }, ORPHAN_CLEANUP_MS);
-    return;
-  }
-  log.info(`No clients remaining, shutting down in ${IDLE_SHUTDOWN_MS / 1000}s`);
+  if (config.parentPid !== null) return;
+  const waitMs = terminalManager.hasOrphanSessions() ? IDLE_WITH_TERMINALS_MS : IDLE_SHUTDOWN_MS;
+  log.info(`No clients remaining, shutting down in ${waitMs / 1000}s`);
   idleTimer = setTimeout(() => {
     log.info("Idle timeout reached, shutting down");
     shutdown();
-  }, IDLE_SHUTDOWN_MS);
-}
-
-/** Destroy orphaned terminals, except those still waiting in the open inbox. */
-function cleanUpOrphans(): void {
-  idleTimer = null;
-  const destroyed = terminalManager.destroyOrphans(queuedTerminal);
-  if (destroyed > 0) log.info(`Destroyed ${destroyed} orphaned terminal(s)`);
+  }, waitMs);
 }
 
 // --- API requests in flight, drained before shutdown ---

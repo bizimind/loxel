@@ -642,26 +642,9 @@ export class TerminalManager {
     }
   }
 
-  /** True if any running session has no client attached, other than those `kept`. */
-  hasOrphanSessions(kept: (id: string) => boolean = () => false): boolean {
-    return this.orphans(kept).length > 0;
-  }
-
-  /**
-   * Destroy every running session without an attached client, other than those `kept` (a panel
-   * for them is on its way). Ended ones are kept for their panels to show what they missed.
-   * Returns the number destroyed.
-   */
-  destroyOrphans(kept: (id: string) => boolean = () => false): number {
-    const orphans = this.orphans(kept);
-    for (const id of orphans) this.destroy(id);
-    return orphans.length;
-  }
-
-  private orphans(kept: (id: string) => boolean): string[] {
-    return [...this.sessions]
-      .filter(([id, s]) => !s.clients.attached && !s.ended && !kept(id))
-      .map(([id]) => id);
+  /** True if any running session has no client attached. */
+  hasOrphanSessions(): boolean {
+    return [...this.sessions.values()].some((s) => !s.clients.attached && !s.ended);
   }
 
   destroyAll(): void {
