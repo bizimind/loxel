@@ -5,20 +5,16 @@
  */
 import { Orientation, type SerializedDockview } from "dockview-react";
 
-import { terminalPanelId } from "@/api/running-terminals-model";
 import type { LayoutNode, WindowTab, WindowTabs } from "@/api/tabs-model";
 import type { WorktreeRef } from "@/api/worktree-ref";
 import { detachedGroups, gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
 import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
 import { isOuterSwapping, savedLayout } from "@/components/dockview/PersistedLayout";
-import { getDisplayFilename } from "@/lib/detached-path";
 import { isRecord } from "@/lib/is-record";
 import { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
-import { filePanelType } from "@/lib/open-file";
 import { layoutKeyOf } from "@/store/active-worktree";
-import { type CenterPanelType, getCenterPanelDefByType } from "@/store/panel-config";
+import type { CenterPanelType } from "@/store/panel-config";
 import { getCenterApi, getCenterApiLayoutKey } from "@/store/tools-bar";
-import { type PendingOpen, getWorktreeUI } from "@/store/worktree-ui";
 
 type GridNode = SerializedDockview["grid"]["root"];
 
@@ -87,35 +83,6 @@ function panelTab(layout: SerializedDockview, group: SavedGroup, id: string): Wi
   ];
 }
 
-/** The tab an open waiting for its worktree to be shown will get, with the id it will have. */
-export function waitingTab(open: PendingOpen): WindowTab[] {
-  const place = { active: false, visible: false, group: null };
-  switch (open.kind) {
-    case "terminal": {
-      const { terminalId, title = "Terminal" } = open.terminal;
-      return [
-        { id: terminalPanelId(terminalId), ...PUBLIC_TYPES.terminal, title, ...place, terminalId },
-      ];
-    }
-    case "file": {
-      const type = filePanelType(open.path);
-      const { idPrefix } = getCenterPanelDefByType(type)!;
-      const title = getDisplayFilename(open.path);
-      const id = `${idPrefix}${open.path}`;
-      return [{ id, ...PUBLIC_TYPES[type], title, ...place, filePath: open.path }];
-    }
-    case "url": {
-      if (open.incognito || !open.panelId) return [];
-      const { panelId: id, url } = open;
-      return [{ id, ...PUBLIC_TYPES.browser, title: "Browser", ...place, url }];
-    }
-    default: {
-      const _exhaustive: never = open;
-      throw new Error(`Unknown pending open: ${String(_exhaustive)}`);
-    }
-  }
-}
-
 /** The tabs of `worktree` in this window. */
 export async function windowTabs(worktree: WorktreeRef): Promise<WindowTabs> {
   const key = layoutKeyOf(worktree);
@@ -130,17 +97,12 @@ export async function windowTabs(worktree: WorktreeRef): Promise<WindowTabs> {
         group.views.flatMap((id) => panelTab(layout, group, id)),
       )
     : [];
-  // A file already open is only focused or moved, and one opened twice gets one tab.
-  const byId = new Map(tabs.map((tab) => [tab.id, tab]));
-  for (const tab of getWorktreeUI(worktree).getState().pendingOpens.flatMap(waitingTab)) {
-    if (!byId.has(tab.id)) byId.set(tab.id, tab);
-  }
   return {
     shown: center !== null,
     maximized: maximized?.id ?? null,
     layout:
       layout && arrangement(layout.grid.root, layout.grid.orientation !== Orientation.VERTICAL),
     ...(floating.length > 0 ? { floating: floating.map((group) => group.id) } : {}),
-    tabs: [...byId.values()],
+    tabs,
   };
 }
