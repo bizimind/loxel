@@ -45,6 +45,10 @@ export type ResourceNodeKind =
   | "loxel"
   | "detached";
 
+export type Avatar =
+  | { kind: "project"; id: string; name: string }
+  | { kind: "worktree"; name: string };
+
 export interface ResourceNode {
   id: string;
   kind: ResourceNodeKind;
@@ -60,14 +64,16 @@ export interface ResourceNode {
   tab?: MonitorTab;
   /** The tabs that use it. */
   usedBy?: MonitorTab[];
-  /** The language servers a tab uses. `id` is the server's row. */
-  uses?: { id: string; label: string }[];
+  /** The language servers a tab uses. `id` is the server's row, `name` its name on the server. */
+  uses?: { id: string; label: string; name: string }[];
   /** The number of processes in a group. */
   count?: number;
   /** The number of processes in the row and below it. */
   size: number;
   /** The processes that "End Process" ends. Unset if the row cannot be ended. */
   processes?: ProcessIdentity[];
+  /** What the sidebar's icon of a project or worktree is made from. */
+  avatar?: Avatar;
   terminalId?: string;
   /** Whether a window has the terminal open. */
   isShown?: boolean;
@@ -75,10 +81,18 @@ export interface ResourceNode {
   lastActiveAt?: number | null;
 }
 
+export interface WorktreeNames {
+  projectId: string;
+  project: string;
+  label: string;
+  projectAvatar: Avatar;
+  avatar: Avatar;
+}
+
 /** Looks up the names to show for paths and server names. */
 export interface ResourceNames {
   /** Null if the worktree is in no known project. */
-  worktree: (path: string) => { projectId: string; project: string; label: string } | null;
+  worktree: (path: string) => WorktreeNames | null;
   languageServer: (name: string) => { name: string; languageIds: readonly string[] } | undefined;
 }
 
@@ -350,8 +364,8 @@ function languageServerNodes(
 }
 
 function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {
-  const uses = servers.flatMap(({ id, label, usedBy }) =>
-    usedBy?.includes(tab) ? [{ id, label }] : [],
+  const uses = servers.flatMap(({ id, label, languageServer, usedBy }) =>
+    languageServer && usedBy?.includes(tab) ? [{ id, label, name: languageServer.name }] : [],
   );
   return {
     id: `tab:${tab.windowId}:${tab.worktreePath ?? ""}:${tab.id}`,
@@ -371,7 +385,10 @@ function folderName(path: string): string {
 }
 
 function projectNodes(places: Places, names: ResourceNames): ResourceNode[] {
-  const projects = new Map<string, { label: string; worktrees: ResourceNode[] }>();
+  const projects = new Map<
+    string,
+    { label: string; avatar: Avatar | undefined; worktrees: ResourceNode[] }
+  >();
   const home: ResourceNode[] = [];
   for (const [path, children] of places) {
     if (path === null) {
@@ -382,17 +399,29 @@ function projectNodes(places: Places, names: ResourceNames): ResourceNode[] {
     const projectId = known?.projectId ?? "";
     const project = projects.get(projectId) ?? {
       label: known?.project ?? "Other folders",
+      avatar: known?.projectAvatar,
       worktrees: [],
     };
     projects.set(projectId, project);
     const label = known?.label ?? folderName(path);
     project.worktrees.push(
-      container({ id: `worktree:${path}`, kind: "worktree", label }, children),
+      container(
+        {
+          id: `worktree:${path}`,
+          kind: "worktree",
+          label,
+          ...(known ? { avatar: known.avatar } : {}),
+        },
+        children,
+      ),
     );
   }
   return [
-    ...[...projects].map(([id, { label, worktrees }]) =>
-      container({ id: `project:${id}`, kind: "project", label }, worktrees),
+    ...[...projects].map(([id, { label, avatar, worktrees }]) =>
+      container(
+        { id: `project:${id}`, kind: "project", label, ...(avatar ? { avatar } : {}) },
+        worktrees,
+      ),
     ),
     ...home,
   ];
@@ -439,7 +468,14 @@ function loxelNode(
     const [only, ...others] = forest.tops;
     if (!only) return [];
     if (others.length === 0) {
-      return [{ ...processNode(only, forest.children(only)), id: `loxel:${part}`, label }];
+      return [
+        {
+          ...processNode(only, forest.children(only)),
+          id: `loxel:${part}`,
+          label,
+          detail: undefined,
+        },
+      ];
     }
     const members = forest.tops.map((top) => processNode(top, forest.children(top)));
     return [{ ...groupNode(`loxel:${part}`, label, forest.tops, members), label }];
@@ -455,6 +491,8 @@ function loxelNode(
 /** A row of the flat list. */
 export interface ProcessRow {
   node: ResourceNode;
+  /** The avatar of the worktree the process is in. */
+  avatar?: Avatar;
   /** The worktree and tab the process is in. */
   place: string;
 }
@@ -462,22 +500,45 @@ export interface ProcessRow {
 /** Every process in `tree` as a flat list. A group is one row. */
 export function flattenProcesses(tree: readonly ResourceNode[]): ProcessRow[] {
   const rows: ProcessRow[] = [];
-  const visit = (node: ResourceNode, place: readonly string[], tab: MonitorTab | undefined) => {
+  const visit = (
+    node: ResourceNode,
+    place: readonly string[],
+    tab: MonitorTab | undefined,
+    above: Avatar | undefined,
+  ) => {
     const nearestTab = node.tab ?? tab;
+    const avatar = node.kind === "worktree" ? node.avatar : above;
     if (node.own) {
       rows.push({
         node: nearestTab && !node.tab ? { ...node, tab: nearestTab } : node,
         place: place.join(" › "),
+        ...(avatar ? { avatar } : {}),
       });
     }
     // The group's row covers its members, so only their children are listed.
     const below = node.kind === "group" ? node.children.flatMap((m) => m.children) : node.children;
     const isPlace = node.kind !== "process" && node.kind !== "group" && node.kind !== "project";
     const inside = isPlace ? [...place, node.label] : place;
-    for (const child of below) visit(child, inside, nearestTab);
+    for (const child of below) visit(child, inside, nearestTab, avatar);
   };
-  for (const node of tree) visit(node, [], undefined);
+  for (const node of tree) visit(node, [], undefined, undefined);
   return rows;
+}
+
+// -- Filter --
+
+/** Whether the row itself contains `query`, which must be in lower case. */
+export function matchesQuery({ label, detail = "" }: ResourceNode, query: string): boolean {
+  return label.toLowerCase().includes(query) || detail.toLowerCase().includes(query);
+}
+
+/** The rows that match `query`, with everything above and below them. Their numbers do not change. */
+export function filterTree(nodes: readonly ResourceNode[], query: string): ResourceNode[] {
+  return nodes.flatMap((node) => {
+    if (matchesQuery(node, query)) return [node];
+    const children = filterTree(node.children, query);
+    return children.length > 0 ? [{ ...node, children }] : [];
+  });
 }
 
 // -- Order --

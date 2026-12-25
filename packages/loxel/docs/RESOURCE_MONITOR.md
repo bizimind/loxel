@@ -40,3 +40,5 @@ Environments hold secrets: `readTerminalMarkers` keeps the marker only, and noth
 [ResourceMonitor.tsx](../src/components/resource-monitor/ResourceMonitor.tsx) is the content and knows nothing of the dialog around it ([ResourceMonitorDialog.tsx](../src/components/resource-monitor/ResourceMonitorDialog.tsx)): panels belong to one worktree's layout, and this is about all of them.
 
 Rows keep their places while the pointer is on the table, so that a refresh cannot move another row under a click on End Process; rows that appear meanwhile go below their siblings. Many processes of one name, side by side or each started by the last, become one row (`MIN_GROUP_SIZE`): a command that keeps starting itself can make thousands.
+
+Columns are resized by their left edges, because the first column takes the remaining space. The handle and the drag are shared with the commit graph ([column-resize-handle.tsx](../src/components/ui/column-resize-handle.tsx)). The widths are kept in the UI store. Rows use the sidebar's avatars and the explorer's file icons; a new language server needs an entry in [ResourceIcon.tsx](../src/components/resource-monitor/ResourceIcon.tsx).

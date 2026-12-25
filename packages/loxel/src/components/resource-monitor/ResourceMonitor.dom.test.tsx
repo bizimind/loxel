@@ -83,7 +83,13 @@ mock.module("@/lib/tabs-command", () => ({
 }));
 mock.module("./use-resource-names", () => ({ useResourceNames: () => names }));
 const names = {
-  worktree: () => ({ projectId: "p", project: "repo", label: "Task" }),
+  worktree: () => ({
+    projectId: "p",
+    project: "Repo",
+    label: "Task",
+    projectAvatar: { kind: "project", id: "p", name: "Repo" },
+    avatar: { kind: "worktree", name: "task" },
+  }),
   languageServer: () => ({ name: "TypeScript", languageIds: ["typescript"] }),
 };
 
@@ -139,6 +145,25 @@ describe("ResourceMonitor", () => {
     expect(cells(rowOf("Task"))).toEqual(["157%", "–", "4 MB", "–"]);
   });
 
+  test("resizes a column by its left edge, and resets it on a double click", () => {
+    const header = screen.getByRole("columnheader", { name: "Memory" });
+    const handle = header.querySelector(".cursor-col-resize")!;
+    const width = () => document.querySelectorAll<HTMLElement>("col")[3]!.style.width;
+    const initial = Number.parseInt(width(), 10);
+    fireEvent.mouseDown(handle, { clientX: 500 });
+    fireEvent.mouseMove(document, { clientX: 460 });
+    expect(width()).toBe(`${initial + 40}px`);
+    fireEvent.mouseMove(document, { clientX: 900 });
+    expect(Number.parseInt(width(), 10)).toBeGreaterThan(50);
+    fireEvent.mouseUp(document);
+    fireEvent.mouseMove(document, { clientX: 100 });
+    expect(Number.parseInt(width(), 10)).toBeLessThan(initial);
+    // The drag did not sort.
+    expect(header.getAttribute("aria-sort")).toBeNull();
+    fireEvent.doubleClick(handle);
+    expect(width()).toBe(`${initial}px`);
+  });
+
   test("opens a terminal down to what runs in it", () => {
     expect(bodyRows().some((row) => row.textContent?.startsWith("bun"))).toBe(false);
     fireEvent.click(within(rowOf("claude")).getByRole("button", { name: "Expand claude" }));
@@ -153,6 +178,23 @@ describe("ResourceMonitor", () => {
       "true",
     );
     expect(bodyRows()[0]?.textContent).toStartWith("bunTask › claude");
+  });
+
+  test("opens a row on a click anywhere on it, but not on its buttons", () => {
+    fireEvent.click(
+      within(rowOf("claude")).getByRole("button", { name: "Close Terminal: claude" }),
+    );
+    expect(bodyRows().filter((row) => row.textContent?.startsWith("claude"))).toHaveLength(1);
+    fireEvent.click(within(rowOf("claude")).getAllByRole("cell")[1]!);
+    expect(bodyRows().filter((row) => row.textContent?.startsWith("claude"))).toHaveLength(2);
+  });
+
+  test("filters by name and opens the rows above a match", () => {
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "BUN" } });
+    expect(cells(rowOf("bun"))[1]).toBe("150%");
+    expect(bodyRows().some((row) => row.textContent?.startsWith("TypeScript"))).toBe(false);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "cargo" } });
+    expect(screen.getByText("Nothing matches “cargo”.")).toBeTruthy();
   });
 
   test("keeps rows in place under the pointer, those opened since too", () => {

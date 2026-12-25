@@ -46,6 +46,11 @@ interface UIState {
   /** Free-text filter applied to the logs panel. Empty = no text filter. */
   logTextFilter: string;
   setLogTextFilter: (value: string) => void;
+
+  /** Column widths of the Resource Monitor in px. Columns the user did not resize are left out. */
+  resourceMonitorColumns: Record<string, number>;
+  /** Set a column's width, or go back to the default with null. */
+  setResourceMonitorColumn: (column: string, width: number | null) => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -77,6 +82,15 @@ export const useUIStore = create<UIState>()(
       setLogFilterSidebarOpen: (open) => set({ logFilterSidebarOpen: open }),
       logTextFilter: "",
       setLogTextFilter: (value) => set({ logTextFilter: value }),
+
+      resourceMonitorColumns: {},
+      setResourceMonitorColumn: (column, width) =>
+        set((s) => {
+          const { [column]: _previous, ...others } = s.resourceMonitorColumns;
+          return {
+            resourceMonitorColumns: width === null ? others : { ...others, [column]: width },
+          };
+        }),
     }),
     {
       name: `${STORAGE_PREFIX}-ui`,
@@ -90,6 +104,7 @@ export const useUIStore = create<UIState>()(
         logExcludedCategories: Array.from(state.logExcludedCategories),
         logFilterSidebarOpen: state.logFilterSidebarOpen,
         logTextFilter: state.logTextFilter,
+        resourceMonitorColumns: state.resourceMonitorColumns,
       }),
       merge: (persisted, current) => ({
         ...current,

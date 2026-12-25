@@ -8,6 +8,7 @@ import {
   type ResourceNode,
   buildResourceTree,
   compareNodes,
+  filterTree,
   flattenProcesses,
 } from "./resource-tree";
 
@@ -17,7 +18,15 @@ const TS_SERVER: ProcessOwner = { kind: "languageServer", name: "ts-lsp", worktr
 
 const names: ResourceNames = {
   worktree: (path) =>
-    path.startsWith("/repo/") ? { projectId: "repo", project: "repo", label: "Task" } : null,
+    path.startsWith("/repo/")
+      ? {
+          projectId: "repo",
+          project: "repo",
+          label: "Task",
+          projectAvatar: { kind: "project", id: "p1", name: "repo" },
+          avatar: { kind: "worktree", name: "task" },
+        }
+      : null,
   languageServer: (name) =>
     name === "ts-lsp" ? { name: "TypeScript", languageIds: ["typescript"] } : undefined,
 };
@@ -132,7 +141,7 @@ describe("buildResourceTree", () => {
       kind: "tab",
       own: null,
       total: { cpu: null, memory: 0 },
-      uses: [{ id: "process:1", label: "TypeScript" }],
+      uses: [{ id: "process:1", label: "TypeScript", name: "ts-lsp" }],
     });
   });
 
@@ -217,6 +226,21 @@ describe("flattenProcesses", () => {
       ["claude", "Task › claude", "terminal-t1"],
       ["git", "Task › claude", "terminal-t1"],
     ]);
+  });
+});
+
+describe("filterTree", () => {
+  const tree = build([proc(1, null, "zsh"), proc(2, 1, "claude"), proc(3, 2, "git")]);
+
+  test("keeps matches with what is above and below them, and their numbers", () => {
+    const filtered = filterTree(tree, "claude");
+    expect(filtered.map(({ label }) => label)).toEqual(["repo"]);
+    expect(find(filtered, "process:3").label).toBe("git");
+    expect(find(filtered, "terminal:t1").total).toEqual(find(tree, "terminal:t1").total);
+  });
+
+  test("keeps nothing when nothing matches", () => {
+    expect(filterTree(tree, "cargo")).toEqual([]);
   });
 });
 

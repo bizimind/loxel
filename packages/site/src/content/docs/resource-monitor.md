@@ -11,7 +11,7 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 
 ## Find what's heavy
 
-**By Worktree** shows a tree: project, worktree, then its terminals and language servers. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it.
+**By Worktree** shows a tree: project, worktree, then its terminals and language servers. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, or drag the line beside its name to resize it. The bars behind the numbers compare each row with the heaviest one.
 
 | Column          | What it shows                                                                                            |
 | --------------- | -------------------------------------------------------------------------------------------------------- |
@@ -25,6 +25,8 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 **All Processes** lists every process on its own, with the worktree and tab it's in. Click **Own CPU** or **Own Mem** to see at once which one is doing the work.
 
 When a command starts many copies of itself, they share one row with a count, like `git ×608`.
+
+Type in the filter to find a process by its name or command.
 
 **Show all tabs** adds tabs that run nothing themselves, such as open files, with the language servers they use.
 

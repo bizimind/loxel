@@ -2,7 +2,7 @@ import { useMemo } from "react";
 
 import { localServerId } from "@/api/local-server";
 import { formatWorktreeRef, worktreeRef } from "@/api/worktree-ref";
-import { worktreeLabel } from "@/components/sidebar/worktree-labels";
+import { worktreeLabel, worktreeName } from "@/components/sidebar/worktree-labels";
 import { getLanguageServerInfo } from "@/lib/lsp-client";
 import type { ResourceNames } from "@/lib/resource-tree";
 import { projectOf, projectRef, useProjectStore } from "@/store/projects";
@@ -19,10 +19,13 @@ export function useResourceNames(): ResourceNames {
         if (!project) return null;
         const projectId = formatWorktreeRef(projectRef(project));
         const entry = byProject[projectId]?.worktrees.find((worktree) => worktree.path === path);
+        const folder = path.split("/").findLast(Boolean) ?? path;
         return {
           projectId,
           project: project.name,
-          label: entry ? worktreeLabel(entry) : (path.split("/").findLast(Boolean) ?? path),
+          label: entry ? worktreeLabel(entry) : folder,
+          projectAvatar: { kind: "project", id: project.id, name: project.name },
+          avatar: { kind: "worktree", name: entry ? worktreeName(entry) : folder },
         };
       },
       languageServer: getLanguageServerInfo,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { MachineUsage } from "@/api/resource-usage-model";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { formatBytes, formatCpu } from "@/lib/format-usage";
 import {
@@ -11,7 +12,9 @@ import {
   type SortColumn,
   buildResourceTree,
   compareNodes,
+  filterTree,
   flattenProcesses,
+  matchesQuery,
 } from "@/lib/resource-tree";
 import { cn } from "@/lib/utils";
 import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
@@ -71,6 +74,8 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const [view, setView] = useState<View>("tree");
   const [sort, setSort] = useState<Sort>({ column: "cpu", descending: true });
   const [showAllTabs, setShowAllTabs] = useState(false);
+  const [filter, setFilter] = useState("");
+  const query = filter.trim().toLowerCase();
   /** Rows the user expanded or collapsed. */
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -96,7 +101,10 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
       return [...there.toSorted((a, b) => placeOf(a) - placeOf(b)), ...since];
     };
     if (view === "processes") {
-      const byId = new Map(flattenProcesses(tree).map((row) => [row.node.id, row]));
+      const matching = flattenProcesses(tree).filter(
+        ({ node, place }) => matchesQuery(node, query) || place.toLowerCase().includes(query),
+      );
+      const byId = new Map(matching.map((row) => [row.node.id, row]));
       return inOrder([...byId.values()].map(({ node }) => node))
         .slice(0, MAX_FLAT_ROWS)
         .map((node): ResourceRowData => ({
@@ -104,20 +112,24 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           depth: 0,
           isOpen: null,
           place: byId.get(node.id)?.place,
+          avatar: byId.get(node.id)?.avatar,
         }));
     }
     const visible: ResourceRowData[] = [];
     const visit = (nodes: readonly ResourceNode[], depth: number, limit?: number) => {
       for (const node of inOrder(nodes).slice(0, limit)) {
-        const isOpen = OPEN_KINDS.has(node.kind) !== toggled.has(node.id);
+        // A filter opens the rows above its matches.
+        const startsOpen =
+          OPEN_KINDS.has(node.kind) || (query !== "" && !matchesQuery(node, query));
+        const isOpen = startsOpen !== toggled.has(node.id);
         visible.push({ node, depth, isOpen: node.children.length > 0 ? isOpen : null });
         if (isOpen)
           visit(node.children, depth + 1, node.kind === "group" ? MAX_GROUP_ROWS : undefined);
       }
     };
-    visit(tree, 0);
+    visit(query === "" ? tree : filterTree(tree, query), 0);
     return visible;
-  }, [tree, view, sort, toggled, isHeld]);
+  }, [tree, view, sort, toggled, isHeld, query]);
 
   // Fix the place of rows that appeared while the order is fixed.
   useEffect(() => {
@@ -171,7 +183,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   return (
     <>
       <div className="border-border flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-5 py-2.5 text-xs">
-        <div role="group" aria-label="View" className="bg-muted flex rounded-md p-0.5">
+        <div role="group" aria-label="View" className="bg-foreground/6 flex rounded-md p-0.5">
           {VIEWS.map(({ id, label }) => (
             <button
               key={id}
@@ -189,6 +201,15 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
             </button>
           ))}
         </div>
+        <Input
+          type="search"
+          autoFocus
+          aria-label="Filter"
+          placeholder="Filter by name or command"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          className="h-7 w-56 px-2 text-xs"
+        />
         {view === "tree" && (
           <label className="text-muted-foreground flex items-center gap-2">
             <Switch
@@ -201,7 +222,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
         )}
         {usage && (
           <dl className="text-muted-foreground ml-auto grid grid-cols-[auto_auto] gap-x-2 tabular-nums">
-            <dt>Loxel and what runs in it</dt>
+            <dt>In Loxel</dt>
             <dd className="text-foreground">{totalSummary(tree)}</dd>
             <dt>This computer</dt>
             <dd>{machineSummary(usage.machine)}</dd>
@@ -213,7 +234,9 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           {failure ?? "Could not read what the processes use. Trying again…"}
         </p>
       )}
-      {usage ? (
+      {usage && rows.length === 0 ? (
+        <p className="text-muted-foreground p-5 text-xs">Nothing matches “{filter.trim()}”.</p>
+      ) : usage ? (
         <ResourceTable
           rows={rows}
           sort={sort}
