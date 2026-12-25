@@ -25,6 +25,11 @@ export type LoxelLink = z.infer<typeof loxelLinkSchema>;
 const LINK_PATTERN =
   /^loxel:\/\/open\/worktree\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/tab\/([^/?#]+))?$/;
 
+/** Whether `url` has the links' scheme, whatever follows it. */
+export function isLoxelUrl(url: string): boolean {
+  return /^loxel:/i.test(url);
+}
+
 /** What `url` links to, or null when it is no link of the forms above. */
 export function parseLoxelLink(url: string): LoxelLink | null {
   const [, worktreeId, encodedTab] = LINK_PATTERN.exec(url) ?? [];

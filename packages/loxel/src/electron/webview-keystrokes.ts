@@ -52,6 +52,8 @@ export function forwardWebviewKeystrokes(contents: WebContents): void {
     if (host && !host.isDestroyed()) host.send(WEBVIEW_FOCUSED);
   });
   contents.on("before-input-event", (event, input) => {
+    // Discarded, as while a link from another app is being shown (os-loxel-links.ts).
+    if (event.defaultPrevented) return;
     if (input.type !== "keyDown" || input.isComposing || isModifierKey(input.key)) return;
     // A browser control client's keys are the page's, never Loxel's shortcuts.
     if (isDispatchingControlInput(contents)) return;

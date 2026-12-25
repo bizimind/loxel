@@ -25,8 +25,8 @@ export const WorktreeTabSchema = z.object({
    */
   id: z.string(),
   /**
-   * Takes the user to the tab when they click it in a browser panel's page (`loxel-link.ts`). Left
-   * out when the worktree has no `wt-id`.
+   * Takes the user to the tab when they click it, in a browser panel's page or another app
+   * (`loxel-link.ts`). Left out when the worktree has no `wt-id`.
    */
   link: z.string().optional(),
   /** The kind of panel: `terminal`, `browser`, `code-editor`, `diff`, ... */

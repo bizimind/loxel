@@ -74,6 +74,12 @@ mac:
         CFBundleTypeRole: Viewer
         LSHandlerRank: Alternate
         CFBundleURLSchemes: [http, https]
+      # Links to a worktree or tab open in Loxel (src/loxel-link.ts). Declared here only, never
+      # registered at runtime, so a dev run or a demo can't take them from the installed app.
+      - CFBundleURLName: Loxel link
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Owner
+        CFBundleURLSchemes: [loxel]
     CFBundleDocumentTypes:
       - CFBundleTypeName: Text Document
         CFBundleTypeRole: Editor

@@ -169,10 +169,12 @@ A page can link to a task you have open in Loxel, or to one of its tabs. Your ag
 The first time you click such a link, a bar names the site and asks whether it may switch Loxel to another tab or worktree. **Allow** follows that site's links from then on, **Allow this time** follows just this one, and **Block** turns them down for good. Content embedded from another site asks under its own name. A page with no site of its own, such as a sandboxed frame, asks every time.
 
 - A link only shows what is already open. It never opens, runs or types anything.
-- It works only when you click it or press a key in the page, in the window you clicked in.
+- In a browser panel, it works only when you click it or press a key in the page, in the window you clicked in.
 - If the tab was closed, you still land in its task. If the task is gone, you stay where you are. Either way Loxel tells you, and the page never finds out.
 
 Change or remove a site's choice in **Settings > Browser > Other Apps**. Your agents get these links from `loxel tabs --json` (see [Listing tabs](/docs/cli#listing-tabs)).
+
+The links also work outside Loxel, in another browser or a chat app that lets you click them. Loxel comes to the front, opening first if it isn't running, and shows the task or tab in the window you used last. It doesn't ask, since a link can only show what you already have open, but your browser may ask before it opens Loxel. In case you are still typing, a terminal or editor shown this way doesn't get your keyboard until you click it.
 
 ### Local network
 

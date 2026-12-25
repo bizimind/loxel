@@ -8,6 +8,9 @@ import {
   APP_QUIT_ENDING_TERMINALS,
   APP_QUIT_KEEPING_TERMINALS,
   APP_RESTART,
+  OS_LOXEL_LINK,
+  OS_LOXEL_LINK_LISTEN,
+  OS_LOXEL_LINK_TAKEN,
   QUIT_ANSWER,
   QUIT_QUESTION,
   QUIT_QUESTION_SHOWN,
@@ -45,6 +48,20 @@ const api = exposed.get("electronAPI") as NonNullable<Window["electronAPI"]>;
 describe("window preload", () => {
   test("exposes every member of the renderer's electronAPI type", () => {
     expect(Object.keys(api).toSorted()).toEqual(Object.keys(stubElectronAPI()).toSorted());
+  });
+
+  test("reports a link from another app as taken only once the window has handled it", () => {
+    const sent = () => ipcRenderer.send.mock.calls.map(([channel]) => channel);
+    const before = sent().length;
+    const handled = mock((_link: unknown) => expect(sent()).not.toContain(OS_LOXEL_LINK_TAKEN));
+    api.onOSLoxelLink(handled);
+    expect(sent().slice(before)).toEqual([OS_LOXEL_LINK_LISTEN]);
+
+    const [channel, listener] = ipcRenderer.on.mock.calls.at(-1)!;
+    expect(channel).toBe(OS_LOXEL_LINK);
+    listener({}, "link");
+    expect(handled).toHaveBeenCalledWith("link");
+    expect(sent().at(-1)).toBe(OS_LOXEL_LINK_TAKEN);
   });
 
   test("sends update requests on the update channels", async () => {

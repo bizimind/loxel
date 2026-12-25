@@ -33,6 +33,12 @@ interface Window {
      * webviews, and allowed its site to.
      */
     onFollowLoxelLink: (callback: (link: unknown) => void) => () => void;
+    /**
+     * The user followed a link to a worktree or tab (a `LoxelLink`) in another app, or a `loxel:`
+     * URL that is no such link (null), which brings Loxel to the front all the same. Main discards
+     * the keys typed in the window until `callback` returns, so it must drop focus before it does.
+     */
+    onOSLoxelLink: (callback: (link: unknown) => void) => () => void;
     /** macOS version (e.g. "15.2.0"); undefined on other platforms. */
     macOSVersion: string | undefined;
     /** Current page zoom factor (Cmd+/Cmd-), read synchronously from `webFrame`. */

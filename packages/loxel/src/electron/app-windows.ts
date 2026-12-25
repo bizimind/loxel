@@ -11,11 +11,21 @@ const appWindows = new Set<BrowserWindow>();
 /** Count `win` as one of Loxel's windows for as long as it lives. */
 export function registerAppWindow(win: BrowserWindow): void {
   appWindows.add(win);
+  // The last in the set is the one used last.
+  win.on("focus", () => {
+    appWindows.delete(win);
+    appWindows.add(win);
+  });
   win.on("closed", () => appWindows.delete(win));
 }
 
 export function appWindowList(): BrowserWindow[] {
   return [...appWindows];
+}
+
+/** The window in use, or the one used last when none has focus. */
+export function lastUsedAppWindow(): BrowserWindow | undefined {
+  return appWindowList().at(-1);
 }
 
 export function isAppWindow(win: BrowserWindow): boolean {
