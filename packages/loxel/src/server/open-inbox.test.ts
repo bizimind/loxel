@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type InboxMessage, OpenInbox, deliveredNotices, sweepOrphans } from "./open-inbox";
+import { type InboxMessage, OpenInbox, deliveredNotices } from "./open-inbox";
 
 const HOUR = 60 * 60_000;
 
@@ -45,8 +45,7 @@ describe("OpenInbox", () => {
     const [first, second] = inbox.list();
     expect([first?.message, second?.message]).toEqual([file("/wt/a.ts"), terminal("t1")]);
     inbox.markDelivered([first!.id, second!.id]);
-    expect(inbox.remove(first!.id)).toBe(true);
-    expect(inbox.remove(first!.id)).toBe(false);
+    inbox.remove(first!.id);
     expect(inbox.list()).toEqual([{ ...second!, delivered: true }]);
   });
 
@@ -79,15 +78,19 @@ describe("OpenInbox", () => {
     expect(inbox.size).toBe(100);
   });
 
-  test("lets requests expire after 72 hours, freeing their terminals", () => {
+  test("lets files and pages expire after 72 hours, but never a terminal", () => {
     const inbox = new OpenInbox({ now: clock });
     inbox.add(terminal("t1"), "/wt");
+    inbox.add(page("http://localhost:5173/"), "/wt");
     now += 71 * HOUR;
     inbox.add(file("/wt/a.ts"), "/wt");
     now += 2 * HOUR;
+    const messages = () => inbox.list().map((entry) => entry.message);
+    expect(messages()).toEqual([terminal("t1"), file("/wt/a.ts")]);
 
-    expect(inbox.holdsTerminal("t1")).toBe(false);
-    expect(inbox.list().map((entry) => entry.message)).toEqual([file("/wt/a.ts")]);
+    now += 60 * 24 * HOUR;
+    expect(messages()).toEqual([terminal("t1")]);
+    expect(inbox.holdsTerminal("t1")).toBe(true);
   });
 
   test("drops what matches", () => {
@@ -174,30 +177,5 @@ describe("deliveredNotices", () => {
     expect(deliveredNotices([entry(terminal("t1"), "/wt")])).toEqual([
       { worktreePath: "/wt", title: "A terminal opened while you were away" },
     ]);
-  });
-});
-
-describe("sweepOrphans", () => {
-  test("spares the terminals the inbox holds, until their requests expire", () => {
-    let now = 0;
-    const inbox = new OpenInbox({ now: () => now });
-    inbox.add(terminal("t1"), "/wt");
-    const orphans = new Set(["t1", "t2"]);
-    const destroyOrphans = (kept: (id: string) => boolean) => {
-      const gone = [...orphans].filter((id) => !kept(id));
-      for (const id of gone) orphans.delete(id);
-      return gone.length;
-    };
-
-    // The first sweep, minutes after the last window closed.
-    now = 5 * 60_000;
-    const first = sweepOrphans(inbox, destroyOrphans);
-    expect(first.destroyed).toBe(1);
-    expect([...orphans]).toEqual(["t1"]);
-    expect(first.nextSweepInMs).toBe(72 * HOUR + 1 - now);
-
-    now += first.nextSweepInMs!;
-    expect(sweepOrphans(inbox, destroyOrphans)).toEqual({ destroyed: 1, nextSweepInMs: null });
-    expect(orphans.size).toBe(0);
   });
 });

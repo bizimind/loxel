@@ -2,11 +2,12 @@
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
 import { type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
+import { inOrder } from "@/components/dockview/change-center-layout";
 import { requestConfirmation } from "@/components/ui/confirm-dialog-host";
 import { showToast } from "@/components/ui/toast";
 import { frontendLog } from "@/lib/frontend-logger";
 import type { MonitorTab, ResourceNode } from "@/lib/resource-tree";
-import { closeTabNow, goToTab, inOrder } from "@/lib/tabs-command";
+import { closeTabsNow, goToTab } from "@/lib/tabs-command";
 import { WINDOW_ID } from "@/lib/window-id";
 
 const log = frontendLog.child("ui");
@@ -110,7 +111,7 @@ export async function stopNode(node: ResourceNode, kind: StopKind): Promise<bool
   const server = localServerId();
   if (kind === "close" && node.terminalId !== undefined) {
     // Closing the tab also ends the shell.
-    if (node.tab) await closeTabNow(placeOf(node.tab), node.tab.id);
+    if (node.tab) await closeTabsNow(placeOf(node.tab), [node.tab.id]);
     else api.sendTo(server, { type: "terminal_destroy", id: node.terminalId });
   } else if (kind === "restart" && node.languageServer) {
     const { name, worktreePath } = node.languageServer;

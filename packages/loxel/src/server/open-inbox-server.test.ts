@@ -156,19 +156,16 @@ describe("a server with no window connected", () => {
       expect(await received(reloaded.log, "open_from_inbox")).toEqual(delivered);
       await fence(reloaded);
       expect(reloaded.log.entries.some((m) => m.type === "notification_added")).toBe(false);
-      // Every window that says hello gets it until one places the panel; then the others are told
-      // to drop their copy.
+      // Another window does not get it too, until the one that has it closes without placing it.
       const windowB = await connectWindow(current);
       windowB.ws.send(hello(crypto.randomUUID()));
-      expect(await received(windowB.log, "open_from_inbox")).toEqual(delivered);
-      reloaded.ws.send(JSON.stringify({ type: "inbox_open_done", inboxId: delivered.inboxId }));
-      expect(await received(windowB.log, "inbox_open_placed")).toEqual({
-        type: "inbox_open_placed",
-        inboxId: delivered.inboxId,
-      });
       await fence(windowB);
-      expect(windowB.log.entries.some((m) => m.type === "notification_added")).toBe(false);
+      expect(windowB.log.entries.some((m) => m.type === "open_from_inbox")).toBe(false);
       reloaded.ws.close();
+      expect(await received(windowB.log, "open_from_inbox")).toEqual(delivered);
+      expect(windowB.log.entries.some((m) => m.type === "notification_added")).toBe(false);
+      windowB.ws.send(JSON.stringify({ type: "inbox_open_done", inboxId: delivered.inboxId }));
+      await fence(windowB);
       windowB.ws.close();
       await stopServer(current.server);
 

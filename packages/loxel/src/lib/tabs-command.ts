@@ -8,14 +8,15 @@ import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-r
 import type { TabTarget, TabsCommand, TabsCommandResult } from "@/api/tabs-command-model";
 import type { WindowTab } from "@/api/tabs-model";
 import type { WorktreeRef } from "@/api/worktree-ref";
-import { changeCenterLayout, settledCenter } from "@/components/dockview/change-center-layout";
+import {
+  changeCenterLayout,
+  inOrder,
+  settledCenter,
+} from "@/components/dockview/change-center-layout";
 import { askToCloseTabs } from "@/components/dockview/close-tabs-dialog";
-import { endTerminal } from "@/components/dockview/closed-panels";
 import { showToast } from "@/components/ui/toast";
-import { layoutKeyOf, layoutServer } from "@/store/active-worktree";
-import { closeBrowserPage } from "@/store/browser-pages";
+import { layoutKeyOf } from "@/store/active-worktree";
 import { closeTabOf } from "@/store/closed-tabs";
-import { type PendingOpen, getWorktreeUI } from "@/store/worktree-ui";
 import { useWorktreeStore } from "@/store/worktrees";
 
 import { canToggleGroupMaximized } from "./center-maximize";
@@ -23,23 +24,20 @@ import { holdFocusOn, holdPanelFocus, releasePanelFocus } from "./focus-hold";
 import { focusActiveCenterPanel } from "./focus-navigation";
 import { FOCUS_AREA_ATTR, type FocusAreaName } from "./focus-targets";
 import { frontendLog } from "./frontend-logger";
-import { cancelPendingOpen, opensFinished, showWorktree } from "./open-path";
+import { showWorktree } from "./open-path";
 import { keepingUserFocus } from "./panel-creators";
 import { pathName } from "./project-file-helpers";
 import { discardEdits, hasUnsavedEdits, saveEdits } from "./unsaved-edits";
-import { waitingTab, windowTabs } from "./window-tabs";
+import { windowTabs } from "./window-tabs";
 
 const uiLog = frontendLog.child("ui");
 
 /** The command cannot be done, for a reason to print; anything else thrown is a bug. */
 class Refusal extends Error {}
 
-/** The commands so far: each runs once the last has finished. */
-let commandChain: Promise<unknown> = Promise.resolve();
-
 /**
- * Run `command` on `worktree`'s tabs in this window, after those before it: two that change a saved
- * layout at once would each save their own copy, and the later one undo the other.
+ * Run `command` on `worktree`'s tabs in this window. It is queued behind earlier opens, so that
+ * `loxel a.ts && loxel tabs move ...` finds the tab.
  */
 export function runTabsCommand(
   worktree: WorktreeRef,
@@ -48,16 +46,7 @@ export function runTabsCommand(
   return inOrder(() => runNext(worktree, command));
 }
 
-/** Run `run` once the tabs commands before it have finished, and hold up those after it. */
-export function inOrder<T>(run: () => Promise<T>): Promise<T> {
-  const result = commandChain.then(run);
-  commandChain = result.catch(() => {});
-  return result;
-}
-
 async function runNext(worktree: WorktreeRef, command: TabsCommand): Promise<TabsCommandResult> {
-  // So that `loxel a.ts && loxel tabs move ...` finds the tab.
-  await opensFinished();
   try {
     if (command.action === "close") return await askToClose(worktree, command.tabs);
     await run(worktree, command);
@@ -74,7 +63,7 @@ async function run(
 ): Promise<void> {
   switch (command.action) {
     case "move":
-      await change(worktree, (dv) => moveTab(worktree, dv, command.tab, command.target));
+      await change(worktree, (dv) => moveTab(dv, command.tab, command.target));
       return;
     case "focus":
       await focusTab(worktree, command.tab);
@@ -158,8 +147,8 @@ function isInCenter(element: Element | null): boolean {
 // -- Naming tabs and groups --
 
 /** Whether `ref` names the tab `id`, in `group`: by its id, or as `<group>/<id>`. */
-function names(ref: string, id: string, group: string | null): boolean {
-  return ref === id || (group !== null && ref === `${group}/${id}`);
+function names(ref: string, id: string, group: string): boolean {
+  return ref === id || ref === `${group}/${id}`;
 }
 
 /** Incognito tabs are never listed, so none is found either. */
@@ -179,32 +168,18 @@ function groupNamed(dv: DockviewApi, ref: string): DockviewGroupPanel {
   return group;
 }
 
-/**
- * The opens waiting for the worktree to be shown whose tab will be `id`. There can be several, and
- * the tab can be open already: a file opened again is listed once.
- */
-function findWaiting(worktree: WorktreeRef | null, id: string): PendingOpen[] {
-  const { pendingOpens } = getWorktreeUI(worktree).getState();
-  return pendingOpens.filter((open) => waitingTab(open).some((tab) => tab.id === id));
-}
-
 const noTab = (ref: string) => `no open tab ${ref} in this worktree`;
 
-function placedTab(worktree: WorktreeRef, dv: DockviewApi, ref: string): IDockviewPanel {
+function tabNamed(dv: DockviewApi, ref: string): IDockviewPanel {
   const panel = findTab(dv, ref);
-  if (panel) return panel;
-  throw new Refusal(
-    findWaiting(worktree, ref).length > 0
-      ? `${ref} is in no group yet: its tab is created when the worktree is next shown`
-      : noTab(ref),
-  );
+  if (!panel) throw new Refusal(noTab(ref));
+  return panel;
 }
 
 // -- The commands --
 
 /** The group and index `target` names for `panel`. The index is among the group's other tabs. */
 function resolveTarget(
-  worktree: WorktreeRef,
   dv: DockviewApi,
   panel: IDockviewPanel,
   target: TabTarget,
@@ -215,15 +190,15 @@ function resolveTarget(
     return { group, index: target.first ? 0 : others(group).length };
   }
   const isBefore = "before" in target;
-  const beside = placedTab(worktree, dv, isBefore ? target.before : target.after);
+  const beside = tabNamed(dv, isBefore ? target.before : target.after);
   if (beside === panel) throw new Refusal("a tab cannot be moved next to itself");
   const index = others(beside.group).indexOf(beside);
   return { group: beside.group, index: isBefore ? index : index + 1 };
 }
 
-function moveTab(worktree: WorktreeRef, dv: DockviewApi, ref: string, target: TabTarget): void {
-  const panel = placedTab(worktree, dv, ref);
-  const { group, index } = resolveTarget(worktree, dv, panel, target);
+function moveTab(dv: DockviewApi, ref: string, target: TabTarget): void {
+  const panel = tabNamed(dv, ref);
+  const { group, index } = resolveTarget(dv, panel, target);
   const isInFront = panel.group === group && group.activePanel === panel;
   panel.api.moveTo({ group, position: "center", index, skipSetActive: true });
   // Reordered within its group, it stays in front, which `skipSetActive` alone would undo.
@@ -279,7 +254,6 @@ export async function goToTab(
   else useWorktreeStore.getState().showHome();
   const center = await settledCenter(layoutKeyOf(worktree));
   if (!center) return "elsewhere";
-  await pendingOpensPlaced(worktree);
   const panel = center.getPanel(id);
   if (!panel) return "gone";
   panel.api.setActive();
@@ -296,19 +270,6 @@ async function focusTab(worktree: WorktreeRef, ref: string): Promise<void> {
   const result = await goToTab(worktree, tab.id);
   if (result === "elsewhere") throw new Refusal("the window went to another worktree meanwhile");
   if (result === "gone") throw new Refusal(noTab(ref));
-}
-
-/** Resolves once the layout that just mounted has created the tabs that waited for it. */
-async function pendingOpensPlaced(worktree: WorktreeRef | null): Promise<void> {
-  const store = getWorktreeUI(worktree);
-  if (store.getState().pendingOpens.length === 0) return;
-  const placed = Promise.withResolvers<void>();
-  // Emptied at once, and the tabs created before anything else runs.
-  const unsubscribe = store.subscribe(({ pendingOpens }) => {
-    if (pendingOpens.length === 0) placed.resolve();
-  });
-  await placed.promise;
-  unsubscribe();
 }
 
 // -- Closing --
@@ -353,27 +314,21 @@ async function closeOnceAgreed(worktree: WorktreeRef, tabs: WindowTab[]): Promis
     }
     closing.push(tab);
   }
-  await inOrder(() =>
-    change(worktree, (dv) => {
-      for (const { id } of closing) closeTab(worktree, dv, id);
-    }),
+  await closeTabsNow(
+    worktree,
+    closing.map(({ id }) => id),
   );
 }
 
-/** Close a tab without asking the user. `worktree` is null for Home. */
-export function closeTabNow(worktree: WorktreeRef | null, id: string): Promise<void> {
-  return inOrder(() => change(worktree, (dv) => closeTab(worktree, dv, id)));
-}
-
-/** Close a tab, unless it closed while the user was asked. */
-function closeTab(worktree: WorktreeRef | null, dv: DockviewApi, id: string): void {
-  const layoutKey = layoutKeyOf(worktree);
-  const panel = dv.getPanel(id);
-  if (panel) closeTabOf(layoutKey, panel);
-  // Or the tab would come back with the worktree.
-  for (const open of findWaiting(worktree, id)) {
-    if (open.kind === "terminal") endTerminal(layoutServer(layoutKey), open.terminal.terminalId);
-    if (open.kind === "url") closeBrowserPage(id);
-    cancelPendingOpen(worktree, open);
-  }
+/** Close tabs without asking the user. `worktree` is null for Home. */
+export function closeTabsNow(worktree: WorktreeRef | null, ids: readonly string[]): Promise<void> {
+  return inOrder(() =>
+    change(worktree, (dv) => {
+      for (const id of ids) {
+        // It may have closed while the user was deciding.
+        const panel = dv.getPanel(id);
+        if (panel) closeTabOf(layoutKeyOf(worktree), panel);
+      }
+    }),
+  );
 }

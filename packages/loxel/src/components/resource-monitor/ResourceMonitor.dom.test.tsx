@@ -65,7 +65,7 @@ const restartLanguageServer = mock(
   (_server: ServerId, _name: string, _worktreePath: string | null) =>
     Promise.resolve({ ok: true as const }),
 );
-const closeTabNow = mock((_worktree: unknown, _id: string) => Promise.resolve());
+const closeTabsNow = mock((_worktree: unknown, _ids: readonly string[]) => Promise.resolve());
 const goToTab = mock(() => Promise.resolve("shown" as const));
 
 mock.module("@/lib/window-id", () => ({ WINDOW_ID: "w", IS_FIRST_WINDOW: true }));
@@ -76,9 +76,8 @@ mock.module("@/queries/use-resource-usage", () => ({
   useResourceUsage: () => ({ data: current, error: null }),
   useMonitorTabs: () => tabs,
 }));
-mock.module("@/lib/tabs-command", () => ({
-  goToTab,
-  closeTabNow,
+mock.module("@/lib/tabs-command", () => ({ goToTab, closeTabsNow }));
+mock.module("@/components/dockview/change-center-layout", () => ({
   inOrder: (run: () => unknown) => run(),
 }));
 mock.module("./use-resource-names", () => ({ useResourceNames: () => names }));
@@ -120,7 +119,7 @@ afterEach(() => {
   cleanup();
   endProcesses.mockClear();
   restartLanguageServer.mockClear();
-  closeTabNow.mockClear();
+  closeTabsNow.mockClear();
   goToTab.mockClear();
   onLeave.mockClear();
 });
@@ -249,10 +248,10 @@ describe("ResourceMonitor", () => {
     fireEvent.click(
       within(rowOf("claude")).getByRole("button", { name: "Close Terminal: claude" }),
     );
-    expect(closeTabNow).not.toHaveBeenCalled();
+    expect(closeTabsNow).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Close Terminal", hidden: true }));
-    await waitFor(() => expect(closeTabNow).toHaveBeenCalledTimes(1));
-    expect(closeTabNow.mock.calls[0]?.[1]).toBe("terminal-t1");
+    await waitFor(() => expect(closeTabsNow).toHaveBeenCalledTimes(1));
+    expect(closeTabsNow.mock.calls[0]?.[1]).toEqual(["terminal-t1"]);
   });
 
   test("does not offer to close a terminal that only another window has open", () => {

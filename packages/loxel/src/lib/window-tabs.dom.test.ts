@@ -15,7 +15,6 @@ mock.module("@/api/client", () => ({
 }));
 
 const { windowTabs } = await import("./window-tabs");
-const { getWorktreeUI } = await import("@/store/worktree-ui");
 const { setCenterApi } = await import("@/store/tools-bar");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 const { CENTER_LAYOUT_VERSION } = await import("@/lib/layout-key-schema");
@@ -38,10 +37,7 @@ function store(root: Node, panels: object = {}, orientation = "HORIZONTAL"): voi
 }
 
 beforeEach(() => stored.clear());
-afterEach(() => {
-  setCenterApi(null);
-  getWorktreeUI(WT).getState().takePendingOpens();
-});
+afterEach(() => setCenterApi(null));
 
 describe("windowTabs", () => {
   test("answers from the layout on screen, with the maximized group", async () => {
@@ -126,27 +122,6 @@ describe("windowTabs", () => {
     expect(group).toMatch(/^g[0-9a-f]{4}$/);
     expect(answer.layout).toMatchObject({ children: [{ group }, {}] });
     expect(await windowTabs(WT)).toEqual(answer);
-  });
-
-  test("adds what waits there to open, with the id its tab will have", async () => {
-    store(leaf("g0001", ["codeeditor-/open.ts"]), {
-      "codeeditor-/open.ts": { id: "codeeditor-/open.ts", contentComponent: "codeEditor" },
-    });
-    const { queueOpen } = getWorktreeUI(WT).getState();
-    queueOpen({ kind: "file", path: "/open.ts" });
-    queueOpen({ kind: "file", path: "/plan.md" });
-    queueOpen({ kind: "url", url: "http://localhost/", panelId: "browser-1" });
-    queueOpen({ kind: "url", url: "http://secret/", panelId: "browser-2", incognito: true });
-    queueOpen({
-      kind: "terminal",
-      terminal: { terminalId: "t1", cwd: "/", worktreePath: WT.path, title: "claude" },
-    });
-    const waiting = (await windowTabs(WT)).tabs.filter((tab) => tab.group === null);
-    expect(waiting.map(({ id, type, title }) => [id, type, title])).toEqual([
-      ["editor-/plan.md", "markdown-editor", "plan.md"],
-      ["browser-1", "browser", "Browser"],
-      ["terminal-t1", "terminal", "claude"],
-    ]);
   });
 
   test("shows how nested splits are arranged, without splits of one part", async () => {

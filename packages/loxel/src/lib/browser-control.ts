@@ -16,12 +16,13 @@ import { type RunningTerminal, terminalPanelId } from "@/api/running-terminals-m
 import type { ServerId } from "@/api/worktree-ref";
 import type { BrowserControlRequestData } from "@/api/ws-protocol";
 import { browserPanelParamsSchema } from "@/components/browser/BrowserPanel";
+import { changeCenterLayout, inOrder } from "@/components/dockview/change-center-layout";
 import {
   type BrowserControlOpenTab,
   type BrowserControlTerminal,
   MAX_TERMINAL_LABEL,
 } from "@/electron/browser-control-protocol";
-import { layoutWorktree } from "@/store/active-worktree";
+import type { LayoutKey } from "@/store/active-worktree";
 import {
   type BrowserControlIntent,
   hasBrowserControlIntent,
@@ -39,7 +40,7 @@ import {
   newBrowserPanelId,
   useBrowserPages,
 } from "@/store/browser-pages";
-import { closeCenterTab } from "@/store/closed-tabs";
+import { closeTabOf } from "@/store/closed-tabs";
 import { getCenterApi, getCenterApiLayoutKey } from "@/store/tools-bar";
 
 import {
@@ -49,7 +50,7 @@ import {
 } from "./browser-control-names";
 import { frontendLog } from "./frontend-logger";
 import { openUrl } from "./open-path";
-import { openBrowserTab } from "./panel-creators";
+import { type CenterLayout, openBrowserTab } from "./panel-creators";
 
 const log = frontendLog.child("ui");
 
@@ -178,16 +179,13 @@ async function openForControl(
     placement: data.placement,
     focus: data.focus,
     ...(data.incognito ? { incognito: true } : {}),
-    control: { panelId, intent },
+    panelId,
+    control: intent,
   });
-  // Queued for a worktree not shown: its page loads already, and its panel waits for the user.
-  if (opened === true) return;
-  if (opened === false && getCenterApi()?.getPanel(panelId)) return;
-  const pending = takeBrowserControlIntent(panelId);
+  if (opened) return;
+  takeBrowserControlIntent(panelId);
   closeBrowserPage(panelId);
-  if (pending || opened === undefined) {
-    answer(server, data.requestId, failed("Loxel could not open the tab"));
-  }
+  answer(server, data.requestId, failed("Loxel could not open the tab"));
 }
 
 /** Handle a `browser_control_request` from `server`. */
@@ -218,16 +216,18 @@ function pageOfWebContents(webContentsId: number): BrowserPage | undefined {
   );
 }
 
-/** Whether panel `page`'s layout is the one shown, holding its panel. */
-function shownPanelOf(page: BrowserPage) {
-  if (getCenterApiLayoutKey() !== page.layoutKey) return undefined;
-  return getCenterApi()?.getPanel(page.id);
+/** Change `layoutKey`'s layout, whether or not it is on screen. */
+function changeLayout(layoutKey: LayoutKey, change: (layout: CenterLayout) => void): void {
+  inOrder(() => changeCenterLayout(layoutKey, (dv) => change({ dv, layoutKey }))).catch(
+    (error: unknown) => {
+      log.warn("Could not change a controlled page's tabs", {
+        error: error instanceof Error ? error : undefined,
+      });
+    },
+  );
 }
 
-/**
- * A controlled page's client asked for a new tab: open it next to the page's tab, in the
- * background, or queued in the page's worktree when that isn't shown.
- */
+/** Open a new tab next to a controlled page, in the background. */
 export function openTabForControl({
   requestId,
   fromWebContentsId,
@@ -238,34 +238,21 @@ export function openTabForControl({
     log.warn("No browser tab to open a controlled tab from", { requestId });
     return;
   }
+  const { id: sourcePanelId, incognito } = page;
   const control: BrowserControlIntent = { kind: "tab", requestId };
-  if (shownPanelOf(page)) {
-    openBrowserTab(url, { sourcePanelId: page.id, incognito: page.incognito, control });
-    return;
-  }
-  const worktree = layoutWorktree(page.layoutKey);
-  if (!worktree) {
-    log.warn("Cannot open a controlled tab in Home while it isn't shown", { requestId });
-    return;
-  }
-  void openUrl(worktree.server, worktree.path, {
-    url,
-    focus: false,
-    ...(page.incognito ? { incognito: true } : {}),
-    control: { panelId: newBrowserPanelId(), intent: control },
+  changeLayout(page.layoutKey, (layout) => {
+    openBrowserTab(url, { sourcePanelId, incognito, control }, layout);
   });
 }
 
-/**
- * A controlled page's client closed its tab: close it as its close button does, or, in a layout
- * not shown, close its page (its tab loads it again when shown).
- */
+/** Close a controlled page's tab. */
 export function closeTabForControl(webContentsId: number): void {
   const page = pageOfWebContents(webContentsId);
   if (!page) return;
-  const panel = shownPanelOf(page);
-  if (panel) closeCenterTab(panel.api);
-  else closeBrowserPage(page.id);
+  changeLayout(page.layoutKey, ({ dv, layoutKey }) => {
+    const panel = dv.getPanel(page.id);
+    if (panel) closeTabOf(layoutKey, panel);
+  });
 }
 
 /** How many terminal syncs started, so only the latest one's list reaches main. */

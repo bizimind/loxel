@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
 import { type ServerId, worktreeRef } from "@/api/worktree-ref";
+import { inOrder } from "@/components/dockview/change-center-layout";
 import { showToast } from "@/components/ui/toast";
 import { type LoxelLink, loxelLinkSchema } from "@/loxel-link";
 import { whenProjectsLoaded } from "@/store/projects";
@@ -11,8 +12,8 @@ import { listedWorktrees } from "@/store/worktrees";
 
 import { releasePanelFocus } from "./focus-hold";
 import { frontendLog } from "./frontend-logger";
-import { opensFinished, showWorktree } from "./open-path";
-import { goToTab, inOrder } from "./tabs-command";
+import { showWorktree } from "./open-path";
+import { goToTab } from "./tabs-command";
 
 const log = frontendLog.child("ui");
 
@@ -52,9 +53,8 @@ function listedWorktree(server: ServerId, id: string): string | undefined {
  * gone leaves it on the worktree. Both say so.
  */
 export function showLinked({ worktreeId, tabId }: LoxelLink): Promise<void> {
+  // Queued, so that a tab opened just before the link is found.
   return inOrder(async () => {
-    // A tab opened just before the link was followed is there to show.
-    await opensFinished();
     await whenProjectsLoaded();
     const server = localServerId();
     // The server runs git in every project to find it, which takes a while.

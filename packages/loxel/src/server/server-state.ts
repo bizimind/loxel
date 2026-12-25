@@ -140,6 +140,8 @@ export interface ClientState {
   /** The terminals this socket is attached to, by ID, with the sink each streams to. */
   terminals: Map<string, TerminalSink>;
   subscribedWorktrees: Set<string>;
+  /** Open inbox requests sent to this window that it has not added yet. */
+  inboxOpens: Set<string>;
   /** The window this socket belongs to (its terminals carry it as `LOXEL_WINDOW_ID`). */
   windowId?: string;
   /**

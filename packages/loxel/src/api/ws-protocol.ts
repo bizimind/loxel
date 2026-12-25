@@ -111,13 +111,10 @@ export type WsMessage =
   | ToolchainChangedMessage
   | OpenRequestMessage
   /**
-   * An open request the server kept in its open inbox while no window was connected. The window
-   * answers `inbox_open_done` once it has placed the panel (or the open failed); until then the
-   * server keeps the request, and gives it to every window that says hello.
+   * An open request made while no window was connected. The window answers `inbox_open_done` once
+   * it has added the tab. If it closes before that, another window gets the request.
    */
   | { type: "open_from_inbox"; inboxId: string; message: InboxOpenMessage }
-  /** A window placed the panel of an `open_from_inbox` request: the others drop their copy. */
-  | { type: "inbox_open_placed"; inboxId: string }
   // Project-scoped (sent to all subscribers under project)
   | { type: "refs_changed"; projectPath: string; data: RefInfo[] }
   | { type: "log_changed"; projectPath: string }
@@ -260,7 +257,7 @@ export type WsClientMessage =
   // Window identity and focus (target requests such as `loxel <folder>` at the window in use)
   | { type: "window_hello"; windowId: string }
   | { type: "window_focused" }
-  /** The window placed the panel of an `open_from_inbox` request (or the open failed). */
+  /** The window added the tab of an `open_from_inbox` request. */
   | { type: "inbox_open_done"; inboxId: string }
   /** The window's answer to a `tabs_request`; null tabs when it could not read its layout. */
   | { type: "tabs_answer"; requestId: string; tabs: WindowTabs | null }

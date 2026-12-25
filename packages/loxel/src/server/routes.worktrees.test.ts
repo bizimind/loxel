@@ -68,6 +68,7 @@ describe("worktree routes on a regular (non-bare) repo", () => {
         toAll.push(message);
       },
       sendToActiveWindow: () => false,
+      windowWithTabs: () => null,
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: (cwd) => (cwd === repo ? project : undefined),
