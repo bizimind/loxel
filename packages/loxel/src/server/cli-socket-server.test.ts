@@ -1,7 +1,6 @@
 /**
  * The CLI socket of a real server process: what `server.ts` wires up around cli-socket.ts and the
- * admission rules in request-origin.ts. `LOXEL_DEV=1` keeps the server off the keychain, and a
- * temporary state directory off the user's projects.
+ * admission rules in request-origin.ts. A temporary state directory keeps it off the user's projects.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {

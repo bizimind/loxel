@@ -14,7 +14,6 @@
  *   bun build node_modules/dockerfile-language-server-nodejs/lib/server.js --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --outfile <path>
  */
 
-import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -128,10 +127,6 @@ const dockerfileText = 'FROM alpine:3\nMAINTAINER me\nRUN echo hi\nCMD ["a"]\nCM
 writeFileSync(path.join(repo, "Dockerfile"), dockerfileText);
 const dockerfile = `file://${repo}/Dockerfile`;
 
-// The server's secret store needs a key; this one only ever opens the audit's own empty state.
-const dekFile = path.join(work, "dek");
-writeFileSync(dekFile, randomBytes(32).toString("base64"));
-
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const server = Bun.spawn([serverPath], {
   stdout: "ignore",
@@ -140,7 +135,6 @@ const server = Bun.spawn([serverPath], {
     ...process.env,
     CONNECT_LOG: logPath,
     DYLD_INSERT_LIBRARIES: dylib,
-    LOXEL_DEK_FILE: dekFile,
     LOXEL_SERVE_PORT: String(port),
     LOXEL_STATE_DIR: path.join(work, "state"),
   },

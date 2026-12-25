@@ -70,7 +70,6 @@ import { handleRequest, versionInfo } from "./routes";
 import { SchemaConsent } from "./schema-consent";
 import { SchemaDownloads } from "./schema-downloads";
 import { SchemaService } from "./schema-service";
-import { initSecretStore } from "./secret-store";
 import { serverIdentity } from "./server-identity";
 import { createServerPerfMonitor } from "./server-perf-monitor";
 import {
@@ -1534,9 +1533,6 @@ function createTerminalSink(ws: ServerWebSocket<WsData>, id: string): TerminalSi
 }
 
 // --- Startup ---
-
-// Take the encryption key from Electron, if it has one, before any secret access.
-await initSecretStore();
 
 // Resolve the login shell env for spawned tools (hooks, terminals, language servers) while the
 // projects load; serving waits for it below. Toolchains resolved before a capture (with the

@@ -15,7 +15,6 @@
  * proves nothing unless the same setup catches .NET's sockets.
  */
 
-import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -212,8 +211,6 @@ const featureCapabilities = {
 const serverPath = path.join(work, "bun");
 copyFileSync(process.execPath, serverPath);
 await $`chmod +x ${serverPath} && codesign -s - -f ${serverPath}`.quiet();
-const dekFile = path.join(work, "dek");
-writeFileSync(dekFile, randomBytes(32).toString("base64"));
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const base = `http://127.0.0.1:${port}`;
 const server = Bun.spawn([serverPath, "src/server/index.ts", repo], {
@@ -222,7 +219,6 @@ const server = Bun.spawn([serverPath, "src/server/index.ts", repo], {
   stderr: Bun.file(path.join(work, "server.log")),
   env: {
     ...auditEnv,
-    LOXEL_DEK_FILE: dekFile,
     LOXEL_DEV: "1",
     LOXEL_SERVE_PORT: String(port),
     LOXEL_STATE_DIR: path.join(work, "state"),

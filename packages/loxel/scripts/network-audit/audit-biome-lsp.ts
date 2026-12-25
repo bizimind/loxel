@@ -10,7 +10,6 @@
  * as Homebrew's does and nodejs.org's hardened one does not. It is the positive control and must fail.
  */
 
-import { randomBytes } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -165,8 +164,6 @@ writeFileSync(
   { mode: 0o755 },
 );
 
-const dekFile = path.join(work, "dek");
-writeFileSync(dekFile, randomBytes(32).toString("base64"));
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const base = `http://127.0.0.1:${port}`;
 const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
@@ -175,7 +172,6 @@ const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
   stderr: "ignore",
   env: {
     ...process.env,
-    LOXEL_DEK_FILE: dekFile,
     LOXEL_SERVE_PORT: String(port),
     LOXEL_STATE_DIR: path.join(work, "state"),
   },

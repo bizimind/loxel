@@ -11,7 +11,6 @@
  * positive control and must fail, by attempting to reach the hosts the fixtures name.
  */
 
-import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -224,8 +223,6 @@ async function fixture(name: string, configText: string, extra: Record<string, s
   return root;
 }
 
-const dekFile = path.join(work, "dek");
-writeFileSync(dekFile, randomBytes(32).toString("base64"));
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const base = `http://127.0.0.1:${port}`;
 const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
@@ -236,7 +233,6 @@ const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
     ...process.env,
     HOME: home,
     JAVA_HOME: "",
-    LOXEL_DEK_FILE: dekFile,
     LOXEL_SERVE_PORT: String(port),
     LOXEL_STATE_DIR: path.join(work, "state"),
   },

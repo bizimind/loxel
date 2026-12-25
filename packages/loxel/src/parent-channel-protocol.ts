@@ -11,9 +11,9 @@
  * `listening` once it has its TCP port. That is how the app knows the server on the port is the one
  * it started, before it sends that server its secret or loads a window from it.
  *
- * Not stdin, which carries only the data encryption key and is closed after it: children the
- * server starts with `Bun.$`, or with Bun.spawn's `stdin: "inherit"`, get the server's stdin, so
- * an open one would reach every git command and hook. Bun passes no descriptor above 2 to a child.
+ * Not stdin, which the app leaves empty: children the server starts with `Bun.$`, or with
+ * Bun.spawn's `stdin: "inherit"`, get the server's stdin, so an open one would reach every git
+ * command and hook. Bun passes no descriptor above 2 to a child.
  */
 import { z } from "zod";
 

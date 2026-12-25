@@ -5,9 +5,8 @@
  * the app's channel, keeps them on a shutdown with `keep` (Quit and Keep Terminals, Restart
  * Loxel, an update) and when the app goes away, and ends them on one with `end`, even one that
  * arrives while the server is still starting. A shell that exits while no server is connected
- * shows the next one its last output and real exit code. `LOXEL_DEV=1`
- * keeps the server off the keychain, and a temporary state directory and port keep it and its
- * terminal host apart from any real one.
+ * shows the next one its last output and real exit code. A temporary state
+ * directory and port keep the server and its terminal host apart from any real one.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {

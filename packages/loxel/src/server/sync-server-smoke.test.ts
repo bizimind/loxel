@@ -1,7 +1,7 @@
 /**
  * One pass through every invariant against a real server process, for the wiring in `server.ts`
- * that the in-process suites (`sync-*.test.ts`) mirror rather than run. `LOXEL_DEV=1` keeps the
- * server off the keychain, and a temporary state directory off the user's projects.
+ * that the in-process suites (`sync-*.test.ts`) mirror rather than run. A temporary state
+ * directory keeps the server off the user's projects.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {

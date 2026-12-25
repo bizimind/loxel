@@ -19,7 +19,6 @@
  * the positive control and must fail the second run by reaching for Algolia.
  */
 
-import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -206,9 +205,6 @@ async function auditBehindLoxel(work: string, dylib: string): Promise<void> {
   await $`codesign -s - -f ${serverPath} ${lspPath}`.quiet();
   const repo = await makeRepo(path.join(work, "loxel-repo"), REGISTRY_TF);
 
-  // The server's secret store needs a key; this one only ever opens the audit's own empty state.
-  const dekFile = path.join(work, "dek");
-  writeFileSync(dekFile, randomBytes(32).toString("base64"));
   const port = 20_000 + Math.floor(Math.random() * 20_000);
   const server = Bun.spawn([serverPath], {
     stdout: "ignore",
@@ -217,7 +213,6 @@ async function auditBehindLoxel(work: string, dylib: string): Promise<void> {
       ...process.env,
       CONNECT_LOG: logPath,
       DYLD_INSERT_LIBRARIES: dylib,
-      LOXEL_DEK_FILE: dekFile,
       LOXEL_SERVE_PORT: String(port),
       LOXEL_STATE_DIR: path.join(work, "state"),
     },
