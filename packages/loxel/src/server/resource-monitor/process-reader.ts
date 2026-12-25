@@ -152,7 +152,7 @@ export function parseLinuxMemory(status: string): number | null {
 
 const ENV_TERMINAL_ID = /(?:^|\s)LOXEL_TERMINAL_ID=([0-9a-f-]{36})(?=\s|$)/;
 /** The path ends at the next variable, because it can contain spaces. */
-const ENV_WORKTREE = /(?:^|\s)LOXEL_WORKTREE=(\/.*?)(?=\s[A-Za-z_][A-Za-z0-9_]*=|$)/;
+const ENV_WORKTREE = /(?:^|\s)LOXEL_WORKTREE=(\/.*?)(?=\s[A-Za-z_][A-Za-z0-9_]*=|\s*$)/;
 
 /**
  * Finds the terminal in an environment printed as `NAME=value` words. Returns null if it is not a
@@ -190,7 +190,7 @@ export async function readTerminalMarkers(
   await Promise.all(
     pids.map(async (pid) => {
       const environment = await readFile(`/proc/${pid}/environ`, "utf8").catch(() => "");
-      const marker = parseTerminalMarker(environment.replaceAll("\0", " "), socketPath);
+      const marker = parseTerminalMarker(environment.replaceAll("\0", " ").trim(), socketPath);
       if (marker) markers.set(pid, marker);
     }),
   );

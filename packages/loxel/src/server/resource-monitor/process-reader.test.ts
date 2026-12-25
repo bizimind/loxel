@@ -71,6 +71,11 @@ describe("parseTerminalMarker", () => {
     });
   });
 
+  test("reads a worktree path at the end, where Linux adds a separator", () => {
+    const last = `LOXEL_SOCKET=${SOCKET} LOXEL_TERMINAL_ID=${TERMINAL_ID} LOXEL_WORKTREE=/a/my repo `;
+    expect(parseTerminalMarker(last, SOCKET)?.worktreePath).toBe("/a/my repo");
+  });
+
   test("leaves the terminals of another Loxel alone", () => {
     expect(parseTerminalMarker(environment, "/state/loxel-dev/run/cli.sock")).toBeNull();
     expect(parseTerminalMarker(environment.replace("LOXEL_SOCKET", "X"), SOCKET)).toBeNull();
