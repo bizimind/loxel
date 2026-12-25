@@ -116,8 +116,8 @@ export function waitingTab(open: PendingOpen): WindowTab[] {
   }
 }
 
-/** The tabs of `worktree` in this window. */
-export async function windowTabs(worktree: WorktreeRef): Promise<WindowTabs> {
+/** The tabs of `worktree` in this window, or of Home for null. */
+export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTabs> {
   const key = layoutKeyOf(worktree);
   const center = getCenterApiLayoutKey() === key && !isOuterSwapping() ? getCenterApi() : null;
   const layout = center

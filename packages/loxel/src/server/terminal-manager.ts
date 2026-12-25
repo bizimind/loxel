@@ -169,6 +169,8 @@ interface ManagedSession {
   epoch: string;
   /** Settles when the host has answered the spawn; rejects if it failed. */
   ready: Promise<void>;
+  /** The shell's process number. Null until the host has started it. */
+  pid: number | null;
   /**
    * The clients attached to the session, each added as soon as it attaches, even before the host
    * has answered; with none, the session is an orphan.
@@ -237,6 +239,7 @@ export class TerminalManager {
         meta: meta.data,
         epoch: info.epoch,
         ready: Promise.resolve(),
+        pid: info.pid,
         clients: this.newFanout(info.id, { cols: info.cols, rows: info.rows }),
         attachment: 0,
         syncing: null,
@@ -246,11 +249,11 @@ export class TerminalManager {
     this.hooks.onSessionsChanged?.();
   }
 
-  /** Every session running in the host, or being spawned there, with its meta. */
-  running(): { id: string; meta: TerminalMeta }[] {
+  /** Every session that is running or starting in the host. `pid` is the shell's process number. */
+  running(): { id: string; meta: TerminalMeta; pid: number | null }[] {
     return [...this.sessions]
       .filter(([, session]) => !session.ended)
-      .map(([id, session]) => ({ id, meta: session.meta }));
+      .map(([id, { meta, pid }]) => ({ id, meta, pid }));
   }
 
   /** The foreground program of each session whose host can tell; see `TerminalHost`. */
@@ -449,7 +452,10 @@ export class TerminalManager {
     const session: ManagedSession = {
       meta,
       epoch,
-      ready: spawned.then(() => {}),
+      ready: spawned.then(({ pid }) => {
+        session.pid = pid;
+      }),
+      pid: null,
       clients: pending.clients,
       attachment: 0,
       syncing: null,

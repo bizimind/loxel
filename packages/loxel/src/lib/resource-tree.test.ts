@@ -1,0 +1,245 @@
+import { describe, expect, test } from "bun:test";
+
+import type { ProcessOwner, ProcessUsage, ResourceUsage } from "@/api/resource-usage-model";
+
+import {
+  type MonitorTab,
+  type ResourceNames,
+  type ResourceNode,
+  buildResourceTree,
+  compareNodes,
+  flattenProcesses,
+} from "./resource-tree";
+
+const WORKTREE = "/repo/.worktrees/task";
+const TERMINAL: ProcessOwner = { kind: "terminal", terminalId: "t1" };
+const TS_SERVER: ProcessOwner = { kind: "languageServer", name: "ts-lsp", worktreePath: WORKTREE };
+
+const names: ResourceNames = {
+  worktree: (path) =>
+    path.startsWith("/repo/") ? { projectId: "repo", project: "repo", label: "Task" } : null,
+  languageServer: (name) =>
+    name === "ts-lsp" ? { name: "TypeScript", languageIds: ["typescript"] } : undefined,
+};
+
+function proc(
+  pid: number,
+  parent: number | null,
+  name: string,
+  owner: ProcessOwner = TERMINAL,
+  use: { cpu?: number | null; memory?: number } = {},
+): ProcessUsage {
+  const { cpu = 1, memory = 10 } = use;
+  return {
+    pid,
+    started: 1,
+    parent,
+    name,
+    command: name,
+    owner,
+    cpuPercent: cpu,
+    memoryBytes: memory,
+  };
+}
+
+function usageOf(processes: ProcessUsage[]): ResourceUsage {
+  return {
+    machine: { cpuPercent: 1, cores: 8, memoryUsedBytes: 1, memoryTotalBytes: 2, swapUsedBytes: 0 },
+    processes,
+    terminals: [
+      { id: "t1", worktreePath: WORKTREE, windowId: "w", isShown: true, lastActiveAt: 5 },
+    ],
+  };
+}
+
+const terminalTab: MonitorTab = {
+  worktreePath: WORKTREE,
+  windowId: "w",
+  id: "terminal-t1",
+  title: "claude",
+  terminalId: "t1",
+};
+const fileTab: MonitorTab = {
+  worktreePath: WORKTREE,
+  windowId: "w",
+  id: "file-a",
+  title: "a.ts",
+  language: "typescript",
+};
+
+function build(processes: ProcessUsage[], tabs: MonitorTab[] = [], showAllTabs = false) {
+  return buildResourceTree(usageOf(processes), { names, tabs, showAllTabs });
+}
+
+function find(nodes: readonly ResourceNode[], id: string): ResourceNode {
+  const queue = [...nodes];
+  for (let node = queue.pop(); node; node = queue.pop()) {
+    if (node.id === id) return node;
+    queue.push(...node.children);
+  }
+  throw new Error(`No row ${id}`);
+}
+
+describe("buildResourceTree", () => {
+  test("puts a terminal under its project and worktree, as its shell's row", () => {
+    const tree = build(
+      [proc(1, null, "zsh"), proc(2, 1, "claude", TERMINAL, { cpu: 5 })],
+      [terminalTab],
+    );
+    const [project] = tree;
+    expect(project).toMatchObject({ kind: "project", label: "repo", own: null });
+    const [worktree] = project!.children;
+    expect(worktree).toMatchObject({ kind: "worktree", label: "Task", own: null });
+    expect(worktree!.children).toEqual([
+      expect.objectContaining({
+        kind: "terminal",
+        label: "claude",
+        own: { cpu: 1, memory: 10 },
+        total: { cpu: 6, memory: 20 },
+        lastActiveAt: 5,
+        tab: terminalTab,
+      }),
+    ]);
+    expect(project!.total).toEqual({ cpu: 6, memory: 20 });
+  });
+
+  test("keeps processes whose parent exited while they were listed", () => {
+    // Listed before the shell, as after process numbers start over.
+    const orphan = proc(3, 2, "node", TERMINAL, { memory: 100 });
+    const terminal = find(build([orphan, proc(5, null, "zsh")]), "terminal:t1");
+    expect(terminal).toMatchObject({ detail: "zsh", own: { memory: 10 }, total: { memory: 110 } });
+  });
+
+  test("counts a language server once, linked to the tabs it works for", () => {
+    const tree = build([proc(1, null, "tsc", TS_SERVER, { memory: 100 })], [terminalTab, fileTab]);
+    const server = find(tree, "process:1");
+    expect(server).toMatchObject({
+      kind: "languageServer",
+      label: "TypeScript",
+      usedBy: [fileTab],
+      languageServer: { name: "ts-lsp", worktreePath: WORKTREE },
+    });
+    // Restarted, not ended.
+    expect(server.processes).toBeUndefined();
+    expect(find(tree, `worktree:${WORKTREE}`).total.memory).toBe(100);
+  });
+
+  test("lists tabs without a process only when asked, linked to the servers they use", () => {
+    const processes = [proc(1, null, "tsc", TS_SERVER)];
+    const id = `tab:w:${WORKTREE}:file-a`;
+    expect(() => find(build(processes, [fileTab]), id)).toThrow();
+    expect(find(build(processes, [fileTab], true), id)).toMatchObject({
+      kind: "tab",
+      own: null,
+      total: { cpu: null, memory: 0 },
+      uses: [{ id: "process:1", label: "TypeScript" }],
+    });
+  });
+
+  test("shows many processes of one name side by side as one row", () => {
+    const workers = [2, 3, 4, 5].map((pid) => proc(pid, 1, "bun", TERMINAL, { cpu: pid }));
+    const group = find(build([proc(1, null, "zsh"), ...workers, proc(6, 2, "git")]), "group:1:bun");
+    expect(group).toMatchObject({
+      count: 4,
+      own: { cpu: 14, memory: 40 },
+      total: { cpu: 15, memory: 50 },
+    });
+    expect(group.processes).toHaveLength(4);
+  });
+
+  test("shows a command that keeps starting itself as one row, ended from its first", () => {
+    const chain = Array.from({ length: 600 }, (_, i) => proc(i + 2, i + 1, "git"));
+    const tree = build([proc(1, null, "zsh"), ...chain]);
+    const group = find(tree, "group:process:2");
+    expect(group).toMatchObject({
+      count: 600,
+      total: { cpu: 600, memory: 6000 },
+      detail: "first 50 listed",
+      size: 600,
+      processes: [{ pid: 2, started: 1 }],
+    });
+    expect(flattenProcesses([group])).toHaveLength(1);
+    expect(find(tree, "terminal:t1").total).toEqual({ cpu: 601, memory: 6010 });
+  });
+
+  test("keeps what left its terminal apart, with where it was started", () => {
+    const owner: ProcessOwner = { kind: "detached", terminalId: "t1", worktreePath: WORKTREE };
+    const tree = build([proc(9, null, "node", owner)], [terminalTab]);
+    const detached = find(tree, "detached");
+    expect(detached.children).toEqual([
+      expect.objectContaining({
+        label: "node",
+        detail: "from Task",
+        tab: terminalTab,
+        processes: [{ pid: 9, started: 1 }],
+      }),
+    ]);
+  });
+
+  test("shows Loxel's own processes, which cannot be ended", () => {
+    const part = (name: "app" | "server" | "terminalHost"): ProcessOwner => ({
+      kind: "loxel",
+      part: name,
+    });
+    const tree = build([
+      proc(1, null, "Loxel", part("app")),
+      proc(2, null, "loxel-server", part("server")),
+      proc(3, 2, "git", part("server")),
+      proc(4, null, "loxel-terminal-host", part("terminalHost")),
+      proc(5, null, "loxel-terminal-host", part("terminalHost")),
+    ]);
+    const loxel = find(tree, "loxel");
+    expect(loxel.children.map(({ label, count, total }) => [label, count, total.cpu])).toEqual([
+      ["App", undefined, 1],
+      ["Server", undefined, 2],
+      ["Terminal hosts", 2, 2],
+    ]);
+    const rows = flattenProcesses([loxel]).map(({ node }) => node);
+    expect(rows.some(({ processes }) => processes)).toBe(false);
+  });
+
+  test("says that CPU is not measured yet, rather than none", () => {
+    const [project] = build([proc(1, null, "zsh", TERMINAL, { cpu: null })]);
+    expect(project!.total.cpu).toBeNull();
+  });
+});
+
+describe("flattenProcesses", () => {
+  test("lists each process once, with where it is and its tab", () => {
+    const tree = build(
+      [proc(1, null, "zsh"), proc(2, 1, "claude"), proc(3, 2, "git")],
+      [terminalTab],
+    );
+    expect(
+      flattenProcesses(tree).map(({ node, place }) => [node.label, place, node.tab?.id]),
+    ).toEqual([
+      ["claude", "Task", "terminal-t1"],
+      ["claude", "Task › claude", "terminal-t1"],
+      ["git", "Task › claude", "terminal-t1"],
+    ]);
+  });
+});
+
+describe("compareNodes", () => {
+  test("sorts by the column, with rows that have no value and Loxel itself last", () => {
+    const tree = build(
+      [
+        proc(1, null, "zsh", TERMINAL, { cpu: 1 }),
+        proc(2, null, "tsc", TS_SERVER, { cpu: 50 }),
+        proc(3, null, "Loxel", { kind: "loxel", part: "app" }, { cpu: 99 }),
+      ],
+      [fileTab],
+      true,
+    );
+    const byCpu = (nodes: readonly ResourceNode[]) =>
+      nodes
+        .toSorted((a, b) => compareNodes(a, b, { column: "cpu", descending: true }))
+        .map(({ label }) => label);
+    expect(byCpu(find(tree, `worktree:${WORKTREE}`).children)).toEqual([
+      "TypeScript",
+      "Terminal",
+      "a.ts",
+    ]);
+    expect(byCpu(tree)).toEqual(["repo", "Loxel itself"]);
+  });
+});

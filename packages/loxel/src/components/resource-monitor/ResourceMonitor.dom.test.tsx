@@ -1,0 +1,232 @@
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+import type { ProcessIdentity, ProcessOwner, ResourceUsage } from "@/api/resource-usage-model";
+import type { ServerId } from "@/api/worktree-ref";
+import type { MonitorTab } from "@/lib/resource-tree";
+
+const TAB: MonitorTab = {
+  worktreePath: "/w/task",
+  windowId: "w",
+  id: "terminal-t1",
+  title: "claude",
+  terminalId: "t1",
+};
+const FILE_TAB: MonitorTab = {
+  worktreePath: "/w/task",
+  windowId: "w",
+  id: "file",
+  title: "a.ts",
+  language: "typescript",
+};
+
+function proc(pid: number, parent: number | null, name: string, cpuPercent: number) {
+  const owner: ProcessOwner = { kind: "terminal", terminalId: "t1" };
+  return {
+    pid,
+    started: 1,
+    parent,
+    name,
+    command: name,
+    owner,
+    cpuPercent,
+    memoryBytes: 1024 ** 2,
+  };
+}
+
+const usage: ResourceUsage = {
+  machine: {
+    cpuPercent: 40,
+    cores: 10,
+    memoryUsedBytes: 1024 ** 3,
+    memoryTotalBytes: 2 * 1024 ** 3,
+    swapUsedBytes: 0,
+  },
+  processes: [
+    proc(1, null, "zsh", 0),
+    proc(2, 1, "claude", 2),
+    proc(3, 2, "bun", 150),
+    {
+      ...proc(9, null, "tsc", 5),
+      owner: { kind: "languageServer", name: "ts-lsp", worktreePath: "/w/task" },
+    },
+  ],
+  terminals: [
+    { id: "t1", worktreePath: "/w/task", windowId: "w", isShown: true, lastActiveAt: Date.now() },
+  ],
+};
+
+const endProcesses = mock((_server: ServerId, _processes: readonly ProcessIdentity[]) =>
+  Promise.resolve({ ending: 1 }),
+);
+const restartLanguageServer = mock(
+  (_server: ServerId, _name: string, _worktreePath: string | null) =>
+    Promise.resolve({ ok: true as const }),
+);
+const closeTabNow = mock((_worktree: unknown, _id: string) => Promise.resolve());
+const goToTab = mock(() => Promise.resolve("shown" as const));
+
+mock.module("@/lib/window-id", () => ({ WINDOW_ID: "w", IS_FIRST_WINDOW: true }));
+/** What the next render finds, in place of a refresh. */
+let current = usage;
+let tabs = [TAB, FILE_TAB];
+mock.module("@/queries/use-resource-usage", () => ({
+  useResourceUsage: () => ({ data: current, error: null }),
+  useMonitorTabs: () => tabs,
+}));
+mock.module("@/lib/tabs-command", () => ({
+  goToTab,
+  closeTabNow,
+  inOrder: (run: () => unknown) => run(),
+}));
+mock.module("./use-resource-names", () => ({ useResourceNames: () => names }));
+const names = {
+  worktree: () => ({ projectId: "p", project: "repo", label: "Task" }),
+  languageServer: () => ({ name: "TypeScript", languageIds: ["typescript"] }),
+};
+
+const api = await import("@/api/client");
+mock.module("@/api/client", () => ({ ...api, endProcesses, restartLanguageServer }));
+
+const { ResourceMonitor } = await import("./ResourceMonitor");
+const { ConfirmDialogHost } = await import("@/components/ui/confirm-dialog-host");
+
+const onLeave = mock(() => {});
+
+const monitor = () => (
+  <QueryClientProvider client={new QueryClient()}>
+    <ResourceMonitor onLeave={onLeave} />
+    <ConfirmDialogHost />
+  </QueryClientProvider>
+);
+
+let rerender: ReturnType<typeof render>["rerender"];
+
+beforeEach(() => {
+  current = usage;
+  tabs = [TAB, FILE_TAB];
+  ({ rerender } = render(monitor()));
+});
+
+afterEach(() => {
+  cleanup();
+  endProcesses.mockClear();
+  restartLanguageServer.mockClear();
+  closeTabNow.mockClear();
+  goToTab.mockClear();
+  onLeave.mockClear();
+});
+
+const bodyRows = () => screen.getAllByRole("row").slice(1);
+const rowOf = (label: string) => {
+  const row = bodyRows().find((candidate) => candidate.textContent?.startsWith(label));
+  if (!row) throw new Error(`No row ${label}`);
+  return row;
+};
+const cells = (row: HTMLElement) =>
+  within(row)
+    .getAllByRole("cell")
+    .slice(1, 5)
+    .map((cell) => cell.textContent);
+
+describe("ResourceMonitor", () => {
+  test("shows each column's number under its header", () => {
+    const headers = screen.getAllByRole("columnheader").map((header) => header.textContent);
+    expect(headers.slice(0, 5)).toEqual(["Name", "CPU", "Own CPU", "Memory", "Own Mem"]);
+    expect(cells(rowOf("claude"))).toEqual(["152%", "0%", "3 MB", "1 MB"]);
+    expect(cells(rowOf("Task"))).toEqual(["157%", "–", "4 MB", "–"]);
+  });
+
+  test("opens a terminal down to what runs in it", () => {
+    expect(bodyRows().some((row) => row.textContent?.startsWith("bun"))).toBe(false);
+    fireEvent.click(within(rowOf("claude")).getByRole("button", { name: "Expand claude" }));
+    const inner = bodyRows().filter((row) => row.textContent?.startsWith("claude"))[1];
+    fireEvent.click(within(inner!).getByRole("button", { name: "Expand claude" }));
+    expect(cells(rowOf("bun"))).toEqual(["150%", "150%", "1 MB", "1 MB"]);
+  });
+
+  test("sorting by what a process uses itself lists every process, the heaviest first", () => {
+    fireEvent.click(screen.getByRole("button", { name: "Own CPU" }));
+    expect(screen.getByRole("button", { name: "All Processes" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(bodyRows()[0]?.textContent).toStartWith("bunTask › claude");
+  });
+
+  test("keeps rows in place under the pointer, those opened since too", () => {
+    const bun = { ...proc(4, 2, "node", 10) };
+    current = { ...usage, processes: [...usage.processes, bun] };
+    rerender(monitor());
+    fireEvent.pointerEnter(rowOf("claude").closest("tbody")!);
+    fireEvent.click(within(rowOf("claude")).getByRole("button", { name: "Expand claude" }));
+    const inner = bodyRows().filter((row) => row.textContent?.startsWith("claude"))[1];
+    fireEvent.click(within(inner!).getByRole("button", { name: "Expand claude" }));
+    const order = () =>
+      bodyRows().flatMap((row) => /^(bun|node|git)/.exec(row.textContent ?? "")?.[0] ?? []);
+    expect(order()).toEqual(["bun", "node"]);
+
+    // `node` is the heaviest now, and `git` came.
+    current = {
+      ...usage,
+      processes: [...usage.processes, { ...bun, cpuPercent: 900 }, { ...proc(5, 2, "git", 800) }],
+    };
+    rerender(monitor());
+    expect(order()).toEqual(["bun", "node", "git"]);
+
+    fireEvent.pointerLeave(rowOf("bun").closest("tbody")!);
+    expect(order()).toEqual(["node", "git", "bun"]);
+  });
+
+  test("ends a process once the user agrees", async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Own CPU" }));
+    fireEvent.click(screen.getByRole("button", { name: "End Process: bun" }));
+    expect(endProcesses).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "End Process", hidden: true }));
+    await waitFor(() => expect(endProcesses).toHaveBeenCalledTimes(1));
+    expect(endProcesses.mock.calls[0]?.slice(1)).toEqual([[{ pid: 3, started: 1 }]]);
+  });
+
+  test("says so when a process could not be ended", async () => {
+    endProcesses.mockResolvedValueOnce({ ending: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Own CPU" }));
+    fireEvent.click(screen.getByRole("button", { name: "End Process: bun" }));
+    fireEvent.click(await screen.findByRole("button", { name: "End Process", hidden: true }));
+    expect((await screen.findByRole("alert")).textContent).toContain("bun was not ended");
+  });
+
+  test("closes a terminal's tab once the user agrees", async () => {
+    fireEvent.click(
+      within(rowOf("claude")).getByRole("button", { name: "Close Terminal: claude" }),
+    );
+    expect(closeTabNow).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Close Terminal", hidden: true }));
+    await waitFor(() => expect(closeTabNow).toHaveBeenCalledTimes(1));
+    expect(closeTabNow.mock.calls[0]?.[1]).toBe("terminal-t1");
+  });
+
+  test("does not offer to close a terminal that only another window has open", () => {
+    cleanup();
+    tabs = [];
+    render(monitor());
+    expect(screen.queryByRole("button", { name: /^Close Terminal/ })).toBeNull();
+  });
+
+  test("restarts a worktree's language server once the user agrees", async () => {
+    fireEvent.click(
+      within(rowOf("TypeScript")).getByRole("button", { name: "Restart: TypeScript" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Restart", hidden: true }));
+    await waitFor(() => expect(restartLanguageServer).toHaveBeenCalledTimes(1));
+    expect(restartLanguageServer.mock.calls[0]?.slice(1)).toEqual(["ts-lsp", "/w/task"]);
+  });
+
+  test("goes to a tab from the tag of a server that works for it", async () => {
+    await act(async () => {
+      fireEvent.click(within(rowOf("TypeScript")).getByRole("button", { name: "a.ts" }));
+    });
+    expect(onLeave).toHaveBeenCalledTimes(1);
+    expect(goToTab).toHaveBeenCalledTimes(1);
+  });
+});

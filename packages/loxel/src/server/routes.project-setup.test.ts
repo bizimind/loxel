@@ -108,6 +108,7 @@ describe("project conversion preflight", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      resourceMonitor: undefined as never,
       browserControl: {} as never,
     };
   }

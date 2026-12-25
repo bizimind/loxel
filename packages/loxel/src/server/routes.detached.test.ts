@@ -65,6 +65,7 @@ describe("detached file project destinations", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      resourceMonitor: undefined as never,
       browserControl: {} as never,
     };
   });

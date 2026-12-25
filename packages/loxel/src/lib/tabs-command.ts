@@ -12,10 +12,11 @@ import { changeCenterLayout, settledCenter } from "@/components/dockview/change-
 import { askToCloseTabs } from "@/components/dockview/close-tabs-dialog";
 import { endTerminal } from "@/components/dockview/closed-panels";
 import { showToast } from "@/components/ui/toast";
-import { layoutKeyOf } from "@/store/active-worktree";
+import { layoutKeyOf, layoutServer } from "@/store/active-worktree";
 import { closeBrowserPage } from "@/store/browser-pages";
 import { closeTabOf } from "@/store/closed-tabs";
 import { type PendingOpen, getWorktreeUI } from "@/store/worktree-ui";
+import { useWorktreeStore } from "@/store/worktrees";
 
 import { canToggleGroupMaximized } from "./center-maximize";
 import { holdFocusOn, holdPanelFocus, releasePanelFocus } from "./focus-hold";
@@ -106,7 +107,7 @@ async function run(
 
 // -- Leaving the user where they are --
 
-function change<T>(worktree: WorktreeRef, fn: (dv: DockviewApi) => T): Promise<T> {
+function change<T>(worktree: WorktreeRef | null, fn: (dv: DockviewApi) => T): Promise<T> {
   return changeCenterLayout(layoutKeyOf(worktree), (dv, shown) =>
     shown
       ? keepingMaximized(dv, () => keepingUserPlace(dv, () => fn(dv)))
@@ -182,7 +183,7 @@ function groupNamed(dv: DockviewApi, ref: string): DockviewGroupPanel {
  * The opens waiting for the worktree to be shown whose tab will be `id`. There can be several, and
  * the tab can be open already: a file opened again is listed once.
  */
-function findWaiting(worktree: WorktreeRef, id: string): PendingOpen[] {
+function findWaiting(worktree: WorktreeRef | null, id: string): PendingOpen[] {
   const { pendingOpens } = getWorktreeUI(worktree).getState();
   return pendingOpens.filter((open) => waitingTab(open).some((tab) => tab.id === id));
 }
@@ -265,16 +266,17 @@ function maximize(dv: DockviewApi, ref: string): void {
 }
 
 /**
- * Take the user to tab `id` of `worktree`, with the keyboard, switching to the worktree if needed.
+ * Take the user to tab `id` of `worktree` (null: Home), with the keyboard, switching there if needed.
  * Resolves to why the tab is not shown, if it isn't: it is `gone`, or the window went `elsewhere`
  * meanwhile.
  */
 export async function goToTab(
-  worktree: WorktreeRef,
+  worktree: WorktreeRef | null,
   id: string,
 ): Promise<"shown" | "gone" | "elsewhere"> {
   releasePanelFocus();
-  await showWorktree(worktree);
+  if (worktree) await showWorktree(worktree);
+  else useWorktreeStore.getState().showHome();
   const center = await settledCenter(layoutKeyOf(worktree));
   if (!center) return "elsewhere";
   await pendingOpensPlaced(worktree);
@@ -297,7 +299,7 @@ async function focusTab(worktree: WorktreeRef, ref: string): Promise<void> {
 }
 
 /** Resolves once the layout that just mounted has created the tabs that waited for it. */
-async function pendingOpensPlaced(worktree: WorktreeRef): Promise<void> {
+async function pendingOpensPlaced(worktree: WorktreeRef | null): Promise<void> {
   const store = getWorktreeUI(worktree);
   if (store.getState().pendingOpens.length === 0) return;
   const placed = Promise.withResolvers<void>();
@@ -358,13 +360,19 @@ async function closeOnceAgreed(worktree: WorktreeRef, tabs: WindowTab[]): Promis
   );
 }
 
+/** Close a tab without asking the user. `worktree` is null for Home. */
+export function closeTabNow(worktree: WorktreeRef | null, id: string): Promise<void> {
+  return inOrder(() => change(worktree, (dv) => closeTab(worktree, dv, id)));
+}
+
 /** Close a tab, unless it closed while the user was asked. */
-function closeTab(worktree: WorktreeRef, dv: DockviewApi, id: string): void {
+function closeTab(worktree: WorktreeRef | null, dv: DockviewApi, id: string): void {
+  const layoutKey = layoutKeyOf(worktree);
   const panel = dv.getPanel(id);
-  if (panel) closeTabOf(layoutKeyOf(worktree), panel);
+  if (panel) closeTabOf(layoutKey, panel);
   // Or the tab would come back with the worktree.
   for (const open of findWaiting(worktree, id)) {
-    if (open.kind === "terminal") endTerminal(worktree.server, open.terminal.terminalId);
+    if (open.kind === "terminal") endTerminal(layoutServer(layoutKey), open.terminal.terminalId);
     if (open.kind === "url") closeBrowserPage(id);
     cancelPendingOpen(worktree, open);
   }

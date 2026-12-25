@@ -63,6 +63,7 @@ import {
   checkRequest,
   tcpPrincipal,
 } from "./request-origin";
+import { ResourceMonitor } from "./resource-monitor/resource-monitor";
 import { error } from "./response-helpers";
 import { ReviewDb, getGitAuthorName } from "./review-db";
 import type { ActiveWindow, RouteContext } from "./routes";
@@ -84,6 +85,7 @@ import type {
   ProjectState,
   ResolvedFilePath,
   WorktreeLspData,
+  WorktreeLspServer,
   WorktreeResources,
   WsData,
 } from "./server-state";
@@ -1292,6 +1294,34 @@ const worktreeLspManagerByRoute = new Map(
   worktreeLspManagers.map((manager) => [`/ws/${manager.name}`, manager]),
 );
 
+/** All language-server managers, including the shared YAML one. */
+const lspManagers: readonly Pick<
+  WorktreeLspServer,
+  "name" | "runningServers" | "restartSessions"
+>[] = [yamlLspManager, ...worktreeLspManagers];
+
+const resourceMonitor = new ResourceMonitor(
+  () => ({
+    app: config.parentPid,
+    server: process.pid,
+    terminalHosts: terminalHosts.hostPids(),
+    terminals: terminalManager
+      .running()
+      .map(({ id, pid, meta }) => ({
+        id,
+        pid,
+        worktreePath: meta.worktreePath,
+        windowId: meta.windowId ?? null,
+        isShown: terminalManager.hasClients(id),
+      })),
+    languageServers: lspManagers.flatMap(
+      (manager) =>
+        manager.runningServers?.().map((server) => ({ name: manager.name, ...server })) ?? [],
+    ),
+  }),
+  config.cliSocketPath,
+);
+
 /** The worktree language-server connection a socket is, if it is one. */
 function worktreeLspData(ws: ServerWebSocket<WsData>): WorktreeLspData | null {
   return ws.data && "wtPath" in ws.data ? ws.data : null;
@@ -1665,6 +1695,16 @@ const routeContext: RouteContext = {
     };
   },
   notifications: () => notificationStore.getAll(),
+  resourceMonitor: {
+    usage: () => resourceMonitor.usage(),
+    end: (processes) => resourceMonitor.end(processes),
+    restartLanguageServer: (name, worktreePath) => {
+      const manager = lspManagers.find((candidate) => candidate.name === name);
+      if (!manager?.restartSessions) return false;
+      manager.restartSessions("Restarted from the Resource Monitor", worktreePath ?? undefined);
+      return true;
+    },
+  },
   askWindowTabs,
   runTabsCommand,
 };

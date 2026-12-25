@@ -35,6 +35,21 @@ const connectedClients = new Map<MonacoLspClient, WorktreeRef | null>();
 /** Every client's connection, for restarting them. */
 const connections = new Set<LspConnection>();
 
+interface LanguageServerInfo {
+  /** The server's name for people, such as `basedpyright`. */
+  name: string;
+  /** The languages whose files it serves. */
+  languageIds: readonly string[];
+}
+
+/** The language server of each client, by route. */
+const languageServers = new Map<string, LanguageServerInfo>();
+
+/** The language server with this name on the server side, such as `python-lsp`. */
+export function getLanguageServerInfo(lspName: string): LanguageServerInfo | undefined {
+  return languageServers.get(`ws/${lspName}`);
+}
+
 /**
  * The language-server clients connected for `wt` now: TypeScript for the active worktree, plus
  * each lazily started server while a file of its language is open.
@@ -208,6 +223,7 @@ export function createLspClient({
 
   const connection = createLspConnection({ open, onStateChange });
   connections.add(connection);
+  languageServers.set(route, { name, languageIds });
   return {
     connect: connection.connect,
     disconnect: connection.disconnect,

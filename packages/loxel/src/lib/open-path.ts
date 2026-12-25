@@ -307,7 +307,7 @@ export async function showWorktree(target: WorktreeRef): Promise<void> {
 }
 
 /** Give up an open waiting for its worktree to be shown, in this window and the open inbox. */
-export function cancelPendingOpen(target: WorktreeRef, open: PendingOpen): void {
+export function cancelPendingOpen(target: WorktreeRef | null, open: PendingOpen): void {
   getWorktreeUI(target).getState().dropPendingOpen(open);
   if (open.inboxId) inboxOpenDone(open.inboxId);
 }
