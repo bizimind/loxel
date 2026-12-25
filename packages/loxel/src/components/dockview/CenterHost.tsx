@@ -33,6 +33,7 @@ import { getWorktreeUI } from "@/store/worktree-ui";
 
 import { CenterWatermark } from "./center-watermark";
 import { syncTerminalsFromLayout } from "./default-layout";
+import { newGroupId } from "./group-ids";
 import { MaximizedGroupActions } from "./maximized-group-actions";
 import { centerComponents, centerTabComponents, homeComponents, homeTabComponents } from "./panels";
 import {
@@ -176,6 +177,7 @@ function CenterLayout({
         storagePrefix={CENTER_LAYOUT_SCOPE}
         layoutKey={layoutKey}
         layoutVersion={CENTER_LAYOUT_VERSION}
+        groupIdGenerator={newGroupId}
         createDefaultLayout={() => {}}
         onApiReady={handleApiReady}
         onLayoutRestored={handleLayoutRestored}

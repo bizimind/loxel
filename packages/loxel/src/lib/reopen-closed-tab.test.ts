@@ -156,7 +156,7 @@ describe("reopenClosedTab", () => {
     closeCenterTab(b.api);
     forgetClosedTabGroup(localRef(WT), removedId);
 
-    // Ids are reused once a remounted dockview restarts its counter.
+    // A new group's random id can be one a closed group had.
     const reused = api.addGroup({ id: removedId, referencePanel: a.id, direction: "right" });
     addFile(api, "c.ts", { referenceGroup: reused.id, direction: "within" });
     a.api.setActive();

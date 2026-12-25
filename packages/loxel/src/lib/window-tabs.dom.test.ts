@@ -33,7 +33,7 @@ const branch = (...data: Node[]): Node => ({ type: "branch", data, size: 1 });
 
 /** Store a layout for the worktree, as the window saved it before. */
 function store(root: Node, panels: object = {}, orientation = "HORIZONTAL"): void {
-  const data = { grid: { root, orientation, width: 2, height: 2 }, panels, activeGroup: "1" };
+  const data = { grid: { root, orientation, width: 2, height: 2 }, panels, activeGroup: "g0001" };
   stored.set(`:center:${WT.path}`, JSON.stringify({ version: CENTER_LAYOUT_VERSION, data }));
 }
 
@@ -66,7 +66,7 @@ describe("windowTabs", () => {
     api.addPanel({ id: "t", component: "terminal", title: "dev", params: { terminalId: "t9" } });
     setCenterApi(api, layoutKeyOf(WT));
 
-    const [left, right] = api.groups.map((group) => `g${group.id}`);
+    const [left, right] = api.groups.map((group) => group.id);
     const answer = await windowTabs(WT);
     expect(WindowTabsSchema.parse(answer)).toEqual({
       shown: true,
@@ -111,16 +111,25 @@ describe("windowTabs", () => {
 
   test("answers for a worktree not on screen with the layout it would show", async () => {
     expect(await windowTabs(WT)).toEqual({ shown: false, maximized: null, layout: null, tabs: [] });
-    store(leaf("1", ["x"]), { x: { id: "x", contentComponent: "media", title: "x.png" } });
+    store(leaf("g0001", ["x"]), { x: { id: "x", contentComponent: "media", title: "x.png" } });
     expect(await windowTabs(WT)).toMatchObject({
       shown: false,
-      layout: { group: "g1" },
+      layout: { group: "g0001" },
       tabs: [{ id: "x", type: "media", title: "x.png", active: true }],
     });
   });
 
+  test("names the groups of a layout saved with numeric ids the same every time", async () => {
+    store(branch(leaf("1", ["x"]), leaf("2")), { x: { id: "x", contentComponent: "media" } });
+    const answer = await windowTabs(WT);
+    const group = answer.tabs[0]?.group;
+    expect(group).toMatch(/^g[0-9a-f]{4}$/);
+    expect(answer.layout).toMatchObject({ children: [{ group }, {}] });
+    expect(await windowTabs(WT)).toEqual(answer);
+  });
+
   test("adds what waits there to open, with the id its tab will have", async () => {
-    store(leaf("1", ["codeeditor-/open.ts"]), {
+    store(leaf("g0001", ["codeeditor-/open.ts"]), {
       "codeeditor-/open.ts": { id: "codeeditor-/open.ts", contentComponent: "codeEditor" },
     });
     const { queueOpen } = getWorktreeUI(WT).getState();
@@ -145,27 +154,27 @@ describe("windowTabs", () => {
       store(root, {}, orientation);
       return (await windowTabs(WT)).layout;
     };
-    const [a, b, c] = [leaf("1"), leaf("2"), leaf("3")];
+    const [a, b, c] = [leaf("g0001"), leaf("g0002"), leaf("g0003")];
     expect(await layoutOf(branch(a, branch(b, c)))).toEqual({
       arrange: "left-to-right",
       children: [
-        { group: "g1" },
-        { arrange: "top-to-bottom", children: [{ group: "g2" }, { group: "g3" }] },
+        { group: "g0001" },
+        { arrange: "top-to-bottom", children: [{ group: "g0002" }, { group: "g0003" }] },
       ],
     });
     expect(await layoutOf(branch(branch(a, b), c), "VERTICAL")).toEqual({
       arrange: "top-to-bottom",
       children: [
-        { arrange: "left-to-right", children: [{ group: "g1" }, { group: "g2" }] },
-        { group: "g3" },
+        { arrange: "left-to-right", children: [{ group: "g0001" }, { group: "g0002" }] },
+        { group: "g0003" },
       ],
     });
     // The middle split has one part, so its parts are side by side with `a`.
     expect(await layoutOf(branch(a, branch(branch(b, c))))).toEqual({
       arrange: "left-to-right",
-      children: [{ group: "g1" }, { group: "g2" }, { group: "g3" }],
+      children: [{ group: "g0001" }, { group: "g0002" }, { group: "g0003" }],
     });
-    expect(await layoutOf(branch(a))).toEqual({ group: "g1" });
+    expect(await layoutOf(branch(a))).toEqual({ group: "g0001" });
     expect(await layoutOf(branch())).toBeNull();
   });
 
@@ -173,7 +182,7 @@ describe("windowTabs", () => {
     const components = ["editor", "excalidraw", "virtualDocument", "diff", "patchDiff", "compare"];
     const all = [...components, "localDb", "codingAgent"];
     store(
-      leaf("1", all),
+      leaf("g0001", all),
       Object.fromEntries(all.map((id) => [id, { id, contentComponent: id, title: id }])),
     );
     const named = (await windowTabs(WT)).tabs.map(({ type, source }) => `${type} ${source ?? ""}`);

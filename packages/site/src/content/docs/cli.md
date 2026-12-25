@@ -172,8 +172,8 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
   "layout": {
     "arrange": "left-to-right",
     "children": [
-      { "group": "g1" },
-      { "arrange": "top-to-bottom", "children": [{ "group": "g2" }, { "group": "g3" }] }
+      { "group": "g7f3a" },
+      { "arrange": "top-to-bottom", "children": [{ "group": "g04c9" }, { "group": "gb21e" }] }
     ]
   },
   "tabs": [
@@ -183,7 +183,7 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
       "title": "claude",
       "active": true,
       "visible": true,
-      "group": "g3",
+      "group": "gb21e",
       "running": true,
       "unread": false
     }
@@ -193,9 +193,9 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 
 ### How the tabs are arranged
 
-`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g1` is on the left, with `g2` over `g3` to its right. It is `null` when there are no groups. Floating groups are listed in `floating` instead, when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
+`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g7f3a` is on the left, with `g04c9` over `gb21e` to its right. It is `null` when there are no groups. Floating groups are listed in `floating` instead, when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
 
-Group ids say where tabs are now. Read them again before you use them rather than storing them: a closed group's id can come back as another group's.
+A group keeps its id until it closes: moving tabs, switching worktrees, reloading and restarting Loxel don't change it. Ids are unique within a worktree's layout, not across worktrees.
 
 `shown` is `true` while the window shows this worktree. `maximized` is the group filling the editor area while it is [maximized](/docs/panel-layout#center), or `null`; the other groups are hidden behind it.
 

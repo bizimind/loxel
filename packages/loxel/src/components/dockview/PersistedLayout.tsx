@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "@/api/client";
 import { localConnection, localServerId } from "@/api/local-server";
 import { STORAGE_PREFIX } from "@/lib/env";
-import { layoutCanonicalKey, layoutSessionKey } from "@/lib/layout-key-schema";
+import { CENTER_LAYOUT_SCOPE, layoutCanonicalKey, layoutSessionKey } from "@/lib/layout-key-schema";
 import { IS_FIRST_WINDOW, WINDOW_ID } from "@/lib/window-id";
 import {
   type LayoutKey,
@@ -17,6 +17,7 @@ import { registerLayoutCache } from "@/store/worktree-cache";
 import { isListedWorktree } from "@/store/worktrees";
 
 import { dropUnregisteredPanels } from "./drop-unregistered-panels";
+import { withGroupIds } from "./group-ids";
 import { layoutSnapshot } from "./layout-snapshot";
 import { LayoutServerContext } from "./panel-context";
 
@@ -79,11 +80,17 @@ function storedOnWindowServer(key: LayoutKey): boolean {
   return layoutServer(key) === localServerId();
 }
 
-function parseLayout(raw: string, version: number): SerializedDockview | null {
+function parseLayout(
+  raw: string,
+  prefix: string,
+  key: LayoutKey,
+  version: number,
+): SerializedDockview | null {
   try {
-    const parsed = JSON.parse(raw) as PersistedLayout;
-    if (parsed.version !== version) return null;
-    return parsed.data;
+    const { version: savedVersion, data } = JSON.parse(raw) as PersistedLayout;
+    if (savedVersion !== version) return null;
+    // Only the editor area's groups are named outside their layout.
+    return prefix === CENTER_LAYOUT_SCOPE ? withGroupIds(data, layoutStorageKey(key)) : data;
   } catch {
     return null;
   }
@@ -127,7 +134,7 @@ async function migrateLegacyLayout(
   } catch {
     // Server unavailable; leave legacy entries in place to retry on next launch.
   }
-  return parseLayout(raw, version);
+  return parseLayout(raw, prefix, key, version);
 }
 
 /**
@@ -150,7 +157,7 @@ async function fetchLayout(
   try {
     const sessionRaw = await api.getStore(sessionKey(prefix, key));
     if (sessionRaw) {
-      const layout = parseLayout(sessionRaw, version);
+      const layout = parseLayout(sessionRaw, prefix, key, version);
       if (layout) return layout;
     }
   } catch {
@@ -162,7 +169,7 @@ async function fetchLayout(
   try {
     const canonicalRaw = await api.getStore(canonicalKey(prefix, key));
     if (canonicalRaw) {
-      const layout = parseLayout(canonicalRaw, version);
+      const layout = parseLayout(canonicalRaw, prefix, key, version);
       if (layout) return layout;
     }
   } catch {
