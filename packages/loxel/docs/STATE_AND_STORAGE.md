@@ -1,6 +1,6 @@
 # State and storage
 
-How the renderer holds state in zustand stores, which parts are persisted, how persistence flows through the Bun server into SQLite, and how Loxel can protect secrets at rest.
+How the renderer holds state in zustand stores, which parts are persisted, and how persistence flows through the Bun server into SQLite.
 
 ## Overview
 
@@ -126,7 +126,7 @@ A worktree's rows, in every window's session and in canonical, are deleted when 
 
 ## Server state directory
 
-[config.ts](../src/server/config.ts) resolves `stateDir` as `LOXEL_STATE_DIR`, else `~/.local/state/loxel/loxel-demo` (or `loxel-demo-<n>` with `LOXEL_DEMO_INSTANCE`) when `LOXEL_DEMO=1`, else `~/.local/state/loxel/loxel-dev` when `LOXEL_DEV=1`, else `~/.local/state/loxel/loxel` (the production and dev defaults are in [state-dir.ts](../src/state-dir.ts), which the `loxel` CLI also reads to find their sockets). Dev, demo and prod never share files (or a server, see [SHARED_SERVER.md](SHARED_SERVER.md)); the e2e setup ([global-setup.ts](../e2e/global-setup.ts)) points `LOXEL_STATE_DIR` at a temporary directory. The state directory is private to the user (0700), and so is `~/.local/state/loxel` when it is in there: `ensurePrivateStateDir` in [state-dir.ts](../src/state-dir.ts) creates them so, or makes existing ones so, when [config.ts](../src/server/config.ts) is first loaded, before any module writes there, and before Electron main writes the key file. Files inside keep their default modes; no other account can reach them through the directory.
+[config.ts](../src/server/config.ts) resolves `stateDir` as `LOXEL_STATE_DIR`, else `~/.local/state/loxel/loxel-demo` (or `loxel-demo-<n>` with `LOXEL_DEMO_INSTANCE`) when `LOXEL_DEMO=1`, else `~/.local/state/loxel/loxel-dev` when `LOXEL_DEV=1`, else `~/.local/state/loxel/loxel` (the production and dev defaults are in [state-dir.ts](../src/state-dir.ts), which the `loxel` CLI also reads to find their sockets). Dev, demo and prod never share files (or a server, see [SHARED_SERVER.md](SHARED_SERVER.md)); the e2e setup ([global-setup.ts](../e2e/global-setup.ts)) points `LOXEL_STATE_DIR` at a temporary directory. The state directory is private to the user (0700), and so is `~/.local/state/loxel` when it is in there: `ensurePrivateStateDir` in [state-dir.ts](../src/state-dir.ts) creates them so, or makes existing ones so, when [config.ts](../src/server/config.ts) is first loaded, before any module writes there. Files inside keep their default modes; no other account can reach them through the directory.
 
 | Path                                             | Owner                                                                                                                                   | Notes                                                                                                                                                                 |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

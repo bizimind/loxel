@@ -19,8 +19,8 @@ export const DEFAULT_STATE_DIR = {
 } as const;
 
 /** The state directory of a production or dev server: `LOXEL_STATE_DIR`, else the mode's default. */
-export function stateDirFor(mode: keyof typeof DEFAULT_STATE_DIR, env = process.env): string {
-  return env.LOXEL_STATE_DIR ?? DEFAULT_STATE_DIR[mode];
+export function stateDirFor(mode: keyof typeof DEFAULT_STATE_DIR): string {
+  return process.env.LOXEL_STATE_DIR ?? DEFAULT_STATE_DIR[mode];
 }
 
 /**
