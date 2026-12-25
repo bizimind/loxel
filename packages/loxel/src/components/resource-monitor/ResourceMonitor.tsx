@@ -30,6 +30,12 @@ const VIEWS: readonly { id: View; label: string }[] = [
   { id: "processes", label: "All Processes" },
 ];
 
+/** Each view keeps its own order. The flat list is for finding a single heavy process. */
+const INITIAL_SORTS: Record<View, Sort> = {
+  tree: { column: "cpu", descending: true },
+  processes: { column: "ownCpu", descending: true },
+};
+
 /** The most rows the All Processes list shows. */
 const MAX_FLAT_ROWS = 300;
 
@@ -50,7 +56,8 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const names = useResourceNames();
 
   const [view, setView] = useState<View>("tree");
-  const [sort, setSort] = useState<Sort>({ column: "cpu", descending: true });
+  const [sorts, setSorts] = useState(INITIAL_SORTS);
+  const sort = sorts[view];
   const [showAllTabs, setShowAllTabs] = useState(false);
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
@@ -135,15 +142,17 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     });
   }, []);
 
-  const sortBy = useCallback((column: SortColumn) => {
-    // Own use is easier to compare in the flat list.
-    if (column === "ownCpu" || column === "ownMemory") setView("processes");
-    setIsHeld(false);
-    setSort((now) => ({
-      column,
-      descending: now.column === column ? !now.descending : column !== "name",
-    }));
-  }, []);
+  const sortBy = useCallback(
+    (column: SortColumn) => {
+      setIsHeld(false);
+      setSorts((all) => {
+        const now = all[view];
+        const descending = now.column === column ? !now.descending : column !== "name";
+        return { ...all, [view]: { column, descending } };
+      });
+    },
+    [view],
+  );
 
   const show = useCallback(
     (tab: MonitorTab) => {

@@ -577,6 +577,11 @@ const LAST_KINDS: readonly ResourceNodeKind[] = ["detached", "loxel"];
 export function compareNodes(a: ResourceNode, b: ResourceNode, sort: Sort): number {
   const rank = LAST_KINDS.indexOf(a.kind) - LAST_KINDS.indexOf(b.kind);
   if (rank !== 0) return rank;
+  // Projects and worktrees have no use of their own, so they are sorted by their total.
+  if (a.own === null && b.own === null) {
+    if (sort.column === "ownCpu") return compareNodes(a, b, { ...sort, column: "cpu" });
+    if (sort.column === "ownMemory") return compareNodes(a, b, { ...sort, column: "memory" });
+  }
   const [x, y] = [sortValue(a, sort.column), sortValue(b, sort.column)];
   if (x === null || y === null) return Number(x === null) - Number(y === null);
   const order =

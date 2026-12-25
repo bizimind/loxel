@@ -266,4 +266,20 @@ describe("compareNodes", () => {
     ]);
     expect(byCpu(tree)).toEqual(["repo", "Loxel itself"]);
   });
+
+  test("sorts rows that are no process by their total, also for own use", () => {
+    const row = (label: string, cpu: number): ResourceNode => ({
+      id: label,
+      kind: "worktree",
+      label,
+      own: null,
+      total: { cpu, memory: 100 - cpu },
+      size: 1,
+      children: [],
+    });
+    const sorted = [row("light", 1), row("heavy", 9)].toSorted((a, b) =>
+      compareNodes(a, b, { column: "ownCpu", descending: true }),
+    );
+    expect(sorted.map(({ label }) => label)).toEqual(["heavy", "light"]);
+  });
 });

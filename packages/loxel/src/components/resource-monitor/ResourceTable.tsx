@@ -2,24 +2,19 @@ import {
   ArrowDownIcon,
   ArrowRightIcon,
   ArrowUpIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   RotateCwIcon,
   XIcon,
 } from "lucide-react";
-import type { MouseEvent, ReactNode, TouchEvent } from "react";
+import { type MouseEvent, type ReactNode, type TouchEvent, useState } from "react";
 
 import { ColumnResizeHandle, startLeftEdgeResize } from "@/components/ui/column-resize-handle";
+import { ContextMenu, ContextMenuCheckboxItem } from "@/components/ui/context-menu";
 import { dayjs } from "@/lib/dayjs";
 import { FileTypeIcon } from "@/lib/file-icons";
 import { formatBytes, formatCpu } from "@/lib/format-usage";
-import type {
-  Avatar,
-  MonitorTab,
-  ResourceNode,
-  Sort,
-  SortColumn,
-  Usage,
-} from "@/lib/resource-tree";
+import type { Avatar, MonitorTab, ResourceNode, Sort, SortColumn } from "@/lib/resource-tree";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui";
 
@@ -67,6 +62,8 @@ interface Column {
   title?: string;
   /** What a click on the header sorts by. */
   sort?: SortColumn;
+  /** What the header's menu also sorts by: the use of the process alone. */
+  ownSort?: SortColumn;
   align: "left" | "right";
   /** The width in px until the user changes it. */
   width: number;
@@ -81,38 +78,22 @@ const COLUMNS: readonly Column[] = [
   {
     id: "cpu",
     label: "CPU",
-    title: "With everything below it, in percent of one core",
+    title: "In percent of one core. Right-click to sort by own use.",
     sort: "cpu",
+    ownSort: "ownCpu",
     align: "right",
-    width: 76,
-    minWidth: 56,
-  },
-  {
-    id: "ownCpu",
-    label: "Own CPU",
-    title: "Without what is below it",
-    sort: "ownCpu",
-    align: "right",
-    width: 84,
-    minWidth: 56,
+    width: 128,
+    minWidth: 60,
   },
   {
     id: "memory",
     label: "Memory",
-    title: "With everything below it, compressed and swapped included",
+    title: "Includes compressed and swapped memory. Right-click to sort by own use.",
     sort: "memory",
+    ownSort: "ownMemory",
     align: "right",
-    width: 88,
-    minWidth: 68,
-  },
-  {
-    id: "ownMemory",
-    label: "Own Mem",
-    title: "Without what is below it",
-    sort: "ownMemory",
-    align: "right",
-    width: 92,
-    minWidth: 68,
+    width: 152,
+    minWidth: 72,
   },
   {
     id: "lastActive",
@@ -198,6 +179,7 @@ export function ResourceTable({
               key={row.node.id}
               row={row}
               heaviest={heaviest}
+              sortColumn={sort.column}
               highlighted={highlighted}
               onToggle={onToggle}
               onShowTab={onShowTab}
@@ -212,7 +194,7 @@ export function ResourceTable({
 }
 
 interface HeaderCellProps {
-  column: Pick<Column, "label" | "title" | "sort" | "align">;
+  column: Pick<Column, "label" | "title" | "sort" | "ownSort" | "align">;
   sort: Sort;
   onSort: (column: SortColumn) => void;
   onResizeStart?: (e: MouseEvent | TouchEvent) => void;
@@ -220,38 +202,96 @@ interface HeaderCellProps {
 }
 
 function HeaderCell({
-  column: { label, title, sort: sortColumn, align },
+  column: { label, title, sort: totalSort, ownSort, align },
   sort,
   onSort,
   onResizeStart,
   onResizeReset,
 }: HeaderCellProps) {
-  const isSorted = sortColumn !== undefined && sort.column === sortColumn;
+  const [menu, setMenu] = useState<{ x: number; y: number; dialog: HTMLElement | null } | null>(
+    null,
+  );
+  const isOwn = ownSort !== undefined && sort.column === ownSort;
+  const isSorted = isOwn || (totalSort !== undefined && sort.column === totalSort);
   const Arrow = sort.descending ? ArrowDownIcon : ArrowUpIcon;
   const direction = sort.descending ? "descending" : "ascending";
   const layout = cn(
-    "flex w-full items-center gap-1 overflow-hidden px-2 py-2 whitespace-nowrap",
+    "flex min-w-0 flex-1 items-center gap-1 overflow-hidden py-2 pr-2 whitespace-nowrap",
     align === "right" && "justify-end",
   );
+  const openMenu = (e: MouseEvent, position: { x: number; y: number }) => {
+    e.preventDefault();
+    setMenu({ ...position, dialog: e.currentTarget.closest("dialog") });
+  };
   return (
-    <th aria-sort={isSorted ? direction : undefined} className="relative p-0 font-medium">
-      {sortColumn ? (
-        <button
-          type="button"
-          title={title}
-          onClick={() => onSort(sortColumn)}
-          className={cn(
-            layout,
-            "hover:text-foreground",
-            sortColumn === "name" && "pl-5",
-            isSorted && "text-foreground",
-          )}
+    <th
+      aria-sort={isSorted ? direction : undefined}
+      className="group/header relative p-0 font-medium"
+      onContextMenu={ownSort && ((e) => openMenu(e, { x: e.clientX, y: e.clientY }))}
+    >
+      <div className={cn("flex items-center", ownSort ? "pl-1" : "pl-2")}>
+        {ownSort && (
+          <button
+            type="button"
+            aria-label={`Sort ${label} by`}
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const { left, bottom } = e.currentTarget.getBoundingClientRect();
+              openMenu(e, { x: left, y: bottom });
+            }}
+            className={cn(
+              "hover:text-foreground hover:bg-foreground/10 shrink-0 rounded p-0.5 opacity-0",
+              "group-hover/header:opacity-100 focus-visible:opacity-100",
+              menu && "opacity-100",
+            )}
+          >
+            <ChevronDownIcon className="size-3" />
+          </button>
+        )}
+        {totalSort ? (
+          <button
+            type="button"
+            title={title}
+            onClick={() => onSort(totalSort)}
+            className={cn(
+              layout,
+              "hover:text-foreground",
+              totalSort === "name" && "pl-3",
+              isSorted && "text-foreground",
+            )}
+          >
+            <span className="truncate">
+              {label}
+              {isOwn && " (own)"}
+            </span>
+            {isSorted && <Arrow className="size-3 shrink-0" aria-hidden />}
+          </button>
+        ) : (
+          <div className={layout}>{label}</div>
+        )}
+      </div>
+      {totalSort && ownSort && menu && (
+        <ContextMenu
+          open
+          onOpenChange={(open) => !open && setMenu(null)}
+          position={menu}
+          container={menu.dialog}
         >
-          {label}
-          {isSorted && <Arrow className="size-3 shrink-0" aria-hidden />}
-        </button>
-      ) : (
-        <div className={layout}>{label}</div>
+          {[
+            { column: totalSort, text: "Sort by total" },
+            { column: ownSort, text: "Sort by own" },
+          ].map(({ column, text }) => (
+            <ContextMenuCheckboxItem
+              key={column}
+              checked={sort.column === column}
+              closeOnClick
+              // The active one stays as it is. A click on the header reverses it.
+              onCheckedChange={() => sort.column !== column && onSort(column)}
+            >
+              {text}
+            </ContextMenuCheckboxItem>
+          ))}
+        </ContextMenu>
       )}
       {onResizeStart && (
         <ColumnResizeHandle
@@ -268,6 +308,7 @@ function HeaderCell({
 
 type ResourceRowProps = {
   row: ResourceRowData;
+  sortColumn: SortColumn;
   /** The highest numbers in the table, which the bars are relative to. */
   heaviest: { cpu: number; memory: number };
 } & Pick<ResourceTableProps, "highlighted" | "onToggle" | "onShowTab" | "onStop" | "onHighlight">;
@@ -275,6 +316,7 @@ type ResourceRowProps = {
 function ResourceRow({
   row: { node, depth, isOpen, place, avatar },
   heaviest,
+  sortColumn,
   highlighted,
   onToggle,
   onShowTab,
@@ -283,7 +325,7 @@ function ResourceRow({
 }: ResourceRowProps) {
   const stop = stopKind(node);
   const key = rowKey(node);
-  const total = node.kind === "tab" ? null : node.total;
+  const total = node.kind === "tab" ? undefined : node.total;
   const isTop = depth === 0 && node.own === null;
   const isContainer = node.own === null && node.kind !== "tab";
   return (
@@ -349,10 +391,22 @@ function ResourceRow({
           )}
         </div>
       </td>
-      <CpuCell usage={total} full={heaviest.cpu} />
-      <CpuCell usage={node.own} isOwn />
-      <MemoryCell usage={total} full={heaviest.memory} />
-      <MemoryCell usage={node.own} isOwn />
+      <UsageCell
+        total={total?.cpu}
+        own={node.own?.cpu}
+        full={heaviest.cpu}
+        high={HIGH_CPU_PERCENT}
+        format={formatCpu}
+        isOwnFirst={sortColumn === "ownCpu"}
+      />
+      <UsageCell
+        total={total?.memory}
+        own={node.own?.memory}
+        full={heaviest.memory}
+        high={HIGH_MEMORY_BYTES}
+        format={formatBytes}
+        isOwnFirst={sortColumn === "ownMemory"}
+      />
       <td className={cn(NUMBER_CELL, "text-muted-foreground")}>
         {node.lastActiveAt ? <LastActive at={node.lastActiveAt} /> : null}
       </td>
@@ -417,61 +471,73 @@ function RowButton<T>({
 }
 
 interface UsageCellProps {
-  usage: Usage | null;
-  isOwn?: boolean;
-  /** The value of a full bar. Without it the cell has no bar. */
-  full?: number;
+  /** The row and everything below it. Null while there is no measurement. */
+  total: number | null | undefined;
+  /** The row alone. */
+  own: number | null | undefined;
+  /** The value of a full bar. */
+  full: number;
+  /** Numbers from here up are highlighted. */
+  high: number;
+  format: (value: number) => string;
+  /** The table is sorted by own use, so that number stands out. */
+  isOwnFirst: boolean;
 }
 
-function CpuCell({ usage, isOwn, full }: UsageCellProps) {
-  const cpu = usage?.cpu ?? 0;
+/**
+ * The total, and the own use if it differs. The strong part of the bar is the own use, and the light
+ * part is what runs below the row.
+ */
+function UsageCell({ total, own, full, high, format, isOwnFirst }: UsageCellProps) {
+  if (total === null || total === undefined) {
+    return (
+      <td className={cn(NUMBER_CELL, "text-muted-foreground")}>{total === null ? "…" : "–"}</td>
+    );
+  }
+  const isHigh = total >= high;
+  const totalText = format(total);
+  const ownText = typeof own === "number" ? format(own) : totalText;
+  const hasOwn = ownText !== totalText;
+  const ownShare = total > 0 ? Math.min(1, (own ?? 0) / total) : 0;
   return (
-    <NumberCell isOwn={isOwn} isHigh={cpu >= HIGH_CPU_PERCENT} share={full && cpu / full}>
-      {usage ? (usage.cpu === null ? "…" : formatCpu(usage.cpu)) : "–"}
-    </NumberCell>
-  );
-}
-
-function MemoryCell({ usage, isOwn, full }: UsageCellProps) {
-  const memory = usage?.memory ?? 0;
-  return (
-    <NumberCell isOwn={isOwn} isHigh={memory >= HIGH_MEMORY_BYTES} share={full && memory / full}>
-      {usage ? formatBytes(usage.memory) : "–"}
-    </NumberCell>
-  );
-}
-
-function NumberCell({
-  isOwn = false,
-  isHigh,
-  share = 0,
-  children,
-}: {
-  isOwn?: boolean;
-  isHigh: boolean;
-  /** How much of the cell the bar fills, from 0 to 1. */
-  share?: number;
-  children: ReactNode;
-}) {
-  return (
-    <td
-      className={cn(
-        NUMBER_CELL,
-        isOwn && "text-muted-foreground",
-        isHigh && "text-warning font-medium",
-      )}
-    >
-      {share > 0 && (
+    <td className={NUMBER_CELL} title={hasOwn ? `Total ${totalText}, own ${ownText}` : undefined}>
+      {total > 0 && (
         <span
           aria-hidden
           className={cn(
-            "absolute inset-y-1 right-1 rounded-sm",
-            isHigh ? "bg-warning/20" : "bg-link/20",
+            "absolute inset-y-1 right-1 flex justify-end overflow-hidden rounded-sm",
+            isHigh ? "bg-warning/15" : "bg-link/15",
           )}
-          style={{ width: `calc(${Math.min(1, share)} * (100% - 0.5rem))` }}
-        />
+          style={{ width: `calc(${Math.min(1, total / full)} * (100% - 0.5rem))` }}
+        >
+          <span
+            className={isHigh ? "bg-warning/35" : "bg-link/40"}
+            style={{ width: `${ownShare * 100}%` }}
+          />
+        </span>
       )}
-      <span className="relative">{children}</span>
+      <span className="relative flex items-baseline justify-end gap-2">
+        {hasOwn && (
+          <span
+            className={cn(
+              "truncate",
+              isOwnFirst ? "text-foreground font-medium" : "text-muted-foreground text-[11px]",
+              own && own >= high && "text-warning",
+            )}
+          >
+            own {ownText}
+          </span>
+        )}
+        <span
+          className={cn(
+            "shrink-0",
+            isHigh && "text-warning font-medium",
+            hasOwn && isOwnFirst && "text-muted-foreground font-normal",
+          )}
+        >
+          {totalText}
+        </span>
+      </span>
     </td>
   );
 }

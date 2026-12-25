@@ -133,15 +133,29 @@ const rowOf = (label: string) => {
 const cells = (row: HTMLElement) =>
   within(row)
     .getAllByRole("cell")
-    .slice(1, 5)
+    .slice(1, 3)
     .map((cell) => cell.textContent);
 
 describe("ResourceMonitor", () => {
-  test("shows each column's number under its header", () => {
+  test("shows the total, and the own use only where it differs", () => {
     const headers = screen.getAllByRole("columnheader").map((header) => header.textContent);
-    expect(headers.slice(0, 5)).toEqual(["Name", "CPU", "Own CPU", "Memory", "Own Mem"]);
-    expect(cells(rowOf("claude"))).toEqual(["152%", "0%", "3 MB", "1 MB"]);
-    expect(cells(rowOf("Task"))).toEqual(["157%", "–", "4 MB", "–"]);
+    expect(headers.slice(0, 4)).toEqual(["Name", "CPU", "Memory", "Last active"]);
+    expect(cells(rowOf("claude"))).toEqual(["own 0%152%", "own 1 MB3 MB"]);
+    expect(cells(rowOf("Task"))).toEqual(["157%", "4 MB"]);
+    expect(cells(rowOf("TypeScript"))).toEqual(["5.0%", "1 MB"]);
+  });
+
+  test("sorts by own use from the header's menu, and by the total on a click", async () => {
+    const header = screen.getByRole("columnheader", { name: /^CPU|CPU$/ });
+    fireEvent.contextMenu(header);
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Sort by own" }));
+    await waitFor(() => expect(header.textContent).toBe("CPU (own)"));
+    const inTask = () =>
+      bodyRows().flatMap((row) => /^(claude|TypeScript)/.exec(row.textContent ?? "")?.[0] ?? []);
+    expect(inTask()).toEqual(["TypeScript", "claude"]);
+    fireEvent.click(within(header).getByRole("button", { name: "CPU (own)" }));
+    expect(header.textContent).toBe("CPU");
+    expect(inTask()).toEqual(["claude", "TypeScript"]);
   });
 
   test("shows Loxel's share of the whole computer", () => {
@@ -152,9 +166,9 @@ describe("ResourceMonitor", () => {
   });
 
   test("resizes a column by its left edge, and resets it on a double click", () => {
-    const header = screen.getByRole("columnheader", { name: "Memory" });
+    const header = screen.getByRole("columnheader", { name: /Memory$/ });
     const handle = header.querySelector(".cursor-col-resize")!;
-    const width = () => document.querySelectorAll<HTMLElement>("col")[3]!.style.width;
+    const width = () => document.querySelectorAll<HTMLElement>("col")[2]!.style.width;
     const initial = Number.parseInt(width(), 10);
     fireEvent.mouseDown(handle, { clientX: 500 });
     fireEvent.mouseMove(document, { clientX: 460 });
@@ -175,15 +189,15 @@ describe("ResourceMonitor", () => {
     fireEvent.click(within(rowOf("claude")).getByRole("button", { name: "Expand claude" }));
     const inner = bodyRows().filter((row) => row.textContent?.startsWith("claude"))[1];
     fireEvent.click(within(inner!).getByRole("button", { name: "Expand claude" }));
-    expect(cells(rowOf("bun"))).toEqual(["150%", "150%", "1 MB", "1 MB"]);
+    expect(cells(rowOf("bun"))).toEqual(["150%", "1 MB"]);
   });
 
-  test("sorting by what a process uses itself lists every process, the heaviest first", () => {
-    fireEvent.click(screen.getByRole("button", { name: "Own CPU" }));
-    expect(screen.getByRole("button", { name: "All Processes" }).getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+  test("lists every process, the heaviest itself first", () => {
+    fireEvent.click(screen.getByRole("button", { name: "All Processes" }));
     expect(bodyRows()[0]?.textContent).toStartWith("bunTask › claude");
+    // The tree keeps its own order.
+    fireEvent.click(screen.getByRole("button", { name: "By Worktree" }));
+    expect(screen.getByRole("columnheader", { name: /CPU$/ }).textContent).toBe("CPU");
   });
 
   test("opens a row on a click anywhere on it, but not on its buttons", () => {
@@ -197,7 +211,7 @@ describe("ResourceMonitor", () => {
 
   test("filters by name and opens the rows above a match", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "BUN" } });
-    expect(cells(rowOf("bun"))[1]).toBe("150%");
+    expect(cells(rowOf("bun"))[0]).toBe("150%");
     expect(bodyRows().some((row) => row.textContent?.startsWith("TypeScript"))).toBe(false);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "cargo" } });
     expect(screen.getByText("Nothing matches “cargo”.")).toBeTruthy();
@@ -228,7 +242,7 @@ describe("ResourceMonitor", () => {
   });
 
   test("ends a process once the user agrees", async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Own CPU" }));
+    fireEvent.click(screen.getByRole("button", { name: "All Processes" }));
     fireEvent.click(screen.getByRole("button", { name: "End Process: bun" }));
     expect(endProcesses).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "End Process", hidden: true }));
@@ -238,7 +252,7 @@ describe("ResourceMonitor", () => {
 
   test("says so when a process could not be ended", async () => {
     endProcesses.mockResolvedValueOnce({ ending: 0 });
-    fireEvent.click(screen.getByRole("button", { name: "Own CPU" }));
+    fireEvent.click(screen.getByRole("button", { name: "All Processes" }));
     fireEvent.click(screen.getByRole("button", { name: "End Process: bun" }));
     fireEvent.click(await screen.findByRole("button", { name: "End Process", hidden: true }));
     expect((await screen.findByRole("alert")).textContent).toContain("bun was not ended");
