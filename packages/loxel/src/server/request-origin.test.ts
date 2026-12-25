@@ -262,6 +262,7 @@ describe("checkRequest: principals", () => {
     expect(cli("POST", "/api/browser-control", json)).toBeNull();
     expect(cli("GET", "/api/browser-control/0b6e8c1e-41a3-4f0c-9d6c-1b0c6b4a2f10")).toBeNull();
     expect(cli("GET", "/api/tabs")).toBeNull();
+    expect(cli("POST", "/api/tabs", json)).toBeNull();
   });
 
   test("the CLI cannot answer a browser control request: a client could approve its own", () => {
@@ -281,7 +282,7 @@ describe("checkRequest: principals", () => {
       ["GET", "/api/terminals"],
       ["POST", "/api/projects"],
       ["GET", "/api/open"],
-      ["POST", "/api/tabs"],
+      ["DELETE", "/api/tabs"],
       ["POST", "/api/version"],
       ["GET", "/ws"],
       ["GET", "/"],

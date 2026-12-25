@@ -5,6 +5,7 @@ import { BROWSER_USE_COMMANDS } from "./api/browser-use-model";
 import {
   BROWSER_USE_USAGE,
   parseBrowserUseArgs,
+  parseGroupArgs,
   parseOpenArgs,
   parseTabsArgs,
   parseTerminalArgs,
@@ -496,5 +497,65 @@ describe("parseTabsArgs", () => {
     expect(() => parseTabsArgs(["--json", "src"], BASE)).toThrow("tabs takes no argument src");
     expect(() => parseTabsArgs(["--json", "--focus"], BASE)).toThrow("unknown option --focus");
     expect(() => parseTabsArgs(["--json", "--worktree="], BASE)).toThrow("--worktree needs a path");
+  });
+});
+
+describe("commands on open tabs", () => {
+  const command = (...args: string[]) => parseTabsArgs(args, BASE).command;
+  const groupCommand = (...args: string[]) => parseGroupArgs(args, BASE).command;
+
+  test("move takes one place to go", () => {
+    expect(command("move", "t1", "--group", "g1")).toEqual({
+      action: "move",
+      tab: "t1",
+      target: { group: "g1" },
+    });
+    expect(command("move", "--first", "--group=g1", "t1")).toMatchObject({
+      target: { group: "g1", first: true },
+    });
+    expect(command("move", "t1", "--before", "t2")).toMatchObject({ target: { before: "t2" } });
+    expect(command("move", "t1", "--after", "t2")).toMatchObject({ target: { after: "t2" } });
+
+    expect(() => command("move", "t1")).toThrow("move needs --group, --before or --after");
+    expect(() => command("move", "--group", "g1")).toThrow("move needs a tab");
+    expect(() => command("move", "t1", "t2", "--group", "g1")).toThrow("move takes one tab, got 2");
+    expect(() => command("move", "t1", "--group", "g1", "--after", "t2")).toThrow("only one of");
+    expect(() => command("move", "t1", "--after", "t2", "--first")).toThrow(
+      "--first needs --group",
+    );
+    expect(() => command("move", "t1", "--group", "")).toThrow("--group needs an id");
+  });
+
+  test("focus takes one tab, and close takes several", () => {
+    expect(command("focus", "t1")).toEqual({ action: "focus", tab: "t1" });
+    expect(() => command("focus")).toThrow("focus needs a tab");
+    expect(command("close", "t1", "editor-/a b.md")).toEqual({
+      action: "close",
+      tabs: ["t1", "editor-/a b.md"],
+    });
+    expect(() => command("close")).toThrow("close needs a tab");
+    // An unset variable in a script.
+    expect(() => command("close", "t1", "")).toThrow("an id cannot be empty");
+  });
+
+  test("group merges, maximizes and restores", () => {
+    expect(groupCommand("merge", "g1", "--into", "g2")).toEqual({
+      action: "merge-groups",
+      group: "g1",
+      into: "g2",
+    });
+    expect(() => groupCommand("merge", "g1")).toThrow("merge needs --into <group>");
+    expect(groupCommand("maximize", "g1")).toEqual({ action: "maximize", target: "g1" });
+    expect(groupCommand("restore")).toEqual({ action: "restore" });
+    expect(() => groupCommand("restore", "g1")).toThrow("restore takes no argument g1");
+    expect(() => groupCommand()).toThrow("missing group command");
+    expect(() => groupCommand("minimize")).toThrow("unknown group command minimize");
+  });
+
+  test("each takes --worktree", () => {
+    expect(parseTabsArgs(["focus", "t1", "--worktree", "../other"], BASE).worktree).toBe(
+      "/home/me/other",
+    );
+    expect(parseGroupArgs(["restore", "--worktree", "/x"], BASE).worktree).toBe("/x");
   });
 });

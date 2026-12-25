@@ -14,6 +14,7 @@ import { dispatchLoxelEvent } from "@/lib/loxel-events";
 import { dropInboxOpen, openFromInbox, openRequest } from "@/lib/open-path";
 import { handleFileMoved } from "@/lib/panel-creators";
 import { consumeSavedContent } from "@/lib/save-editor-content";
+import { runTabsCommand } from "@/lib/tabs-command";
 import { windowTabs } from "@/lib/window-tabs";
 import { queryClient } from "@/query-client";
 import { useAgentTerminalsStore } from "@/store/agent-terminals";
@@ -380,6 +381,19 @@ function bridgeConnection({ server: connectionServer, ws }: ServerConnection): (
             return null;
           })
           .then((tabs) => ws.send({ type: "tabs_answer", requestId: message.requestId, tabs }));
+        break;
+
+      case "tabs_command_request":
+        void runTabsCommand(worktreeRef(server, message.wtPath), message.command)
+          .catch((err: unknown) => {
+            serverLog.error("Could not change a worktree's tabs", {
+              error: err instanceof Error ? err : undefined,
+            });
+            return null;
+          })
+          .then((result) =>
+            ws.send({ type: "tabs_command_answer", requestId: message.requestId, result }),
+          );
         break;
 
       case "browser_control_terminal_ended":

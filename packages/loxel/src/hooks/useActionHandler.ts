@@ -13,6 +13,7 @@ import { getFocusedBrowserPanel } from "@/lib/browser-panel-targets";
 import { toggleActiveGroupMaximized } from "@/lib/center-maximize";
 import { runEditorCodeAction } from "@/lib/editor-code-actions";
 import { getFocusedFindTarget } from "@/lib/find-targets";
+import { releasePanelFocus } from "@/lib/focus-hold";
 import {
   moveFocus,
   toggleFocusedArea,
@@ -130,6 +131,8 @@ function getActiveProjectWorktrees() {
  */
 export function useActionHandler(): (actionId: ActionId) => void {
   return useCallback((actionId: ActionId) => {
+    releasePanelFocus();
+
     // Check for panel creation actions derived from CENTER_PANELS registry
     const createEvent = getCreateEventForAction(actionId);
     if (createEvent) {

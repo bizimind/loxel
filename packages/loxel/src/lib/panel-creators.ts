@@ -37,6 +37,7 @@ import { renameEditorCacheKey, setEditorContent } from "@/components/editor/Mark
 import { renameDrawingCacheKey } from "@/components/excalidraw-editor/ExcalidrawEditor";
 import { showToast } from "@/components/ui/toast";
 import { getDisplayFilename } from "@/lib/detached-path";
+import { releasePanelFocus } from "@/lib/focus-hold";
 import { frontendLog } from "@/lib/frontend-logger";
 import { filePanelType } from "@/lib/open-file";
 import type { FilePanelType } from "@/lib/open-file";
@@ -150,7 +151,7 @@ function placementReference(
  * change dropped it: a split can re-parent the focused group's element, which blurs it. A change
  * that closed the active tab (a replace of it) leaves its replacement showing.
  */
-function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
+export function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
   if (focus) return change();
   const active = dv.activePanel;
   const focused = document.activeElement;
@@ -519,6 +520,8 @@ export function openBrowserTab(
   url: string,
   { sourcePanelId, activate = false, incognito = false, control }: OpenBrowserTabOptions,
 ): string | undefined {
+  // The page asked for it at the user's click, which the window does not see.
+  if (activate) releasePanelFocus();
   const cApi = getCenterApi();
   if (!cApi) return undefined;
   const source = cApi.getPanel(sourcePanelId);

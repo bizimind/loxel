@@ -31,6 +31,7 @@ import type { PendingOpen } from "@/store/worktree-ui";
 import { getCurrentWorktreeUI, getWorktreeUI } from "@/store/worktree-ui";
 import { deriveOwningWorktree, useWorktreeStore } from "@/store/worktrees";
 
+import { releasePanelFocus } from "./focus-hold";
 import { frontendLog } from "./frontend-logger";
 import { dispatchLoxelEvent } from "./loxel-events";
 import type { FileLocation } from "./open-file";
@@ -54,6 +55,11 @@ function inOrder<T>(open: () => Promise<T>): Promise<T | undefined> {
   });
   openChain = run.then(() => {});
   return run;
+}
+
+/** Resolves once the opens sent from outside the window so far have finished. */
+export function opensFinished(): Promise<void> {
+  return openChain;
 }
 
 /**
@@ -292,6 +298,20 @@ async function refreshIfUnlisted(server: ServerId, worktreePath: string): Promis
   });
 }
 
+/** Switch the window to a worktree a server named, if it shows another. */
+export async function showWorktree(target: WorktreeRef): Promise<void> {
+  await whenProjectsLoaded();
+  await refreshIfUnlisted(target.server, target.path);
+  const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
+  if (!sameOptionalWorktreeRef(target, activeWorktree)) await switchWorktree(target);
+}
+
+/** Give up an open waiting for its worktree to be shown, in this window and the open inbox. */
+export function cancelPendingOpen(target: WorktreeRef, open: PendingOpen): void {
+  getWorktreeUI(target).getState().dropPendingOpen(open);
+  if (open.inboxId) inboxOpenDone(open.inboxId);
+}
+
 /**
  * Open now if the target's editor area is mounted; otherwise — while a worktree switch swaps it
  * in, or before it first mounts — queue the panel for it, behind anything already waiting there.
@@ -309,6 +329,9 @@ async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Pr
       incognito: open.incognito === true,
     });
   }
+  const focus = (open.kind === "terminal" ? open.terminal.focus : open.focus) !== false;
+  // Opened for the user to type in, whatever was shown without focus before.
+  if (focus) releasePanelFocus();
   const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
   const isActive = sameOptionalWorktreeRef(target, activeWorktree);
   const ui = getWorktreeUI(target).getState();
@@ -321,7 +344,6 @@ async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Pr
   ui.queueOpen(
     open.kind === "url" ? { ...open, panelId: open.control?.panelId ?? newBrowserPanelId() } : open,
   );
-  const focus = (open.kind === "terminal" ? open.terminal.focus : open.focus) !== false;
   if (focus && target !== null && !isActive) await switchWorktree(target);
   return true;
 }

@@ -98,6 +98,7 @@ describe("worktree routes on a regular (non-bare) repo", () => {
       listTerminals: async () => ({ terminals: [] }),
       notifications: () => [],
       askWindowTabs: async () => null,
+      runTabsCommand: async () => null,
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,

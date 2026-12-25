@@ -15,7 +15,7 @@ import { type WsClient, wsClientOf } from "@/api/client";
 import type { TerminalState } from "@/api/terminal-stream";
 import { usePanelServer, usePanelWorktree } from "@/components/dockview/panel-context";
 import { FindBar } from "@/components/ui/find-bar";
-import { isActivatedPanel, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { usePanelFind } from "@/hooks/usePanelFind";
 import { toHexColor } from "@/lib/css-color";
 import { BUNDLED_FONT_FAMILY, type ResolvedFont, resolveFont } from "@/lib/font-settings";
@@ -492,7 +492,7 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       terminal.open(container);
       if (panelApi.isVisible) webglRenderer.attach();
       // Activation focus before open() is a no-op (xterm has no textarea yet), so re-apply it.
-      if (isActivatedPanel(panelApi)) terminal.focus();
+      if (mayTakeFocus(panelApi)) terminal.focus();
       rafId = requestAnimationFrame(() => {
         fitAddon.fit();
         if (spawnTargetRef.current) {

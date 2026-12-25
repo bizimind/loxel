@@ -1,7 +1,7 @@
 /**
  * Arguments of the `loxel` CLI: `loxel <target>...`, `loxel --browser-use`, `loxel browser-use`,
- * `loxel terminal` and `loxel tabs`, with the open flags: the layout flags that place the new panel, the worktree it
- * goes to, and whether it takes focus. Shared by the CLI and its tests; the requests themselves are in
+ * `loxel terminal`, `loxel tabs` and `loxel group`, with the open flags: the layout flags that place
+ * the new panel, the worktree it goes to, and whether it takes focus. Shared by the CLI and its tests; the requests themselves are in
  * open-request.ts, browser-control-request.ts and tabs-request.ts.
  */
 import { resolve } from "node:path";
@@ -16,6 +16,7 @@ import {
 } from "./api/browser-use-model";
 import type { PanelOpenOptions, PanelPlacement } from "./api/panel-placement-model";
 import { SPLIT_DIRECTIONS, isSplitDirection } from "./api/panel-placement-model";
+import type { TabTarget, TabsCommand } from "./api/tabs-command-model";
 import type { OpenRequest, OpenTerminalRequest } from "./open-request";
 import { isHttpUrl } from "./url-utils";
 
@@ -37,9 +38,20 @@ const CONTROL_SYNOPSIS = `loxel --browser-use ${OPEN_FLAGS} [--incognito] <url>\
 
 const BROWSER_USE_SYNOPSIS = "loxel browser-use <page> <command> [args...]";
 
-const TABS_SYNOPSIS = "loxel tabs --json [--worktree <path>]";
+const TABS_SYNOPSIS = [
+  "loxel tabs --json [--worktree <path>]",
+  "loxel tabs move <tab> (--group <group> [--first] | --before <tab> | --after <tab>) [--worktree <path>]",
+  "loxel tabs focus <tab> [--worktree <path>]",
+  "loxel tabs close <tab>... [--worktree <path>]",
+].join("\n       ");
 
-export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${CONTROL_SYNOPSIS}\n       ${BROWSER_USE_SYNOPSIS}\n       ${TERMINAL_SYNOPSIS}\n       ${TABS_SYNOPSIS}\n       loxel --version`;
+const GROUP_SYNOPSIS = [
+  "loxel group merge <group> --into <group> [--worktree <path>]",
+  "loxel group maximize <tab | group> [--worktree <path>]",
+  "loxel group restore [--worktree <path>]",
+].join("\n       ");
+
+export const OPEN_USAGE = `usage: loxel ${OPEN_FLAGS} [--incognito] <file | folder | url>...\n       ${CONTROL_SYNOPSIS}\n       ${BROWSER_USE_SYNOPSIS}\n       ${TERMINAL_SYNOPSIS}\n       ${TABS_SYNOPSIS}\n       ${GROUP_SYNOPSIS}\n       loxel --version`;
 
 /** Each `loxel browser-use` command with its arguments, padded to line up their help. */
 function browserCommandLines(): string {
@@ -55,6 +67,8 @@ export const BROWSER_USE_USAGE = `usage: ${CONTROL_SYNOPSIS}\n       ${BROWSER_U
 export const TERMINAL_USAGE = `usage: ${TERMINAL_SYNOPSIS}`;
 
 export const TABS_USAGE = `usage: ${TABS_SYNOPSIS}`;
+
+export const GROUP_USAGE = `usage: ${GROUP_SYNOPSIS}`;
 
 const usageError = (message: string, usage: string): Error => new Error(`${message}\n${usage}`);
 
@@ -125,7 +139,7 @@ interface OpenFlags extends PanelOpenOptions {
 function openFlags(baseDir: string, usage: string) {
   const placement: PanelPlacement = {};
   const focus = new Set<boolean>();
-  let worktree: string | undefined;
+  const worktree = worktreeFlag(baseDir, usage);
   return {
     read(flag: Flag): boolean {
       switch (flag.name) {
@@ -152,14 +166,8 @@ function openFlags(baseDir: string, usage: string) {
           placement.group = { name, path: resolve(baseDir, name) };
           return true;
         }
-        case "--worktree": {
-          const path = flag.value();
-          if (path === "") throw usageError("--worktree needs a path", usage);
-          worktree = resolve(baseDir, path);
-          return true;
-        }
         default:
-          return false;
+          return worktree.read(flag);
       }
     },
     /** The flags given: a placement if any layout flag was, and so on for the others. */
@@ -172,7 +180,7 @@ function openFlags(baseDir: string, usage: string) {
       return {
         ...(Object.keys(placement).length > 0 ? { placement } : {}),
         ...(focused === undefined ? {} : { focus: focused }),
-        ...(worktree ? { worktree } : {}),
+        ...worktree.result(),
       };
     },
   };
@@ -394,38 +402,175 @@ export function parseTerminalArgs(args: string[], baseDir: string): TerminalArgs
   };
 }
 
-/** What `loxel tabs` lists. */
-export interface TabsArgs {
-  /** `--worktree`, resolved against the base directory: a directory in the worktree to list. */
-  worktree?: string;
+/** `--worktree`, resolved against `baseDir`: a directory in the worktree to act on. */
+function worktreeFlag(baseDir: string, usage: string) {
+  let worktree: string | undefined;
+  return {
+    read(flag: Flag): boolean {
+      if (flag.name !== "--worktree") return false;
+      const path = flag.value();
+      if (path === "") throw usageError("--worktree needs a path", usage);
+      worktree = resolve(baseDir, path);
+      return true;
+    },
+    result: () => (worktree ? { worktree } : {}),
+  };
 }
 
 /**
- * Parse the arguments after `tabs`. `--json` is required: it is the only output there is, and
- * leaves the plain command free for one made for people.
+ * The flags saying where in the layout a tab goes: `--group <group>`, first in it with `--first`
+ * and else last, `--before <tab>` or `--after <tab>`. Groups and tabs are named by their ids.
+ */
+function targetFlags(usage: string) {
+  const targets: TabTarget[] = [];
+  let first = false;
+  return {
+    read(flag: Flag): boolean {
+      switch (flag.name) {
+        case "--group":
+          targets.push({ group: idValue(flag, usage) });
+          return true;
+        case "--before":
+          targets.push({ before: idValue(flag, usage) });
+          return true;
+        case "--after":
+          targets.push({ after: idValue(flag, usage) });
+          return true;
+        case "--first":
+          flag.noValue();
+          first = true;
+          return true;
+        default:
+          return false;
+      }
+    },
+    /** The target, or undefined when no flag names one. */
+    result(): TabTarget | undefined {
+      const [target, ...others] = targets;
+      if (others.length > 0) {
+        throw usageError("give only one of --group, --before and --after", usage);
+      }
+      if (!first) return target;
+      if (!target || !("group" in target)) throw usageError("--first needs --group", usage);
+      return { ...target, first };
+    },
+  };
+}
+
+function idValue(flag: Flag, usage: string): string {
+  const id = flag.value();
+  if (id === "") throw usageError(`${flag.name} needs an id from \`loxel tabs --json\``, usage);
+  return id;
+}
+
+/** What `loxel tabs` and `loxel group` do: change the tabs of a worktree, or list them. */
+export interface TabsArgs {
+  /** `--worktree`, resolved against the base directory: a directory in the worktree. */
+  worktree?: string;
+  /** The change; absent to list the tabs. */
+  command?: TabsCommand;
+}
+
+/**
+ * Parse the arguments after `tabs`: a subcommand, or `--json`, which is required to list the tabs:
+ * it is the only output there is, and leaves the plain command free for one made for people.
  */
 export function parseTabsArgs(args: string[], baseDir: string): TabsArgs {
-  let asJson = false;
-  let worktree: string | undefined;
-  const [extra] = scanArgs(args, TABS_USAGE, false, (flag) => {
-    switch (flag.name) {
-      case "--json":
-        flag.noValue();
-        asJson = true;
-        return true;
-      case "--worktree": {
-        const path = flag.value();
-        if (path === "") throw usageError("--worktree needs a path", TABS_USAGE);
-        worktree = resolve(baseDir, path);
-        return true;
-      }
-      default:
-        return false;
+  const [name, ...rest] = args;
+  switch (name) {
+    case "move":
+      return parseMove(rest, baseDir);
+    case "focus": {
+      const { ids, worktree } = parseIds(rest, baseDir, TABS_USAGE);
+      return {
+        command: { action: "focus", tab: onlyId(ids, "focus", "tab", TABS_USAGE) },
+        ...worktree,
+      };
     }
+    case "close": {
+      const { ids, worktree } = parseIds(rest, baseDir, TABS_USAGE);
+      if (ids.length === 0) throw usageError("close needs a tab", TABS_USAGE);
+      return { command: { action: "close", tabs: ids }, ...worktree };
+    }
+    case undefined:
+    default:
+      return parseTabsList(args, baseDir);
+  }
+}
+
+function parseTabsList(args: string[], baseDir: string): TabsArgs {
+  let asJson = false;
+  const { ids, worktree } = parseIds(args, baseDir, TABS_USAGE, (flag) => {
+    if (flag.name !== "--json") return false;
+    flag.noValue();
+    asJson = true;
+    return true;
   });
+  const [extra] = ids;
   if (extra !== undefined) throw usageError(`tabs takes no argument ${extra}`, TABS_USAGE);
   if (!asJson) throw usageError("tabs needs --json", TABS_USAGE);
-  return worktree ? { worktree } : {};
+  return worktree;
+}
+
+function parseMove(args: string[], baseDir: string): TabsArgs {
+  const targets = targetFlags(TABS_USAGE);
+  const { ids, worktree } = parseIds(args, baseDir, TABS_USAGE, (flag) => targets.read(flag));
+  const tab = onlyId(ids, "move", "tab", TABS_USAGE);
+  const target = targets.result();
+  if (!target) throw usageError("move needs --group, --before or --after", TABS_USAGE);
+  return { command: { action: "move", tab, target }, ...worktree };
+}
+
+/** Parse the arguments after `group`. */
+export function parseGroupArgs(args: string[], baseDir: string): TabsArgs {
+  const [name, ...rest] = args;
+  switch (name) {
+    case "merge": {
+      let into: string | undefined;
+      const { ids, worktree } = parseIds(rest, baseDir, GROUP_USAGE, (flag) => {
+        if (flag.name !== "--into") return false;
+        into = idValue(flag, GROUP_USAGE);
+        return true;
+      });
+      const group = onlyId(ids, "merge", "group", GROUP_USAGE);
+      if (into === undefined) throw usageError("merge needs --into <group>", GROUP_USAGE);
+      return { command: { action: "merge-groups", group, into }, ...worktree };
+    }
+    case "maximize": {
+      const { ids, worktree } = parseIds(rest, baseDir, GROUP_USAGE);
+      const target = onlyId(ids, "maximize", "tab or group", GROUP_USAGE);
+      return { command: { action: "maximize", target }, ...worktree };
+    }
+    case "restore": {
+      const { ids, worktree } = parseIds(rest, baseDir, GROUP_USAGE);
+      if (ids.length > 0) throw usageError(`restore takes no argument ${ids[0]}`, GROUP_USAGE);
+      return { command: { action: "restore" }, ...worktree };
+    }
+    case undefined:
+      throw usageError("missing group command", GROUP_USAGE);
+    default:
+      throw usageError(`unknown group command ${name}`, GROUP_USAGE);
+  }
+}
+
+/** The ids among `args`, with `--worktree` and the flags `readFlag` takes read from them. */
+function parseIds(
+  args: string[],
+  baseDir: string,
+  usage: string,
+  readFlag: (flag: Flag) => boolean = () => false,
+): { ids: string[]; worktree: Pick<TabsArgs, "worktree"> } {
+  const worktree = worktreeFlag(baseDir, usage);
+  const ids = scanArgs(args, usage, false, (flag) => readFlag(flag) || worktree.read(flag));
+  if (ids.includes("")) throw usageError("an id cannot be empty", usage);
+  return { ids, worktree: worktree.result() };
+}
+
+function onlyId(ids: string[], command: string, what: string, usage: string): string {
+  const [id, ...extra] = ids;
+  if (id === undefined) throw usageError(`${command} needs a ${what}`, usage);
+  if (extra.length > 0) throw usageError(`${command} takes one ${what}, got ${ids.length}`, usage);
+  return id;
 }
 
 /** One request of a command, with the prefix naming its target in messages when there are several. */

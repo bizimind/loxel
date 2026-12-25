@@ -9,7 +9,12 @@ import type { ServerWebSocket } from "bun";
 import type { StatusInfo, WorktreeEntry } from "@/api/git-models";
 import { HOME_KEY } from "@/api/home-model";
 import type { DirEntry } from "@/api/project-files-model";
-import type { WindowTabs } from "@/api/tabs-model";
+import {
+  type TabsCommand,
+  type TabsCommandResult,
+  TabsCommandResultSchema,
+} from "@/api/tabs-command-model";
+import { type WindowTabs, WindowTabsSchema } from "@/api/tabs-model";
 import { BIN_HEADER_SIZE, BIN_MSG_INPUT, parseBinaryHeader } from "@/api/terminal-stream";
 import {
   type FileMoveSource,
@@ -491,26 +496,55 @@ function windowsShowing(wtPath: string): ServerWebSocket<WsData>[] {
   );
 }
 
-const windowTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>>();
+/** A window only reads its layout, so one that takes this long is stuck. */
+const windowTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>, WindowTabs>(
+  WindowTabsSchema,
+  { timeoutMs: 5_000, unreadable: "The Loxel window could not read its layout" },
+);
+/** Longer than a window waits for a worktree's layout to mount (`settledCenter`). */
+const tabsCommandRequests = new WindowTabsRequests<ServerWebSocket<WsData>, TabsCommandResult>(
+  TabsCommandResultSchema,
+  { timeoutMs: 15_000, unreadable: "The Loxel window could not change its layout" },
+);
 
 /**
- * Ask a window for the tabs of `wtPath`: the one `windowId` names, else the window in use, but one
- * showing the worktree before one that is not. Resolves to null when no window is connected.
+ * The window whose tabs of `wtPath` a command is about: the one `windowId` names, else the window in
+ * use, but one showing the worktree before one that is not. Null when no window is connected.
  */
-async function askWindowTabs(
+function windowForTabs(
   wtPath: string,
   windowId: string | null,
-): Promise<{ windowId: string; answer: WindowTabs } | null> {
+): { ws: ServerWebSocket<WsData>; windowId: string } | null {
   const [inUse] = activeWindowSockets(windowId);
   const isNamed = windowId !== null && inUse && clients.get(inUse)?.windowId === windowId;
   const showing = windowsShowing(wtPath);
   const ws = isNamed || (inUse && showing.includes(inUse)) ? inUse : (showing[0] ?? inUse);
   const askedId = ws && clients.get(ws)?.windowId;
-  if (!ws || !askedId) return null;
-  const answer = await windowTabsRequests.ask(ws, (requestId) =>
-    sendTo(ws, { type: "tabs_request", requestId, wtPath }),
+  return ws && askedId ? { ws, windowId: askedId } : null;
+}
+
+async function askWindowTabs(
+  wtPath: string,
+  windowId: string | null,
+): Promise<{ windowId: string; answer: WindowTabs } | null> {
+  const window = windowForTabs(wtPath, windowId);
+  if (!window) return null;
+  const answer = await windowTabsRequests.ask(window.ws, (requestId) =>
+    sendTo(window.ws, { type: "tabs_request", requestId, wtPath }),
   );
-  return { windowId: askedId, answer };
+  return { windowId: window.windowId, answer };
+}
+
+async function runTabsCommand(
+  wtPath: string,
+  windowId: string | null,
+  command: TabsCommand,
+): Promise<TabsCommandResult | null> {
+  const window = windowForTabs(wtPath, windowId);
+  if (!window) return null;
+  return tabsCommandRequests.ask(window.ws, (requestId) =>
+    sendTo(window.ws, { type: "tabs_command_request", requestId, wtPath, command }),
+  );
 }
 
 /**
@@ -1340,6 +1374,10 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
       windowTabsRequests.answer(ws, msg.requestId, msg.tabs);
       break;
 
+    case "tabs_command_answer":
+      tabsCommandRequests.answer(ws, msg.requestId, msg.result);
+      break;
+
     case "window_focused":
       lastFocusedClient = ws;
       break;
@@ -1628,6 +1666,7 @@ const routeContext: RouteContext = {
   },
   notifications: () => notificationStore.getAll(),
   askWindowTabs,
+  runTabsCommand,
 };
 
 // A server that cannot have the port must fail before it touches the terminal hosts: taking them
@@ -1840,6 +1879,7 @@ const server = Bun.serve<WsData>({
       clients.delete(ws);
       if (lastFocusedClient === ws) lastFocusedClient = null;
       windowTabsRequests.windowClosed(ws);
+      tabsCommandRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
       agentTerminals.windowClosed(isWindowConnected, activeWindow(null)?.windowId ?? null);
       log.debug(`Client disconnected (${clients.size} remaining)`);
