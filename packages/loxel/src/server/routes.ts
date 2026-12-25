@@ -46,6 +46,7 @@ import { HOME_KEY } from "@/api/home-model";
 import { PromoteLayoutBodySchema } from "@/api/layout-promote-model";
 import type { LogLevel } from "@/api/log-entry-model";
 import { isLogCategory, LOG_LEVEL_PRIORITY } from "@/api/log-entry-model";
+import { type ServerNotification, isPanelSource } from "@/api/notification-model";
 import type { PanelOpenOptions, PanelPlacement } from "@/api/panel-placement-model";
 import { parsePanelPlacement } from "@/api/panel-placement-model";
 import type {
@@ -61,6 +62,7 @@ import type {
 import type { RepoTrustDecision, RepoTrustListResponse } from "@/api/repo-trust-model";
 import type { RunningTerminals } from "@/api/running-terminals-model";
 import type { SearchMatch } from "@/api/search-model";
+import type { WindowTabs, WorktreeTabs } from "@/api/tabs-model";
 import type {
   NestedRemoval,
   NestedWorktreePlan,
@@ -238,6 +240,17 @@ export interface RouteContext {
   ) => Promise<void>;
   /** The terminals the server runs; with `programs`, their foreground programs where known. */
   listTerminals: (options: { programs: boolean }) => Promise<RunningTerminals>;
+  /** The notifications the user has not dismissed, newest first. */
+  notifications: () => readonly ServerNotification[];
+  /**
+   * Ask a window for its tabs in `wtPath` (`windowId`'s when it is connected, else the one in use
+   * among those showing the worktree, else the one in use), and resolve to its answer, or to null
+   * when no window is connected. Rejects when the window does not answer.
+   */
+  askWindowTabs: (
+    wtPath: string,
+    windowId: string | null,
+  ) => Promise<{ windowId: string; answer: WindowTabs } | null>;
   /**
    * Keep an open for the next window to connect, in the open inbox: `worktreePath` is where it
    * opens (null for Home, undefined for what the window shows). A window that connected since the
@@ -3541,6 +3554,42 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
   return queue ? error(NO_WINDOW_FOR_FOLDER, 409) : error(NO_WINDOW, 503);
 }
 
+// GET /api/tabs?worktree=&windowId= — `loxel tabs`: the tabs a window has in the worktree holding a
+// path, and how they are arranged. The window answers for its layout; the server adds the status.
+async function handleListTabs(req: Request, ctx: RouteContext): Promise<Response> {
+  const { searchParams } = new URL(req.url);
+  const path = searchParams.get("worktree");
+  if (!path) return error("Missing worktree parameter", 400);
+  const worktree = await namedWorktree(ctx, path);
+  if (!worktree) return error("No project found for worktree", 404);
+  let asked;
+  try {
+    asked = await ctx.askWindowTabs(worktree, searchParams.get("windowId"));
+  } catch (err) {
+    return error(err instanceof Error ? err.message : String(err), 504);
+  }
+  if (!asked) return error(NO_WINDOW, 503);
+
+  const { terminals } = await ctx.listTerminals({ programs: false });
+  const running = new Set(terminals.map((terminal) => terminal.id));
+  const notified = new Set(
+    ctx.notifications().flatMap(({ source }) => (isPanelSource(source) ? [source.panelId] : [])),
+  );
+  const { tabs, ...layout } = asked.answer;
+  const reply: WorktreeTabs = {
+    worktree,
+    windowId: asked.windowId,
+    ...layout,
+    tabs: tabs.map(({ terminalId, ...tab }) => {
+      if (terminalId === undefined) {
+        return tab.type === "browser" ? { ...tab, unread: notified.has(tab.id) } : tab;
+      }
+      return { ...tab, running: running.has(terminalId), unread: notified.has(terminalId) };
+    }),
+  };
+  return json(reply);
+}
+
 // POST /api/browser-control — `loxel --browser-use`: hand one window a page to open (`url`) or an open
 // tab to find (`tab`) and ask the user about. Never kept in the open inbox: it needs an answer now.
 async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Promise<Response> {
@@ -3995,6 +4044,7 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/external-files": handleExternalFiles,
     "/api/path-info": handlePathInfo,
     "/api/terminals": handleListTerminals,
+    "/api/tabs": handleListTabs,
     "/api/search": handleSearch,
     "/api/search-scopes": handleSearchScopes,
     "/api/file-index": handleFileIndex,

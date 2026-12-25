@@ -10,8 +10,10 @@ import {
   type BrowserCommandArgs,
   type BrowserUseArgs,
   type ControlArgs,
+  type TabsArgs,
   parseBrowserUseArgs,
   parseOpenArgs,
+  parseTabsArgs,
   parseTerminalArgs,
   planOpens,
 } from "./cli-args";
@@ -19,6 +21,7 @@ import { codingAgentName, isCodingAgent } from "./coding-agent-env";
 import { SOCKET_URL, findServer, givenServerGone, waitForServer } from "./find-server";
 import { WINDOW_WAIT_MS, requestOpenAll } from "./open-request";
 import { getCurrentVersion } from "./server/version";
+import { requestTabs } from "./tabs-request";
 import { isHttpUrl } from "./url-utils";
 
 /**
@@ -157,6 +160,27 @@ async function browserCommand({ page, request, file }: BrowserCommandArgs): Prom
   console.log(path);
 }
 
+/**
+ * `loxel tabs --json`: print the tabs open in `--worktree`'s worktree, else the current directory's,
+ * else, outside a git repository, the Loxel terminal's. Only a question, so it never launches Loxel.
+ */
+async function listTabs(parsed: TabsArgs): Promise<void> {
+  const isInsideLoxel = process.env.LOXEL === "1";
+  const envWorktree = isInsideLoxel ? process.env.LOXEL_WORKTREE : undefined;
+  const windowId = isInsideLoxel ? process.env.LOXEL_WINDOW_ID : undefined;
+  let worktree: string;
+  try {
+    worktree = await detectWorktree(parsed.worktree ?? process.cwd());
+  } catch (err) {
+    if (parsed.worktree || !envWorktree) throw err;
+    worktree = envWorktree;
+  }
+  const server = await findServer(process.env);
+  if (!server) throw new Error("Loxel is not running");
+  const tabs = await requestTabs(SOCKET_URL, { worktree, windowId }, { unix: server.socket });
+  console.log(JSON.stringify(tabs, null, 2));
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
 
@@ -175,6 +199,11 @@ async function main(): Promise<void> {
   // `loxel browser-use <page> ...` drives a controlled page.
   if (args[0] === "browser-use") {
     await browserUse(parseBrowserUseArgs(args.slice(1), process.cwd()));
+    return;
+  }
+
+  if (args[0] === "tabs") {
+    await listTabs(parseTabsArgs(args.slice(1), process.cwd()));
     return;
   }
 

@@ -7,6 +7,7 @@ import type { BrowserNotificationSource, ServerNotification } from "./notificati
 import type { PanelOpenOptions } from "./panel-placement-model";
 import type { DirEntry } from "./project-files-model";
 import type { SchemaConsentState } from "./schema-consent-model";
+import type { WindowTabs } from "./tabs-model";
 import type { TerminalState } from "./terminal-stream";
 import type { ToolchainChangedMessage } from "./toolchain-status-model";
 
@@ -159,6 +160,10 @@ export type WsMessage =
    * window.
    */
   | { type: "browser_control_request"; data: BrowserControlRequestData }
+  /**
+   * `loxel tabs`, sent to one window: it answers `tabs_answer` with the tabs it has in the worktree.
+   */
+  | { type: "tabs_request"; requestId: string; wtPath: string }
   /** A terminal that asked for browser control ended: end the grants it holds. */
   | { type: "browser_control_terminal_ended"; terminalId: string }
   // Some repository's trust or restrictions changed (global, like the worktrees sharing it)
@@ -251,6 +256,8 @@ export type WsClientMessage =
   | { type: "window_focused" }
   /** The window placed the panel of an `open_from_inbox` request (or the open failed). */
   | { type: "inbox_open_done"; inboxId: string }
+  /** The window's answer to a `tabs_request`; null tabs when it could not read its layout. */
+  | { type: "tabs_answer"; requestId: string; tabs: WindowTabs | null }
   // Notifications
   | { type: "notification_dismiss"; id: string }
   | { type: "notification_dismiss_panel"; panelId: string }

@@ -202,6 +202,18 @@ function sharedLayoutCache(prefix: string): Map<LayoutKey, SerializedDockview> {
   return cache;
 }
 
+/**
+ * The layout this window would show for `key` now, without showing it: the one it last had, else the
+ * one it would restore, or null when it would start from the default.
+ */
+export async function savedLayout(
+  prefix: string,
+  key: LayoutKey,
+  version: number,
+): Promise<SerializedDockview | null> {
+  return sharedLayoutCache(prefix).get(key) ?? (await fetchLayout(prefix, key, version));
+}
+
 /** Where a restored layout came from: the server, the window's cache, or the default. */
 type LayoutSource = "server" | "cache" | "default";
 

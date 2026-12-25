@@ -42,6 +42,8 @@ const ROUTE_PRINCIPALS: ReadonlyMap<string, readonly Principal[]> = new Map([
   ["POST /api/open", ["app", "cli"]],
   // `loxel --browser-use` and `loxel browser-use`: src/browser-control-request.ts.
   ["POST /api/browser-control", ["app", "cli"]],
+  // `loxel tabs`: src/tabs-request.ts.
+  ["GET /api/tabs", ["app", "cli"]],
 ]);
 /** Like {@link ROUTE_PRINCIPALS}, for routes with a path parameter, matched on `METHOD /path`. */
 const PARAM_ROUTE_PRINCIPALS: ReadonlyArray<readonly [RegExp, readonly Principal[]]> = [
