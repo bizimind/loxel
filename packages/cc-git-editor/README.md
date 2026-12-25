@@ -22,7 +22,7 @@ cp dist/git dist/agentic-editor dist/continue-rebase dist/apply-staged-edits ~/.
 for bin in git agentic-editor continue-rebase apply-staged-edits; do codesign -s - ~/.local/bin/$bin; done
 ```
 
-Ensure `~/.local/bin` is in your PATH before `/usr/bin` so the wrapper intercepts git commands. Keep all four binaries in the same directory: the wrapper launches `agentic-editor` from its own directory and finds the real git by skipping itself on PATH.
+Ensure `~/.local/bin` is in your PATH before `/usr/bin` so the wrapper intercepts git commands. Keep all four binaries in the same directory: the wrapper launches `agentic-editor` from its own directory and runs the first other git that comes after it on PATH.
 
 ## Binaries
 

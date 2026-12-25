@@ -137,12 +137,13 @@ describe("wt init without a terminal", () => {
 
   test("exits 1 when a failing check has no fix, like doctor", async () => {
     repo = await createTestRepo({ bare: true });
-    // A git that reports a version older than wt supports, and is real git otherwise.
+    // A git that reports a version older than wt supports, and is real git otherwise. It leaves
+    // PATH before running git, which may be a wrapper that looks git up there again.
     const shimDir = join(repo.root, "..", "shim");
     const realGit = Bun.which("git");
     await Bun.write(
       join(shimDir, "git"),
-      `#!/bin/sh\n[ "$1" = "--version" ] && { echo "git version 2.30.0"; exit 0; }\nexec ${realGit} "$@"\n`,
+      `#!/bin/sh\n[ "$1" = "--version" ] && { echo "git version 2.30.0"; exit 0; }\nPATH="\${PATH#"${shimDir}:"}" exec ${realGit} "$@"\n`,
     );
     await chmod(join(shimDir, "git"), 0o755);
     const env = { ...process.env, PATH: `${shimDir}:${process.env.PATH ?? ""}` };

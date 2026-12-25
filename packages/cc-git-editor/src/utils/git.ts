@@ -4,44 +4,52 @@
  * Find real git binary and execute commands.
  */
 
-import { statSync } from "fs";
+import { statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 
 import { $ } from "bun";
 
 let cachedRealGit: string | null = null;
 
 /**
- * Find the real git binary by using `which` with a filtered PATH
- * that excludes any directory containing our wrapper (by inode).
+ * The directories on PATH after the first one that holds this binary as `git`, without any later
+ * ones that hold it too, or all of PATH when none does. Matching is by inode, which sees through
+ * symlinks.
+ *
+ * Directories before it are skipped: a `git` there may be a shim that ran this wrapper, and running
+ * it again would start an endless chain of processes.
+ */
+export function pathAfterSelf(pathEnv: string, selfPath: string): string {
+  const selfInode = statSync(selfPath).ino;
+  const holdsSelf = (dir: string) => {
+    try {
+      return statSync(join(dir, "git")).ino === selfInode;
+    } catch {
+      // No git there, or not a directory that can be read
+      return false;
+    }
+  };
+  const dirs = pathEnv.split(delimiter);
+  return dirs
+    .slice(dirs.findIndex(holdsSelf) + 1)
+    .filter((dir) => !holdsSelf(dir))
+    .join(delimiter);
+}
+
+/**
+ * Find the real git binary: the first one on PATH after this wrapper.
  */
 export function findRealGit(): string {
   if (cachedRealGit) return cachedRealGit;
 
-  // Get our inode to identify ourselves (handles symlinks)
-  const selfInode = statSync(process.execPath).ino;
-
-  // Filter PATH: remove any directory containing a git with our inode
-  const filteredPath = (process.env.PATH || "")
-    .split(":")
-    .filter((dir) => {
-      try {
-        const gitInode = statSync(`${dir}/git`).ino;
-        return gitInode !== selfInode;
-      } catch {
-        // No git in this dir, keep it
-        return true;
-      }
-    })
-    .join(":");
-
-  // Use `which` with filtered PATH to find real git
-  const result = Bun.spawnSync(["which", "git"], { env: { ...process.env, PATH: filteredPath } });
-
-  if (result.exitCode !== 0) {
-    throw new Error("Could not find real git binary");
+  const realGit = Bun.which("git", {
+    PATH: pathAfterSelf(process.env.PATH ?? "", process.execPath),
+  });
+  if (!realGit) {
+    throw new Error("Could not find real git binary on PATH after this wrapper");
   }
 
-  cachedRealGit = result.stdout.toString().trim();
+  cachedRealGit = realGit;
   return cachedRealGit;
 }
 
