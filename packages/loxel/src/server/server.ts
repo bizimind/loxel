@@ -50,7 +50,7 @@ import { tomlLspManager, worktreeLspManagers, xmlLspManager } from "./language-s
 import { logger } from "./logger";
 import { NodeModulesChanges } from "./node-modules-changes";
 import { NotificationStore } from "./notification-store";
-import { OpenInbox, deliveredNotices, sweepOrphans } from "./open-inbox";
+import { type InboxMessage, OpenInbox, deliveredNotices } from "./open-inbox";
 import { listenToParent, parentChannelInput, tellParent } from "./parent-channel";
 import { ProjectFilesService } from "./project-files-service";
 import { addProject, loadProjects } from "./project-store";
@@ -432,11 +432,35 @@ function sendToActiveWindow(windowId: string | null, message: WsMessage): boolea
 }
 
 /**
- * Hand the open inbox to a window that just said hello: every request no window has placed yet,
- * oldest first, each without focus (the inbox keeps them so), so it waits in its worktree and
+ * Send an open to the window {@link sendToActiveWindow} would. One without focus for a known
+ * worktree (or Home, null) may wait there until the user goes, which outlives the window's memory:
+ * the open inbox keeps it until the window says its panel is placed. `worktreePath` is undefined for
+ * an open in whatever the window shows, which places it at once. Returns false when no window is
+ * connected.
+ */
+function openInActiveWindow(
+  windowId: string | null,
+  message: InboxMessage,
+  worktreePath: string | null | undefined,
+): boolean {
+  if (activeWindowSockets(windowId).length === 0) return false;
+  if (message.data.focus !== false || worktreePath === undefined) {
+    return sendToActiveWindow(windowId, message);
+  }
+  const entry = openInbox.addDelivered(message, worktreePath);
+  return sendToActiveWindow(windowId, {
+    type: "open_from_inbox",
+    inboxId: entry.id,
+    message: entry.message,
+  });
+}
+
+/**
+ * Hand the open inbox to a window that just said hello, or to the one left in use when another
+ * closed: every request no window has placed yet, oldest first, each without focus (the inbox keeps them so), so it waits in its worktree and
  * switches no window there, until a window says it placed the panel (`inbox_open_done`), which
  * tells every window to drop its copy. A window that reloads or closes first gets it again, or
- * leaves it for the next. One notification per worktree says what opened the first time a request
+ * leaves it for the next; one that has it already ignores it. One notification per worktree says what opened the first time a request
  * is handed over, since the panel waits unseen in a worktree the user may not be on.
  */
 function deliverInbox(ws: ServerWebSocket<WsData>): void {
@@ -455,7 +479,9 @@ function deliverInbox(ws: ServerWebSocket<WsData>): void {
     });
     broadcastAll({ type: "notification_added", data: notification });
   }
-  log.info(`Delivered ${entries.length} open(s) queued while no window was connected`);
+  if (fresh.length > 0) {
+    log.info(`Delivered ${fresh.length} open(s) queued while no window was connected`);
+  }
 }
 
 /**
@@ -1232,7 +1258,7 @@ const terminalManager = new TerminalManager(terminalHosts, {
   },
 });
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
-/** What `loxel` asked to open while no window was connected, for the next window to connect. */
+/** What `loxel` asked to open whose panel no window has placed yet. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
 /** A panel for the terminal is waiting in the inbox: it is not an orphan. */
 const queuedTerminal = (id: string) => openInbox.holdsTerminal(id);
@@ -1365,9 +1391,9 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
     }
 
     case "inbox_open_done":
-      if (openInbox.remove(msg.inboxId)) {
-        broadcastAll({ type: "inbox_open_placed", inboxId: msg.inboxId });
-      }
+      openInbox.remove(msg.inboxId);
+      // Even for a request that expired meanwhile: other windows may still hold a copy.
+      broadcastAll({ type: "inbox_open_placed", inboxId: msg.inboxId });
       break;
 
     case "tabs_answer":
@@ -1609,6 +1635,7 @@ const routeContext: RouteContext = {
   broadcastToProject,
   broadcastAll,
   sendToActiveWindow,
+  openInActiveWindow,
   sendToWorktreeWindows,
   externalFolderConflict: externalFolderConflictFor,
   getProject: (cwd: string) => projects.get(cwd),
@@ -1644,7 +1671,7 @@ const routeContext: RouteContext = {
   // A window may have connected while the route awaited: it gets the request now, since the inbox
   // goes out only on a window's hello.
   queueForWindow: (message, worktreePath) => {
-    if (clients.size > 0 && sendToActiveWindow(null, message)) return "sent";
+    if (openInActiveWindow(null, message, worktreePath)) return "sent";
     return openInbox.add(message, worktreePath) ? "queued" : "full";
   },
   dropQueuedTerminal,
@@ -1882,6 +1909,9 @@ const server = Bun.serve<WsData>({
       tabsCommandRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
       agentTerminals.windowClosed(isWindowConnected, activeWindow(null)?.windowId ?? null);
+      // So do the opens waiting in it, which the other windows may not have.
+      const [inUse] = activeWindowSockets(null);
+      if (inUse && !shuttingDown) deliverInbox(inUse);
       log.debug(`Client disconnected (${clients.size} remaining)`);
 
       if (clients.size === 0 && !idleTimer && !shuttingDown) startIdleTimer();
@@ -1986,17 +2016,11 @@ function startIdleTimer(): void {
   }, IDLE_SHUTDOWN_MS);
 }
 
-/**
- * Destroy the orphaned terminals, and, while the open inbox holds some, do it again once the first
- * request holding one expires: its terminal is an ordinary orphan then.
- */
+/** Destroy the orphaned terminals, other than those whose panels wait in the open inbox. */
 function cleanUpOrphans(): void {
   idleTimer = null;
-  const { destroyed, nextSweepInMs } = sweepOrphans(openInbox, (kept) =>
-    terminalManager.destroyOrphans(kept),
-  );
+  const destroyed = terminalManager.destroyOrphans(queuedTerminal);
   if (destroyed > 0) log.info(`Destroyed ${destroyed} orphaned terminal(s)`);
-  if (nextSweepInMs !== null) idleTimer = setTimeout(cleanUpOrphans, nextSweepInMs);
 }
 
 // --- API requests in flight, drained before shutdown ---

@@ -79,6 +79,7 @@ describe("project conversion preflight", () => {
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,
+      openInActiveWindow: () => false,
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: () => undefined,

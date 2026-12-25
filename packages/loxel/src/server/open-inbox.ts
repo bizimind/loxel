@@ -1,6 +1,6 @@
 /**
- * The open inbox: what `loxel` asked to open while no window was connected, kept until a window
- * has placed its panel. See docs/TERMINALS.md#the-open-inbox.
+ * The open inbox: what `loxel` asked to open in the background, or while no window was connected,
+ * kept until a window has placed its panel. See docs/TERMINALS.md#the-open-inbox.
  */
 import { basename } from "node:path";
 
@@ -16,13 +16,14 @@ import { PersistedList } from "./persisted-list";
 export type InboxMessage = InboxOpenMessage;
 
 /**
- * Enough for a burst of agents' requests over a night away, while a runaway loop cannot grow the
- * inbox, or the panels a window gets on connecting, without bound.
+ * How many requests can wait for a first window. Enough for a burst of agents' requests over a
+ * night away, while a runaway loop with nobody there cannot grow the inbox without bound.
  */
-const MAX_ENTRIES = 100;
+const MAX_UNDELIVERED = 100;
 /**
- * A request older than this is stale: it covers a weekend away, and whoever asked has moved on
- * after that. A queued terminal whose request expires is an orphan like any other.
+ * A file or page asked for longer ago than this is stale: it covers a weekend away, and whoever
+ * asked has moved on after that. A terminal's request never expires, since its shell is running and
+ * its panel is the way to it: the server drops the request when the session ends.
  */
 const ENTRY_TTL_MS = 72 * 60 * 60_000;
 
@@ -103,42 +104,46 @@ export class OpenInbox {
    */
   add(message: InboxMessage, worktreePath: string | null | undefined): boolean {
     if (!this.hasRoom()) return false;
+    this.insert(message, worktreePath);
+    return true;
+  }
+
+  /**
+   * Keep `message`, which a connected window is about to get, until its panel is placed. It counts
+   * as delivered: it raises no notification, and is never refused.
+   */
+  addDelivered(message: InboxMessage, worktreePath: string | null): InboxEntry {
+    return this.insert(message, worktreePath, true);
+  }
+
+  private insert(
+    message: InboxMessage,
+    worktreePath: string | null | undefined,
+    delivered = false,
+  ): InboxEntry {
     const entry: InboxEntry = {
       id: crypto.randomUUID(),
       queuedAt: this.now(),
       ...(worktreePath === undefined ? {} : { worktreePath }),
       message: unfocused(message),
+      ...(delivered ? { delivered } : {}),
     };
     this.entries.push(entry);
     this.persisted.insert(entry);
-    return true;
+    return entry;
   }
 
-  /** Whether another request fits. */
+  /** Whether another request fits among those no window got yet. */
   hasRoom(): boolean {
     this.expire();
-    return this.entries.length < MAX_ENTRIES;
+    return this.entries.filter((entry) => !entry.delivered).length < MAX_UNDELIVERED;
   }
 
   /** Whether a request waits for a window to show the terminal `id`. */
   holdsTerminal(id: string): boolean {
-    this.expire();
     return this.entries.some(
       ({ message }) => message.type === "open_terminal" && message.data.terminalId === id,
     );
-  }
-
-  /**
-   * How long until the first request holding a terminal has expired (it is expired once strictly
-   * older than the TTL), or null when none holds one.
-   */
-  msUntilTerminalExpires(): number | null {
-    this.expire();
-    const queuedAt = this.entries
-      .filter(({ message }) => message.type === "open_terminal")
-      .map((entry) => entry.queuedAt);
-    if (queuedAt.length === 0) return null;
-    return Math.min(...queuedAt) + ENTRY_TTL_MS + 1 - this.now();
   }
 
   /** Every request still current, oldest first. */
@@ -157,11 +162,9 @@ export class OpenInbox {
     }
   }
 
-  /** A window placed the request's panel: it is done with. Returns whether it was still here. */
-  remove(id: string): boolean {
-    const before = this.entries.length;
+  /** A window placed the request's panel: it is done with. */
+  remove(id: string): void {
     this.dropWhere((entry) => entry.id === id);
-    return this.entries.length < before;
   }
 
   /**
@@ -185,21 +188,8 @@ export class OpenInbox {
 
   private expire(): void {
     const cutoff = this.now() - ENTRY_TTL_MS;
-    this.dropWhere((entry) => entry.queuedAt < cutoff);
+    this.dropWhere((entry) => entry.message.type !== "open_terminal" && entry.queuedAt < cutoff);
   }
-}
-
-/**
- * Destroy the orphaned terminals no request in `inbox` holds, with `destroyOrphans` (the terminal
- * manager's), and say when to sweep again: just after the first request holding one expires, which
- * makes its terminal an ordinary orphan; null when no request holds one.
- */
-export function sweepOrphans(
-  inbox: OpenInbox,
-  destroyOrphans: (kept: (id: string) => boolean) => number,
-): { destroyed: number; nextSweepInMs: number | null } {
-  const destroyed = destroyOrphans((id) => inbox.holdsTerminal(id));
-  return { destroyed, nextSweepInMs: inbox.msUntilTerminalExpires() };
 }
 
 function unfocused(message: InboxMessage): InboxMessage {

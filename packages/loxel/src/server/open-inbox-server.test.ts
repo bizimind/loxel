@@ -185,6 +185,70 @@ describe("a server with no window connected", () => {
   );
 });
 
+describe("a terminal opened without focus while a window is connected", () => {
+  let stateDir: string;
+  let current: Awaited<ReturnType<typeof startServer>> | null = null;
+
+  beforeAll(() => {
+    stateDir = realpathSync(mkdtempSync(path.join(tmpdir(), "loxel-open-kept-")));
+  });
+
+  afterAll(() => {
+    current?.server.kill("SIGKILL");
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  test(
+    "waits on the server until a window places it: through a reload and in the window left",
+    async () => {
+      current = await startServer(stateDir);
+      const windowA = crypto.randomUUID();
+      const hello = (windowId: string) => JSON.stringify({ type: "window_hello", windowId });
+      const opensOf = (log: CaptureLog<WsMessage>) =>
+        log.entries.filter((message) => message.type === "open_from_inbox");
+      const a = await connectWindow(current);
+      a.ws.send(hello(windowA));
+      const b = await connectWindow(current);
+      b.ws.send(hello(crypto.randomUUID()));
+
+      const res = await fetch("http://localhost/api/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ terminal: { cwd: stateDir }, focus: false, windowId: windowA }),
+        unix: cliSocketPath(stateDir),
+      });
+      expect(res.status).toBe(200);
+      const opened = await received(a.log, "open_from_inbox");
+      expect(opened.message).toMatchObject({ type: "open_terminal", data: { focus: false } });
+      // Only the window in use got it.
+      expect(opensOf(b.log)).toEqual([]);
+
+      // That window closes: the other has it from now on, and the window gets it back on a reload.
+      a.ws.close();
+      expect(await received(b.log, "open_from_inbox")).toEqual(opened);
+      const reloaded = await connectWindow(current);
+      reloaded.ws.send(hello(windowA));
+      expect(await received(reloaded.log, "open_from_inbox")).toEqual(opened);
+
+      // Placed in one window, it is gone from the other, and from the next.
+      reloaded.ws.send(JSON.stringify({ type: "inbox_open_done", inboxId: opened.inboxId }));
+      expect((await received(b.log, "inbox_open_placed")).inboxId).toBe(opened.inboxId);
+      const next = await connectWindow(current);
+      next.ws.send(hello(crypto.randomUUID()));
+      next.ws.send(JSON.stringify({ type: "subscribe_logs" }));
+      await received(next.log, "log_error_snapshot");
+      expect(opensOf(next.log)).toEqual([]);
+      // The user was there: nothing "opened while you were away".
+      for (const { log } of [a, b, reloaded, next]) {
+        expect(log.entries.some((message) => message.type === "notification_added")).toBe(false);
+      }
+      for (const { ws } of [b, reloaded, next]) ws.close();
+      await stopServer(current.server);
+    },
+    TEST_TIMEOUT_MS,
+  );
+});
+
 describe("an agent's terminal with Ask and no window connected", () => {
   let stateDir: string;
   let current: Awaited<ReturnType<typeof startServer>> | null = null;

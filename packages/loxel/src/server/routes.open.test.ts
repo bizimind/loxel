@@ -31,6 +31,8 @@ describe("POST /api/open terminals and placement", () => {
   let started: StartedTerminal[];
   let window: ActiveWindow | null;
   let queued: QueuedOpen[];
+  /** Where each open sent to the window goes, for the inbox to keep it. */
+  let places: Array<string | null | undefined>;
   let inboxRoom: number;
   let policy: AgentTerminalPolicy;
   let agentState: AgentTerminalsState;
@@ -41,6 +43,7 @@ describe("POST /api/open terminals and placement", () => {
     sent = [];
     started = [];
     queued = [];
+    places = [];
     inboxRoom = 10;
     window = { windowId: "w1", worktreePath: "/projects/app" };
     policy = "run";
@@ -52,6 +55,12 @@ describe("POST /api/open terminals and placement", () => {
       sendToActiveWindow: (windowId, msg) => {
         if (!window) return false;
         sent.push({ windowId, msg });
+        return true;
+      },
+      openInActiveWindow: (windowId, msg, worktreePath) => {
+        if (!window) return false;
+        sent.push({ windowId, msg });
+        places.push(worktreePath);
         return true;
       },
       sendToWorktreeWindows: () => false,
@@ -395,6 +404,19 @@ describe("POST /api/open terminals and placement", () => {
       type: "open_file",
       data: { filePath: join(root, "file.txt"), placement: { split: "down" }, focus: false },
     });
+  });
+
+  test("says where an open without focus goes, for the inbox to keep it until it is placed", async () => {
+    registerRootAsProject();
+    const unfocused = { windowId: "w1", focus: false };
+
+    await open({ terminal: { cwd: root }, ...unfocused });
+    await open({ filePath: join(root, "file.txt"), ...unfocused });
+    await open({ url: "https://example.com", wtPath: root, ...unfocused });
+    // In no worktree: it opens in what the window shows, at once.
+    await open({ filePath: import.meta.path, ...unfocused });
+
+    expect(places).toEqual([root, root, root, undefined]);
   });
 
   test("opens a folder without its placement, with a warning", async () => {

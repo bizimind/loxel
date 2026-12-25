@@ -119,7 +119,8 @@ interface WorktreeUIState {
   setPendingReveal: (reveal: PendingReveal | null) => void;
   /**
    * Panels to open once this worktree's editor area is mounted — queued across a worktree switch,
-   * or while the window is still launching. Taken by the center layout when it mounts.
+   * or while the window is still launching. Taken by the center layout when it mounts. In memory
+   * only: the server's open inbox keeps those that may wait long, and hands them to the next window.
    */
   pendingOpens: PendingOpen[];
   queueOpen: (open: PendingOpen) => void;

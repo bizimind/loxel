@@ -88,9 +88,10 @@ function activeWorktreeOn(server: ServerId): WorktreeRef | null {
 
 /**
  * The open inbox requests this window has had, by id (a server-made UUID): the server whose inbox
- * holds each, which is told when the window is done with it, and whether it is.
+ * holds each, which is told when the window is done with it, whether it is, and, while its panel is
+ * queued, how to give that up.
  */
-const inboxOpens = new Map<string, { server: ServerId; done: boolean }>();
+const inboxOpens = new Map<string, { server: ServerId; done: boolean; unqueue?: () => void }>();
 
 function inboxOpenDone(inboxId: string): void {
   const open = inboxOpens.get(inboxId);
@@ -106,14 +107,16 @@ function inboxOpenDone(inboxId: string): void {
  */
 export function dropInboxOpen(server: ServerId, inboxId: string): void {
   const open = inboxOpens.get(inboxId);
-  if (open?.server === server) open.done = true;
+  if (open?.server !== server) return;
+  open.done = true;
+  open.unqueue?.();
 }
 
 /**
- * Open a request the server kept in its open inbox while no window was connected. The server keeps
- * it until a window is done with it: once its panel is placed, which for a panel queued in a
- * worktree not shown is when the user goes there. An open that fails here is left to the other
- * windows.
+ * Open a request the server keeps in its open inbox: one without focus, or one no window was
+ * connected for. The server keeps it until a window is done with it: once its panel is placed,
+ * which for a panel queued in a worktree not shown is when the user goes there. An open that fails
+ * here is left to the other windows.
  * A request this window already had (the server sends them again after a reconnect) is not opened
  * twice, but done with again, in case the server missed that. `server` sent it.
  */
@@ -334,16 +337,23 @@ async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Pr
   if (focus) releasePanelFocus();
   const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
   const isActive = sameOptionalWorktreeRef(target, activeWorktree);
+  const inboxOpen = open.inboxId ? inboxOpens.get(open.inboxId) : undefined;
+  // Placed in another window while this one looked up its worktree.
+  if (inboxOpen?.done) return false;
   const ui = getWorktreeUI(target).getState();
   const centerReady = isActive && getCenterApiLayoutKey() === layoutKeyOf(target);
   if (centerReady && ui.pendingOpens.length === 0) {
     dispatchPendingOpen(open);
     return false;
   }
-  // The page's tab is listed (`loxel tabs`) before its panel exists, with the id it will have.
-  ui.queueOpen(
-    open.kind === "url" ? { ...open, panelId: open.control?.panelId ?? newBrowserPanelId() } : open,
-  );
+  // The page's tab is listed (`loxel tabs`) before its panel exists, with the id it will have: the
+  // same one in every window the open inbox hands it to, so a reload does not change it.
+  const queued: PendingOpen =
+    open.kind === "url"
+      ? { ...open, panelId: open.control?.panelId ?? newBrowserPanelId(open.inboxId) }
+      : open;
+  ui.queueOpen(queued);
+  if (inboxOpen) inboxOpen.unqueue = () => ui.dropPendingOpen(queued);
   if (focus && target !== null && !isActive) await switchWorktree(target);
   return true;
 }

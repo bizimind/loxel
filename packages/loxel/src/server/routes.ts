@@ -185,6 +185,16 @@ export interface RouteContext {
    */
   sendToActiveWindow: (windowId: string | null, msg: WsMessage) => boolean;
   /**
+   * Send an open to the window `sendToActiveWindow` delivers to. One without focus for a known
+   * worktree (null for Home) is kept in the open inbox until its panel is placed; `worktreePath` is
+   * undefined for an open in what the window shows. Returns false when no window is connected.
+   */
+  openInActiveWindow: (
+    windowId: string | null,
+    message: InboxMessage,
+    worktreePath: string | null | undefined,
+  ) => boolean;
+  /**
    * Send to every window subscribed to `wtPath`; the one the user is working in among them
    * (`windowId`'s, else the most recently focused) gets `primary` instead, and with a null `msg`
    * it is the only one sent anything. Returns false when no window shows the worktree.
@@ -3317,7 +3327,7 @@ async function launchTerminal(
   // Sent, or queued, in the tick that found the window or none: a window that connects while the
   // shell starts gets the inbox with it, and a full inbox starts no shell.
   const outcome = window
-    ? ctx.sendToActiveWindow(windowId, message)
+    ? ctx.openInActiveWindow(windowId, message, worktreePath)
       ? "sent"
       : null
     : ctx.queueForWindow(message, worktreePath);
@@ -3542,7 +3552,7 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
     );
     // No window shows the worktree: the window in use opens it there, like a file, and with no
     // window connected it waits like a file.
-    if (shown || ctx.sendToActiveWindow(windowId, primary)) return json({ ok: true });
+    if (shown || ctx.openInActiveWindow(windowId, primary, wtPath)) return json({ ok: true });
     return openWithoutWindow(ctx, queue, primary, wtPath);
   }
 
@@ -3563,9 +3573,10 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
       type: "open_file",
       data: { filePath: path, ...(worktreePath ? { worktreePath } : {}), ...placed },
     };
-    if (ctx.sendToActiveWindow(windowId, message)) return json({ ok: true });
-    // Where it opens, for the notification: outside every worktree, in what the window shows.
-    const place = worktreePath ?? (queue ? await owningWorktree(ctx, path) : null) ?? undefined;
+    // Where it opens, for an open that may wait: outside every worktree, in what the window shows.
+    const mayWait = queue || body.focus === false;
+    const place = worktreePath ?? (mayWait ? await owningWorktree(ctx, path) : null) ?? undefined;
+    if (ctx.openInActiveWindow(windowId, message, place)) return json({ ok: true });
     return openWithoutWindow(ctx, queue, message, place);
   }
 

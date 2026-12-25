@@ -81,6 +81,10 @@ describe("Others folders routes", () => {
         sent.push({ windowId, msg });
         return windowConnected;
       },
+      openInActiveWindow: (windowId, msg) => {
+        sent.push({ windowId, msg });
+        return windowConnected;
+      },
       sendToWorktreeWindows: () => false,
       externalFolderConflict: (path) => externalFolderConflict([project], path, "/home/me"),
       getProject: () => undefined,

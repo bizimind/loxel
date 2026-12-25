@@ -226,9 +226,14 @@ describe("opens from outside the window", () => {
     };
 
     await openFromInbox(HERE, "in-2", message);
+    const [waiting] = pending(OTHER);
+    // The id `loxel tabs` lists is the same in every window, and after a reload.
+    expect(waiting).toMatchObject({ kind: "url", panelId: "browser-in-2" });
     dropInboxOpen(HERE, "in-2");
-    for (const open of getWorktreeUI(localRef(OTHER)).getState().takePendingOpens())
-      dispatchPendingOpen(open);
+    // No longer listed as waiting here.
+    expect(pending(OTHER)).toEqual([]);
+    // Nor placed by a layout that took it just before.
+    dispatchPendingOpen(waiting!);
     expect(created).toEqual([]);
     expect(sent).toEqual([]);
   });
@@ -265,6 +270,7 @@ describe("opens from outside the window", () => {
     });
     dropInboxOpen(HERE, "in-3");
     await opening;
+    expect(pending(MAIN)).toEqual([]);
     expect(created).toEqual([]);
     expect(sent).toEqual([]);
   });

@@ -85,7 +85,7 @@ export type OpenRequestMessage =
   | { type: "open_folder"; data: { path: string } }
   | { type: "open_terminal"; data: OpenTerminalPanel };
 
-/** What the open inbox keeps for a window to come: any open request but a folder's. */
+/** What the open inbox keeps until a window places it: any open request but a folder's. */
 export type InboxOpenMessage = Exclude<
   OpenRequestMessage,
   { type: "open_folder" } | IncognitoUrlMessage
@@ -111,7 +111,8 @@ export type WsMessage =
   | ToolchainChangedMessage
   | OpenRequestMessage
   /**
-   * An open request the server kept in its open inbox while no window was connected. The window
+   * An open request the server keeps in its open inbox: one without focus, whose worktree the user
+   * may not go to for days, or one asked for while no window was connected. The window
    * answers `inbox_open_done` once it has placed the panel (or the open failed); until then the
    * server keeps the request, and gives it to every window that says hello.
    */
