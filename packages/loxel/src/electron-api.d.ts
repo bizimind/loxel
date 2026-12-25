@@ -28,6 +28,11 @@ interface Window {
     onOpenInNewBrowserTab: (
       callback: (webContentsId: number, url: string, background: boolean) => void,
     ) => () => void;
+    /**
+     * The user followed a link to a worktree or tab (a `LoxelLink`) in one of this window's
+     * webviews, and allowed its site to.
+     */
+    onFollowLoxelLink: (callback: (link: unknown) => void) => () => void;
     /** macOS version (e.g. "15.2.0"); undefined on other platforms. */
     macOSVersion: string | undefined;
     /** Current page zoom factor (Cmd+/Cmd-), read synchronously from `webFrame`. */

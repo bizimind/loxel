@@ -16,7 +16,7 @@ import type {
 
 import type { WorktreeRef } from "@/api/worktree-ref";
 
-import { layoutWorktree } from "./active-worktree";
+import { type LayoutKey, layoutWorktree } from "./active-worktree";
 import { getCenterPanelDef } from "./panel-config";
 import { getCenterApi, getCenterApiLayoutKey } from "./tools-bar";
 import { createWorktreeStore } from "./worktree-store";
@@ -69,15 +69,21 @@ function toClosedTab(panel: IDockviewPanel): ClosedTab | null {
 
 /** Close a center tab at the user's request, so it can be reopened. */
 export function closeCenterTab(api: DockviewPanelApi): void {
-  // Keyed by layout, so Home keeps its own closed tabs.
   const layoutKey = getCenterApiLayoutKey();
   const panel = getCenterApi()?.getPanel(api.id);
-  const closed = panel && toClosedTab(panel);
-  if (layoutKey && closed) {
+  if (layoutKey && panel) closeTabOf(layoutKey, panel);
+  else api.close();
+}
+
+/** {@link closeCenterTab} for a panel of `layoutKey`'s layout, shown or not. */
+export function closeTabOf(layoutKey: LayoutKey, panel: IDockviewPanel): void {
+  const closed = toClosedTab(panel);
+  if (closed) {
+    // Keyed by layout, so Home keeps its own closed tabs.
     const store = getStore(layoutWorktree(layoutKey));
     store.setState({ tabs: [...store.getState().tabs, closed].slice(-MAX_CLOSED_TABS) });
   }
-  api.close();
+  panel.api.close();
 }
 
 /**
@@ -119,8 +125,8 @@ export function retargetClosedTabs(
 }
 
 /**
- * A group was removed. Its closed tabs stop naming its id, which dockview reuses for later groups,
- * and share a name no group has, so they still reopen together.
+ * A group was removed. Its closed tabs stop naming its id, which a later group could draw, and
+ * share a name no group has, so they still reopen together.
  */
 export function forgetClosedTabGroup(worktree: WorktreeRef | null, groupId: string): void {
   retargetClosedTabs(worktree, groupId, `removed-${crypto.randomUUID()}`, 0);

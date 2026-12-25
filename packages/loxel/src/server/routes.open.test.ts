@@ -78,6 +78,9 @@ describe("POST /api/open terminals and placement", () => {
         started.push(target);
       },
       listTerminals: async () => ({ terminals: [] }),
+      notifications: () => [],
+      askWindowTabs: async () => null,
+      runTabsCommand: async () => null,
       queueForWindow: (message, worktreePath) => {
         if (queued.length >= inboxRoom) return "full";
         queued.push({ message, worktreePath });

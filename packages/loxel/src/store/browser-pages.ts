@@ -109,6 +109,11 @@ export function attachBrowserPage(
   if (previous?.frozen && previous.webContentsId !== null) resume(id, previous.webContentsId);
 }
 
+/** A new browser panel's dockview id. */
+export function newBrowserPanelId(): string {
+  return `browser-${crypto.randomUUID()}`;
+}
+
 /**
  * Load panel `id`'s page on `url` now, in the background, if it isn't loaded: a page that browser
  * control waits on (`store/browser-control.ts`) can't wait for its panel to be shown, nor for its

@@ -12,7 +12,7 @@ import {
   browserControlResultSchema,
 } from "@/api/browser-control-model";
 import * as api from "@/api/client";
-import type { RunningTerminal } from "@/api/running-terminals-model";
+import { type RunningTerminal, terminalPanelId } from "@/api/running-terminals-model";
 import type { ServerId } from "@/api/worktree-ref";
 import type { BrowserControlRequestData } from "@/api/ws-protocol";
 import { browserPanelParamsSchema } from "@/components/browser/BrowserPanel";
@@ -36,6 +36,7 @@ import {
   closeBrowserPage,
   getIncognitoTab,
   loadBrowserPage,
+  newBrowserPanelId,
   useBrowserPages,
 } from "@/store/browser-pages";
 import { closeCenterTab } from "@/store/closed-tabs";
@@ -48,7 +49,7 @@ import {
 } from "./browser-control-names";
 import { frontendLog } from "./frontend-logger";
 import { openUrl } from "./open-path";
-import { newBrowserPanelId, openBrowserTab } from "./panel-creators";
+import { openBrowserTab } from "./panel-creators";
 
 const log = frontendLog.child("ui");
 
@@ -58,7 +59,7 @@ const log = frontendLog.child("ui");
  */
 function askingTerminal(terminalId: string | undefined): BrowserControlTerminal {
   if (!terminalId) return { label: OUTSIDE_LOXEL_LABEL };
-  const title = getCenterApi()?.getPanel(`terminal-${terminalId}`)?.title?.trim();
+  const title = getCenterApi()?.getPanel(terminalPanelId(terminalId))?.title?.trim();
   return {
     id: terminalId,
     label: title ? title.slice(0, MAX_TERMINAL_LABEL) : UNKNOWN_TERMINAL_LABEL,

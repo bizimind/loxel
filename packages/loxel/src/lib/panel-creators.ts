@@ -24,6 +24,7 @@ import type {
   PlacementTab,
   SplitDirection,
 } from "@/api/panel-placement-model";
+import { terminalPanelId } from "@/api/running-terminals-model";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import type { BrowserPanelParams } from "@/components/browser/BrowserPanel";
 import { nextPanelTitle } from "@/components/dockview/default-layout";
@@ -36,6 +37,7 @@ import { renameEditorCacheKey, setEditorContent } from "@/components/editor/Mark
 import { renameDrawingCacheKey } from "@/components/excalidraw-editor/ExcalidrawEditor";
 import { showToast } from "@/components/ui/toast";
 import { getDisplayFilename } from "@/lib/detached-path";
+import { releasePanelFocus } from "@/lib/focus-hold";
 import { frontendLog } from "@/lib/frontend-logger";
 import { filePanelType } from "@/lib/open-file";
 import type { FilePanelType } from "@/lib/open-file";
@@ -54,6 +56,7 @@ import {
   INCOGNITO_TAB_TITLE,
   closeBrowserPage,
   loadBrowserPage,
+  newBrowserPanelId,
   openIncognitoTab,
 } from "@/store/browser-pages";
 import { retargetClosedTabs, takeLastClosedTab } from "@/store/closed-tabs";
@@ -148,7 +151,7 @@ function placementReference(
  * change dropped it: a split can re-parent the focused group's element, which blurs it. A change
  * that closed the active tab (a replace of it) leaves its replacement showing.
  */
-function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
+export function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
   if (focus) return change();
   const active = dv.activePanel;
   const focused = document.activeElement;
@@ -313,7 +316,7 @@ export function createTerminal({
 
   const terminalId = options.terminalId ?? crypto.randomUUID();
   const title = options.title ?? nextPanelTitle(cApi, "Terminal");
-  const panelId = `terminal-${terminalId}`;
+  const panelId = terminalPanelId(terminalId);
 
   if (worktreePath) {
     getCurrentWorktreeToolsBar().getState().addTerminal({ id: panelId, title, terminalId });
@@ -422,11 +425,6 @@ export async function createDrawing(placement?: PanelPlacement): Promise<void> {
   }
 }
 
-/** A new browser panel's dockview id. */
-export function newBrowserPanelId(): string {
-  return `browser-${crypto.randomUUID()}`;
-}
-
 /**
  * A new browser panel showing `url`, for `addPanel`. An incognito one's params and title are a
  * placeholder that is saved with the layout: its URL is kept in memory (`openIncognitoTab`).
@@ -522,6 +520,8 @@ export function openBrowserTab(
   url: string,
   { sourcePanelId, activate = false, incognito = false, control }: OpenBrowserTabOptions,
 ): string | undefined {
+  // The page asked for it at the user's click, which the window does not see.
+  if (activate) releasePanelFocus();
   const cApi = getCenterApi();
   if (!cApi) return undefined;
   const source = cApi.getPanel(sourcePanelId);
@@ -605,7 +605,7 @@ export function reopenClosedTab(): void {
   const { groupId, index, ...options } = tab;
   if (getCenterPanelDef(options.id)?.type === "terminal") {
     const terminalId = crypto.randomUUID();
-    options.id = `terminal-${terminalId}`;
+    options.id = terminalPanelId(terminalId);
     options.params = { ...options.params, terminalId };
     const title = options.title ?? nextPanelTitle(dv, "Terminal");
     options.title = title;

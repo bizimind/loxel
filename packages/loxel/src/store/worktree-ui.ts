@@ -56,6 +56,8 @@ export type PendingOpen = (
        * ahead so its page loads at once, before the panel exists when the open is queued.
        */
       control?: { panelId: string; intent: BrowserControlIntent };
+      /** The id its panel will get, chosen when the open is queued. */
+      panelId?: string;
     } & PanelOpenOptions)
   | { kind: "terminal"; terminal: OpenTerminalPanel }
 ) & {
@@ -122,6 +124,8 @@ interface WorktreeUIState {
   pendingOpens: PendingOpen[];
   queueOpen: (open: PendingOpen) => void;
   takePendingOpens: () => PendingOpen[];
+  /** Forget a queued open, if it is still waiting. */
+  dropPendingOpen: (open: PendingOpen) => void;
 }
 
 export const {
@@ -180,6 +184,12 @@ export const {
     if (opens.length > 0) set({ pendingOpens: [] });
     return opens;
   },
+  dropPendingOpen: (open) =>
+    set((s) =>
+      s.pendingOpens.includes(open)
+        ? { pendingOpens: s.pendingOpens.filter((other) => other !== open) }
+        : s,
+    ),
   renameProjectPaths: (oldPrefix, newPrefix) =>
     set((s) => {
       let sel = s.selectedProjectFile;

@@ -6,6 +6,11 @@
  */
 import { z } from "zod";
 
+/** The dockview id of a terminal's panel, which keeps it when the terminal is restarted. */
+export function terminalPanelId(terminalId: string): string {
+  return `terminal-${terminalId}`;
+}
+
 export const RunningTerminalSchema = z.object({
   id: z.string(),
   /** The worktree the terminal belongs to, or null for a Home terminal. */

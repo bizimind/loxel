@@ -4,10 +4,11 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { setWorktreeMeta } from "@bizimind/wt/lib";
+import { ensureWorktreeId, setWorktreeMeta } from "@bizimind/wt/lib";
 
 import type { WsMessage } from "@/api/ws-protocol";
 
+import * as projectStore from "./project-store";
 import { listProjectWorktrees, projectWorktreesResponse } from "./project-worktrees";
 import type { RouteContext } from "./routes";
 import { handleRequest } from "./routes";
@@ -96,6 +97,9 @@ describe("worktree routes on a regular (non-bare) repo", () => {
       homeDrafts: {} as never,
       startTerminal: async () => {},
       listTerminals: async () => ({ terminals: [] }),
+      notifications: () => [],
+      askWindowTabs: async () => null,
+      runTabsCommand: async () => null,
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
@@ -127,6 +131,30 @@ describe("worktree routes on a regular (non-bare) repo", () => {
     expect(worktrees[0]!.path).toBe(join(repo, ".worktrees", "feat", "nested"));
     // Every window's sidebar lists the project, subscribed to its worktrees or not.
     expect(toAll).toEqual([worktreesChangedMessage(repo)]);
+  });
+
+  test("finds a listed worktree or the root checkout by wt-id", async () => {
+    await projectStore.addProject(repo);
+    const find = async (id: string) => {
+      const res = await handleRequest(
+        new Request(`http://localhost/api/worktree/find?${new URLSearchParams({ id })}`),
+        ctx,
+      );
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { path: string | null }).path;
+    };
+    await git(repo, "config", "extensions.worktreeConfig", "true");
+    const listed = join(repo, ".worktrees", "a");
+    const elsewhere = join(repo, "elsewhere");
+    await git(repo, "worktree", "add", listed, "-b", "a");
+    await git(repo, "worktree", "add", elsewhere, "-b", "b");
+    const idOf = (path: string) => ensureWorktreeId({ repoPath: repo, path });
+
+    expect(await find(await idOf(listed))).toBe(listed);
+    expect(await find(await idOf(repo))).toBe(repo);
+    // Not in the directory Loxel lists worktrees from, so not one it shows.
+    expect(await find(await idOf(elsewhere))).toBeNull();
+    expect(await find(crypto.randomUUID())).toBeNull();
   });
 
   test("create on an existing branch reports git's message, not an exit code", async () => {
