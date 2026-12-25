@@ -35,6 +35,7 @@ on:
       - "packages/loxel/scripts/download-*.ts"
       - "packages/loxel/scripts/copy-typescript.ts"
       - "packages/loxel/scripts/go-toolchain.ts"
+      - "packages/loxel/scripts/go-toolchain.json"
       - "packages/loxel/scripts/resolve-package.ts"
       - "packages/loxel/scripts/*-module/**"
 

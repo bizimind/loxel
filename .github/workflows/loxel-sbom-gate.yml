@@ -1,0 +1,43 @@
+name: Loxel SBOM gate
+
+# Scans what the checked-out commit's Loxel would ship, before a release does. ci.yml calls it for
+# pull requests that change what it scans, release-loxel.yml before it bumps the version. It runs on
+# Linux, so the platform packages differ from the macOS app's: each macOS build scans its own SBOM.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+          cache: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      # The ESLint language server's build runs under Node.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # sbom.ts reads the Go modules compiled into the staged binaries.
+      - name: Build language servers
+        run: pnpm -C packages/loxel run build:language-servers
+
+      - name: Generate SBOM
+        run: bun packages/loxel/scripts/sbom.ts "$RUNNER_TEMP/loxel.cdx.json"
+
+      - uses: ./.github/actions/scan-sbom
+        with:
+          sbom: ${{ runner.temp }}/loxel.cdx.json
