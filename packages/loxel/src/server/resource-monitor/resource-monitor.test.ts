@@ -137,25 +137,24 @@ describe("ResourceMonitor", () => {
 });
 
 describe("cpuPercent", () => {
-  const date = 1_800_000_000;
   const previous = {
     at: 1000,
-    date,
-    processes: new Map([[7, { started: date - 60, cpuSeconds: 10 }]]),
+    listed: new Set([7, 9]),
+    processes: new Map([[7, { started: 100, cpuSeconds: 10 }]]),
   };
 
   test("averages what a process used since the last sample", () => {
-    expect(cpuPercent(previous, { pid: 7, started: date - 60, cpuSeconds: 13 }, 3000)).toBe(150);
+    expect(cpuPercent(previous, { pid: 7, started: 100, cpuSeconds: 13 }, 3000)).toBe(150);
   });
 
   test("counts all of a process started since", () => {
-    expect(cpuPercent(previous, { pid: 8, started: date + 1, cpuSeconds: 1 }, 3000)).toBe(50);
+    expect(cpuPercent(previous, { pid: 8, started: 200, cpuSeconds: 1 }, 3000)).toBe(50);
     // The number of one that ended.
-    expect(cpuPercent(previous, { pid: 7, started: date + 1, cpuSeconds: 1 }, 3000)).toBe(50);
+    expect(cpuPercent(previous, { pid: 7, started: 200, cpuSeconds: 1 }, 3000)).toBe(50);
   });
 
   test("does not say without a sample of the process", () => {
-    expect(cpuPercent(null, { pid: 7, started: date - 60, cpuSeconds: 13 }, 3000)).toBeNull();
-    expect(cpuPercent(previous, { pid: 9, started: date - 60, cpuSeconds: 13 }, 3000)).toBeNull();
+    expect(cpuPercent(null, { pid: 7, started: 100, cpuSeconds: 13 }, 3000)).toBeNull();
+    expect(cpuPercent(previous, { pid: 9, started: 100, cpuSeconds: 13 }, 3000)).toBeNull();
   });
 });

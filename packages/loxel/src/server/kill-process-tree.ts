@@ -149,15 +149,22 @@ export async function endProcessTrees(
   /** The processes to end, with their start times. */
   const ending = new Map(roots.map(({ pid, started }) => [pid, started]));
   const asked = new Set<number>();
+  /** The processes that were there at the start. Start times are not exact enough to tell. */
+  let before: ReadonlyMap<number, ProcessEntry> | null = null;
   for (;;) {
     const processes = await listProcessesAsync();
+    before ??= processes;
+    const isNew = (pid: number, { started }: ProcessEntry) => {
+      const then = before?.get(pid);
+      return !then || !sameStart(then.started, started);
+    };
     // Forget numbers that another process has now.
     for (const [pid, started] of ending) {
       const now = processes.get(pid);
       if (now && !sameStart(now.started, started)) ending.delete(pid);
     }
-    const top = [...processes].flatMap(([pid, { group, started }]) =>
-      ending.has(pid) || (ending.has(group) && started >= began / 1000 - 1) ? [pid] : [],
+    const top = [...processes].flatMap(([pid, entry]) =>
+      ending.has(pid) || (ending.has(entry.group) && isNew(pid, entry)) ? [pid] : [],
     );
     const running = [...new Set([...top, ...descendantsOf(top, processes)])].filter((pid) => {
       const entry = processes.get(pid);

@@ -58,8 +58,8 @@ export interface MonitoredProcesses {
 interface Sample {
   /** When its CPU times were read, on `performance.now()`'s clock. */
   at: number;
-  /** The same time in seconds since the epoch, to compare with start times. */
-  date: number;
+  /** The numbers of all processes of the system. */
+  listed: ReadonlySet<number>;
   cpuTimes: CpuTimes;
   processes: Map<number, { started: number; cpuSeconds: number }>;
   /** The processes above Loxel's own. Ending one would end Loxel. */
@@ -131,7 +131,6 @@ export class ResourceMonitor {
 
     const cpuTimes = readCpuTimes();
     const at = performance.now();
-    const date = Date.now() / 1000;
     const details = await readProcessDetails(owned);
     const processes = owned.flatMap((process): ProcessUsage[] => {
       const detail = details.get(process.pid);
@@ -157,7 +156,7 @@ export class ResourceMonitor {
     ]);
     this.last = {
       at,
-      date,
+      listed: new Set(listed.keys()),
       cpuTimes,
       processes: new Map(
         owned.flatMap(({ pid, started }) => {
@@ -260,7 +259,7 @@ function forgetGone<T>(
  * does not have the process.
  */
 export function cpuPercent(
-  previous: Pick<Sample, "at" | "date" | "processes"> | null,
+  previous: Pick<Sample, "at" | "listed" | "processes"> | null,
   { pid, started, cpuSeconds }: { pid: number; started: number; cpuSeconds: number },
   at: number,
 ): number | null {
@@ -270,8 +269,8 @@ export function cpuPercent(
   if (before && sameStart(before.started, started)) {
     return (Math.max(0, cpuSeconds - before.cpuSeconds) / elapsedSeconds) * 100;
   }
-  // All CPU time of a new process falls between the samples. `ps` rounds start times to a second.
-  const isNew = started >= previous.date - 1;
+  // All CPU time of a new process falls between the samples.
+  const isNew = before !== undefined || !previous.listed.has(pid);
   return isNew ? (cpuSeconds / elapsedSeconds) * 100 : null;
 }
 
