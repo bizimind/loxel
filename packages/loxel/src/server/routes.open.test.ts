@@ -79,6 +79,7 @@ describe("POST /api/open terminals and placement", () => {
       },
       listTerminals: async () => ({ terminals: [] }),
       notifications: () => [],
+      askWindowTabs: async () => null,
       queueForWindow: (message, worktreePath) => {
         if (queued.length >= inboxRoom) return "full";
         queued.push({ message, worktreePath });
@@ -133,14 +134,7 @@ describe("POST /api/open terminals and placement", () => {
     const worktreePath = "/projects/app";
     expect(data).toEqual({ terminalId: data.terminalId, cwd: root, worktreePath, title: "claude" });
     expect(started).toEqual([
-      {
-        id: data.terminalId,
-        cwd: root,
-        worktreePath,
-        windowId: "w1",
-        command: "claude 'do it'",
-        title: "claude",
-      },
+      { id: data.terminalId, cwd: root, worktreePath, windowId: "w1", command: "claude 'do it'" },
     ]);
     expect(await res.json()).toEqual({ ok: true, terminalId: data.terminalId });
   });
@@ -194,7 +188,7 @@ describe("POST /api/open terminals and placement", () => {
 
     expect(res.status).toBe(202);
     const { terminalId } = (await res.json()) as { terminalId: string };
-    expect(started).toEqual([{ id: terminalId, cwd: root, command: "ls", title: "ls" }]);
+    expect(started).toEqual([{ id: terminalId, cwd: root, command: "ls" }]);
     expect(sent).toEqual([]);
     // Outside every worktree and with no window to say what it shows, the terminal is Home's.
     expect(queued).toEqual([
@@ -690,7 +684,6 @@ describe("POST /api/open terminals and placement", () => {
           worktreePath: "/projects/app",
           windowId: "w2",
           command: "make",
-          title: "build",
         },
       ]);
       expect(agentState.asks).toEqual([]);

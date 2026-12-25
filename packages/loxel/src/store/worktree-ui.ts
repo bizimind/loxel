@@ -56,6 +56,8 @@ export type PendingOpen = (
        * ahead so its page loads at once, before the panel exists when the open is queued.
        */
       control?: { panelId: string; intent: BrowserControlIntent };
+      /** The id its panel will get, chosen when the open is queued. */
+      panelId?: string;
     } & PanelOpenOptions)
   | { kind: "terminal"; terminal: OpenTerminalPanel }
 ) & {

@@ -36,6 +36,7 @@ import {
   closeBrowserPage,
   getIncognitoTab,
   loadBrowserPage,
+  newBrowserPanelId,
   useBrowserPages,
 } from "@/store/browser-pages";
 import { closeCenterTab } from "@/store/closed-tabs";
@@ -48,7 +49,7 @@ import {
 } from "./browser-control-names";
 import { frontendLog } from "./frontend-logger";
 import { openUrl } from "./open-path";
-import { newBrowserPanelId, openBrowserTab } from "./panel-creators";
+import { openBrowserTab } from "./panel-creators";
 
 const log = frontendLog.child("ui");
 

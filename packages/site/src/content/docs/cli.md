@@ -211,17 +211,17 @@ Tabs are listed group by group, in the order of the tab bar.
 | `title`    | Every tab              | The title on the tab                                                                                                                                                                                                    |
 | `active`   | Every tab              | `true` for the worktree's active tab                                                                                                                                                                                    |
 | `visible`  | Every tab              | `true` for the tab in front in its group                                                                                                                                                                                |
-| `group`    | Every tab              | The group (split) the tab is in now, as `layout` names it, or `null` for a terminal whose tab isn't placed yet (see below)                                                                                              |
+| `group`    | Every tab              | The group (split) the tab is in now, as `layout` names it, or `null` for a tab that isn't placed yet (see below)                                                                                                        |
 | `filePath` | Tabs showing a file    | The file's absolute path                                                                                                                                                                                                |
 | `url`      | Browser tabs           | The page's address                                                                                                                                                                                                      |
 | `running`  | Terminals              | Whether the terminal's shell is running. The shell stays open after a command exits, so this isn't the command's status                                                                                                 |
 | `unread`   | Terminals and browsers | Whether the tab has a [notification](/docs/coding-agents#notifications) you haven't seen                                                                                                                                |
 
-Each window keeps its own tabs for a worktree. The command lists those of the window of the Loxel terminal it runs in; if that window has none saved for the worktree, or you run it outside Loxel, those of the most recently focused window, then of the window that saved the worktree's tabs last, then those of the last window you closed. `windowId` says which window they are from, or is `null` when they aren't an open window's. A worktree you never opened has an empty list.
+The answer comes from a Loxel window, so it is what the window has at that moment. Each window keeps its own tabs for a worktree. The command asks the window of the Loxel terminal it runs in, or, outside Loxel or when that window is closed, the window you are working in, preferring one that shows the worktree. `windowId` says which window answered. In a worktree the window isn't showing, a page keeps the title and address it had when you left.
 
-The list is what Loxel last saved, about half a second after a change. In a worktree no window is showing, a page keeps the title and address it had when you left. What `loxel` opened there in the background gets its tab when you next go there: a terminal is listed while its shell runs, last and with `"group": null`, but files and pages aren't until then. Incognito tabs are never listed.
+What `loxel` opened in the background in a worktree you aren't looking at gets its tab when you next go there. Until then it is listed last, with `"group": null`. Incognito tabs are never listed.
 
-`loxel tabs` never launches Loxel: if it isn't running, the command fails. Since `tabs` is a subcommand, open a file or folder of that name as `loxel ./tabs`.
+`loxel tabs` never launches Loxel or opens a window: if Loxel isn't running, or no window is open, the command fails. Since `tabs` is a subcommand, open a file or folder of that name as `loxel ./tabs`.
 
 ---
 

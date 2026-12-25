@@ -4,328 +4,131 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ServerNotification } from "@/api/notification-model";
-import type { RunningTerminal } from "@/api/running-terminals-model";
-import { type WorktreeTabs, WorktreeTabsSchema } from "@/api/tabs-model";
-import {
-  CENTER_LAYOUT_SCOPE,
-  CENTER_LAYOUT_VERSION,
-  layoutCanonicalKey,
-  layoutSessionKey,
-} from "@/lib/layout-key-schema";
+import type { WindowTab, WindowTabs } from "@/api/tabs-model";
 
 import { type RouteContext, handleRequest } from "./routes";
-import { putStore } from "./store-db";
+import { WindowTabsRequests } from "./window-tabs-requests";
 
-const CALLER = "8570707d-0000-4000-8000-0000000000a1";
-const IN_USE = "8570707d-0000-4000-8000-0000000000a2";
-const OTHER = "8570707d-0000-4000-8000-0000000000a3";
-
-type Panel = { contentComponent: string; title?: string; params?: Record<string, unknown> };
-
-const leaf = (id: string, views: string[], activeView = views[0]) => ({
-  type: "leaf",
-  data: { id, views, activeView },
+const tab = (id: string, type: string, extra: Partial<WindowTab> = {}): WindowTab => ({
+  id,
+  type,
+  title: id,
+  active: false,
+  visible: true,
+  group: "g1",
+  ...extra,
 });
-
-/** A center layout's row: `panels` in `groups`, the first group active. */
-function row(
-  panels: Record<string, Panel>,
-  groups = [leaf("1", Object.keys(panels))],
-  extra: object = {},
-  version = CENTER_LAYOUT_VERSION,
-): string {
-  const grid = { root: { type: "branch", data: groups }, width: 1, height: 1 };
-  return JSON.stringify({
-    version,
-    data: { grid, panels, activeGroup: groups[0]?.data.id, ...extra },
-  });
-}
-
-const browser = (title: string, params: Record<string, unknown> = {}): Panel => ({
-  contentComponent: "browser",
-  title,
-  params,
-});
-const terminal = (terminalId: string, title = "Terminal"): Panel => ({
-  contentComponent: "terminal",
-  title,
-  params: { terminalId },
+const answerOf = (...tabs: WindowTab[]): WindowTabs => ({
+  shown: true,
+  maximized: null,
+  layout: { group: "g1" },
+  tabs,
 });
 
 describe("GET /api/tabs", () => {
   let root: string;
-  let terminals: RunningTerminal[];
+  let asked: Array<{ wtPath: string; windowId: string | null }>;
+  let answer: () => Promise<{ windowId: string; answer: WindowTabs } | null>;
   let notifications: ServerNotification[];
-  let windowInUse: string | null;
-  /** The worktree every window shows. */
-  let shownWorktree: string | null;
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "loxel-tabs-")));
     const init = Bun.spawnSync(["git", "init", "-q"], { cwd: root });
     if (init.exitCode !== 0) throw new Error("git init failed");
-    terminals = [];
+    asked = [];
+    answer = async () => null;
     notifications = [];
-    windowInUse = null;
-    shownWorktree = null;
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   function get(params: Record<string, string>): Promise<Response> {
+    const running = { id: "t1", worktreePath: root, cwd: root, otherHostBuild: false };
     const ctx = {
       findProjectForPath: (path: string) =>
         path.startsWith(root) ? { cwd: root, isBare: false } : undefined,
-      activeWindow: (id: string | null) => {
-        const windowId = id === CALLER ? CALLER : windowInUse;
-        return windowId && { windowId, worktreePath: shownWorktree };
+      askWindowTabs: (wtPath: string, windowId: string | null) => {
+        asked.push({ wtPath, windowId });
+        return answer();
       },
-      listTerminals: async () => ({ terminals }),
+      listTerminals: async () => ({ terminals: [running] }),
       notifications: () => notifications,
     } as unknown as RouteContext;
     return handleRequest(new Request(`http://x/api/tabs?${new URLSearchParams(params)}`), ctx);
   }
 
-  async function tabs(params: Record<string, string> = {}): Promise<WorktreeTabs> {
-    const res = await get({ worktree: root, ...params });
-    expect(res.status).toBe(200);
-    return WorktreeTabsSchema.parse(await res.json());
-  }
-
-  const save = (windowId: string | null, value: string) =>
-    putStore(
-      windowId === null
-        ? layoutCanonicalKey(CENTER_LAYOUT_SCOPE, root)
-        : layoutSessionKey(windowId, CENTER_LAYOUT_SCOPE, root),
-      value,
+  test("asks the caller's window about the worktree, and adds the status of its tabs", async () => {
+    const source = { kind: "terminal", panelId: "t1", worktreePath: root } as const;
+    notifications = [{ id: "n", timestamp: 0, source, urgency: "normal" }];
+    const file = tab("a.ts", "code-editor", { source: "file", filePath: "/a.ts" });
+    const page = tab("page", "browser", { url: "http://localhost/" });
+    const tabs = answerOf(
+      file,
+      page,
+      tab("terminal-t1", "terminal", { terminalId: "t1" }),
+      tab("terminal-t0", "terminal", { terminalId: "ended" }),
     );
-  const running = (id: string, worktreePath: string | null, title?: string): RunningTerminal => ({
-    id,
-    worktreePath,
-    cwd: "/",
-    otherHostBuild: false,
-    ...(title ? { title } : {}),
-  });
-  const notification = (source: ServerNotification["source"]): ServerNotification => ({
-    id: crypto.randomUUID(),
-    timestamp: 0,
-    source,
-    urgency: "normal",
-  });
+    answer = async () => ({ windowId: "w1", answer: tabs });
 
-  test("lists each group's tabs in layout order, with their files, pages and status", async () => {
-    terminals = [running("t1", root)];
-    notifications = [
-      notification({ kind: "terminal", panelId: "t1", worktreePath: root }),
-      notification({ kind: "inbox", worktreePath: root }),
-    ];
-    const file = join(root, "a.ts");
-    save(
-      CALLER,
-      row(
-        {
-          "terminal-t1": terminal("t1", "dev"),
-          // Restarted: its panel keeps the first terminal's id.
-          "terminal-t0": terminal("t9"),
-          [`codeeditor-${file}`]: {
-            contentComponent: "codeEditor",
-            title: "a.ts",
-            params: { filePath: file, worktreePath: root },
-          },
-          "browser-b1": browser("App", { url: "http://localhost:5173/", faviconUrl: "x" }),
-        },
-        [
-          leaf("2", [`codeeditor-${file}`, "terminal-t1"], "terminal-t1"),
-          leaf("5", ["browser-b1"]),
-        ],
-        { floatingGroups: [{ data: { id: "7", views: ["terminal-t0"] }, position: {} }] },
-      ),
-    );
-
-    expect(await tabs({ windowId: CALLER })).toEqual({
-      worktree: root,
-      windowId: CALLER,
-      shown: false,
-      maximized: null,
-      layout: { arrange: "left-to-right", children: [{ group: "g2" }, { group: "g5" }] },
-      floating: ["g7"],
-      tabs: [
-        {
-          id: `codeeditor-${file}`,
-          type: "code-editor",
-          source: "file",
-          title: "a.ts",
-          active: false,
-          visible: false,
-          group: "g2",
-          filePath: file,
-        },
-        {
-          id: "terminal-t1",
-          type: "terminal",
-          title: "dev",
-          active: true,
-          visible: true,
-          group: "g2",
-          running: true,
-          unread: true,
-        },
-        {
-          id: "browser-b1",
-          type: "browser",
-          title: "App",
-          active: false,
-          visible: true,
-          group: "g5",
-          url: "http://localhost:5173/",
-          unread: false,
-        },
-        {
-          id: "terminal-t0",
-          type: "terminal",
-          title: "Terminal",
-          active: false,
-          visible: false,
-          group: "g7",
-          running: false,
-          unread: false,
-        },
-      ],
-    });
-  });
-
-  test("shows how nested splits are arranged, without splits of one part", async () => {
-    const layoutOf = async (root: object, orientation: string) => {
-      const saved = { ...JSON.parse(row({})), maximizedGroup: undefined };
-      save(CALLER, JSON.stringify({ ...saved, data: { grid: { root, orientation }, panels: {} } }));
-      return (await tabs()).layout;
-    };
-    const branch = (...data: object[]) => ({ type: "branch", data });
-    const [a, b, c] = [leaf("1", []), leaf("2", []), leaf("3", [])];
-
-    expect(await layoutOf(branch(a, branch(b, c)), "HORIZONTAL")).toEqual({
-      arrange: "left-to-right",
-      children: [
-        { group: "g1" },
-        { arrange: "top-to-bottom", children: [{ group: "g2" }, { group: "g3" }] },
-      ],
-    });
-    expect(await layoutOf(branch(branch(a, b), c), "VERTICAL")).toEqual({
-      arrange: "top-to-bottom",
-      children: [
-        { arrange: "left-to-right", children: [{ group: "g1" }, { group: "g2" }] },
-        { group: "g3" },
-      ],
-    });
-    // The middle split has one part, so its parts are side by side with `a`.
-    expect(await layoutOf(branch(a, branch(branch(b, c))), "HORIZONTAL")).toEqual({
-      arrange: "left-to-right",
-      children: [{ group: "g1" }, { group: "g2" }, { group: "g3" }],
-    });
-    expect(await layoutOf(branch(a), "HORIZONTAL")).toEqual({ group: "g1" });
-    expect(await layoutOf(branch(), "HORIZONTAL")).toBeNull();
-  }, 30_000);
-
-  test("names each kind of panel, and drops one Loxel no longer has", async () => {
-    const components = ["editor", "excalidraw", "virtualDocument", "diff", "patchDiff", "compare"];
-    const panels = [...components, "localDb", "codingAgent"].map((contentComponent) => [
-      contentComponent,
-      { contentComponent },
-    ]);
-    save(CALLER, row(Object.fromEntries(panels)));
-    const named = (await tabs()).tabs.map(({ type, source }) => (source ? [type, source] : [type]));
-    expect(named).toEqual([
-      ["markdown-editor"],
-      ["drawing"],
-      ["code-editor", "virtual"],
-      ["diff", "git"],
-      ["diff", "patch"],
-      ["diff", "files"],
-      ["database"],
-    ]);
-  });
-
-  test("says whether the window shows the worktree, and the group maximized there", async () => {
-    const state = async () => {
-      const { shown, maximized } = await tabs({ windowId: CALLER });
-      return { shown, maximized };
-    };
-    const panels = { b: browser("App") };
-    save(CALLER, JSON.stringify({ ...JSON.parse(row(panels)), maximizedGroup: "1" }));
-    expect(await state()).toEqual({ shown: false, maximized: null });
-    shownWorktree = root;
-    expect(await state()).toEqual({ shown: true, maximized: "g1" });
-    save(CALLER, row(panels));
-    expect(await state()).toEqual({ shown: true, maximized: null });
-  });
-
-  test("leaves incognito tabs out", async () => {
-    save(
-      CALLER,
-      row({
-        "browser-secret": browser("Incognito", { url: "", incognito: true }),
-        "browser-b1": browser("App"),
-      }),
-    );
-    expect((await tabs()).tabs.map((tab) => tab.id)).toEqual(["browser-b1"]);
-  });
-
-  test("prefers the caller's window, then the one in use, then the last saved, then a closed one's", async () => {
-    const shown = async (windowId?: string) => {
-      const { windowId: from, tabs: listed } = await tabs(windowId ? { windowId } : {});
-      return [from, listed.map((tab) => tab.title)];
-    };
-    expect(await shown(CALLER)).toEqual([null, []]);
-
-    save(null, row({ b: browser("closed") }));
-    expect(await shown(CALLER)).toEqual([null, ["closed"]]);
-    save(OTHER, row({ b: browser("other") }));
-    expect(await shown(CALLER)).toEqual([OTHER, ["other"]]);
-    save(IN_USE, row({ b: browser("in use") }));
-    windowInUse = IN_USE;
-    expect(await shown(CALLER)).toEqual([IN_USE, ["in use"]]);
-    save(CALLER, row({ b: browser("caller") }));
-    expect(await shown(CALLER)).toEqual([CALLER, ["caller"]]);
-    expect(await shown()).toEqual([IN_USE, ["in use"]]);
-    // Every request lists the worktrees with git, which is slow on a busy machine.
-  }, 30_000);
-
-  test("skips a layout no window would restore", async () => {
-    save(CALLER, row({ b: browser("old") }, undefined, {}, CENTER_LAYOUT_VERSION + 1));
-    save(IN_USE, "not json");
-    save(OTHER, row({ b: browser("other") }));
-    expect((await tabs({ windowId: CALLER })).windowId).toBe(OTHER);
-  });
-
-  test("adds the worktree's terminals whose tabs no window has created yet", async () => {
-    save(CALLER, row({ "terminal-t1": terminal("t1") }));
-    save(OTHER, row({ "terminal-t2": terminal("t2") }));
-    terminals = [
-      running("t1", root),
-      running("t2", root, "Terminal"),
-      running("t3", root, "claude"),
-      running("t4", "/elsewhere", "Terminal"),
-      running("t5", null, "Terminal"),
-      // Started by its panel: a restarted terminal whose panel is not saved with it yet.
-      running("t6", root),
-    ];
-    const listed = (await tabs({ windowId: CALLER })).tabs;
-    expect(listed.map((tab) => tab.id)).toEqual(["terminal-t1", "terminal-t3"]);
-    expect(listed[1]).toEqual({
-      id: "terminal-t3",
-      type: "terminal",
-      title: "claude",
-      active: false,
-      visible: false,
-      group: null,
-      running: true,
-      unread: false,
-    });
-  });
-
-  test("takes any path in the worktree, and refuses one in no project", async () => {
     mkdirSync(join(root, "src"));
-    expect((await tabs({ worktree: join(root, "src") })).worktree).toBe(root);
+    const res = await get({ worktree: join(root, "src"), windowId: "w1" });
+    expect(res.status).toBe(200);
+    expect(asked).toEqual([{ wtPath: root, windowId: "w1" }]);
+    expect(await res.json()).toEqual({
+      ...tabs,
+      worktree: root,
+      windowId: "w1",
+      tabs: [
+        file,
+        { ...page, unread: false },
+        { ...tab("terminal-t1", "terminal"), running: true, unread: true },
+        { ...tab("terminal-t0", "terminal"), running: false, unread: false },
+      ],
+    });
+  });
+
+  test("fails with no window open, or one that does not answer", async () => {
+    const none = await get({ worktree: root });
+    expect(none.status).toBe(503);
+    expect(await none.json()).toEqual({ error: "No Loxel window is open" });
+
+    answer = () => Promise.reject(new Error("The Loxel window did not answer in time"));
+    const late = await get({ worktree: root });
+    expect(late.status).toBe(504);
+    expect(await late.json()).toEqual({ error: "The Loxel window did not answer in time" });
+  });
+
+  test("refuses a path in no project, without asking a window", async () => {
     expect((await get({ worktree: realpathSync(tmpdir()) })).status).toBe(404);
     expect((await get({})).status).toBe(400);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("WindowTabsRequests", () => {
+  function ask(timeoutMs?: number) {
+    const requests = new WindowTabsRequests<string>(timeoutMs);
+    const sent: string[] = [];
+    const answer = requests.ask("w1", (id) => sent.push(id));
+    return { requests, answer, requestId: sent[0]! };
+  }
+
+  test("takes the answer of the window it asked only", async () => {
+    const { requests, answer, requestId } = ask();
+    requests.answer("w2", requestId, answerOf(tab("theirs", "media")));
+    requests.windowClosed("w2");
+    requests.answer("w1", requestId, answerOf(tab("mine", "media")));
+    expect((await answer).tabs.map(({ id }) => id)).toEqual(["mine"]);
+  });
+
+  test("fails when the window cannot read its layout, closes, or stays silent", async () => {
+    const unreadable = ask();
+    unreadable.requests.answer("w1", unreadable.requestId, null);
+    expect(unreadable.answer).rejects.toThrow("could not read its layout");
+
+    const closed = ask();
+    closed.requests.windowClosed("w1");
+    expect(closed.answer).rejects.toThrow("closed before it answered");
+
+    expect(ask(0).answer).rejects.toThrow("did not answer in time");
   });
 });

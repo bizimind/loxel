@@ -37,9 +37,8 @@ export const WorktreeTabSchema = z.object({
   /** The tab in front in its group. The user sees it if its group is on screen. */
   visible: z.boolean(),
   /**
-   * The group (split) the tab is in now, as `layout` names it, shared by the tabs of one group; null for a running
-   * terminal with no saved tab: normally one `loxel terminal` started in a worktree no window has
-   * shown since, which gets its tab then.
+   * The group (split) the tab is in now, as `layout` names it, shared by the tabs of one group; null
+   * for a tab opened in the background that the window creates when it next shows the worktree.
    */
   group: z.string().nullable(),
   /** The file a tab shows. */
@@ -56,8 +55,8 @@ export type WorktreeTab = z.infer<typeof WorktreeTabSchema>;
 export const WorktreeTabsSchema = z.object({
   /** The worktree's root. */
   worktree: z.string(),
-  /** The window whose layout this is; null for one saved by a closed window, or for no layout. */
-  windowId: z.string().nullable(),
+  /** The window that answered: a worktree can have other tabs in another window. */
+  windowId: z.string(),
   /** Whether that window shows the worktree now, rather than another one. */
   shown: z.boolean(),
   /** The group filling the editor area while it is maximized, which hides the others. */
@@ -69,3 +68,15 @@ export const WorktreeTabsSchema = z.object({
   tabs: z.array(WorktreeTabSchema),
 });
 export type WorktreeTabs = z.infer<typeof WorktreeTabsSchema>;
+
+/** A tab as its window answers: the server adds a terminal's and notifications' status. */
+const WindowTabSchema = WorktreeTabSchema.omit({ running: true, unread: true }).extend({
+  terminalId: z.string().optional(),
+});
+export type WindowTab = z.infer<typeof WindowTabSchema>;
+
+/** What a window answers the server's `tabs_request` with. */
+export const WindowTabsSchema = WorktreeTabsSchema.omit({ worktree: true, windowId: true }).extend({
+  tabs: z.array(WindowTabSchema),
+});
+export type WindowTabs = z.infer<typeof WindowTabsSchema>;

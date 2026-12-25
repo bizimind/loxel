@@ -46,7 +46,7 @@ import { HOME_KEY } from "@/api/home-model";
 import { PromoteLayoutBodySchema } from "@/api/layout-promote-model";
 import type { LogLevel } from "@/api/log-entry-model";
 import { isLogCategory, LOG_LEVEL_PRIORITY } from "@/api/log-entry-model";
-import type { ServerNotification } from "@/api/notification-model";
+import { type ServerNotification, isPanelSource } from "@/api/notification-model";
 import type { PanelOpenOptions, PanelPlacement } from "@/api/panel-placement-model";
 import { parsePanelPlacement } from "@/api/panel-placement-model";
 import type {
@@ -62,6 +62,7 @@ import type {
 import type { RepoTrustDecision, RepoTrustListResponse } from "@/api/repo-trust-model";
 import type { RunningTerminals } from "@/api/running-terminals-model";
 import type { SearchMatch } from "@/api/search-model";
+import type { WindowTabs, WorktreeTabs } from "@/api/tabs-model";
 import type {
   NestedRemoval,
   NestedWorktreePlan,
@@ -76,7 +77,6 @@ import type {
 } from "@/api/ws-protocol";
 import { repoNameFromUrl } from "@/components/projects/wizard-detection";
 import type { FormatOnSaveSettings, FormatterOverride } from "@/lib/formatting-model";
-import { CENTER_LAYOUT_SCOPE } from "@/lib/layout-key-schema";
 import { getMediaType } from "@/lib/media-extensions";
 import { findTreeRoot, isWithin } from "@/lib/project-file-helpers";
 import { classifySchemaGlob, schemaFilePatterns } from "@/lib/schema-glob";
@@ -145,7 +145,6 @@ import {
   runHeldInitHook,
 } from "./worktree-hooks";
 import { isLayoutRowOfMissingWorktree } from "./worktree-rows";
-import { worktreeTabs } from "./worktree-tabs";
 import { findWorkspacePackages } from "./worktree-utils";
 import { worktreesChangedMessage } from "./ws-messages";
 
@@ -237,13 +236,21 @@ export interface RouteContext {
   startTerminal: (
     target: Pick<TerminalSpawnTarget, "id" | "cwd" | "worktreePath" | "windowId"> & {
       command?: string;
-      title?: string;
     },
   ) => Promise<void>;
   /** The terminals the server runs; with `programs`, their foreground programs where known. */
   listTerminals: (options: { programs: boolean }) => Promise<RunningTerminals>;
   /** The notifications the user has not dismissed, newest first. */
   notifications: () => readonly ServerNotification[];
+  /**
+   * Ask a window for its tabs in `wtPath` (`windowId`'s when it is connected, else the one in use
+   * among those showing the worktree, else the one in use), and resolve to its answer, or to null
+   * when no window is connected. Rejects when the window does not answer.
+   */
+  askWindowTabs: (
+    wtPath: string,
+    windowId: string | null,
+  ) => Promise<{ windowId: string; answer: WindowTabs } | null>;
   /**
    * Keep an open for the next window to connect, in the open inbox: `worktreePath` is where it
    * opens (null for Home, undefined for what the window shows). A window that connected since the
@@ -3295,7 +3302,6 @@ async function launchTerminal(
       ...(worktreePath ? { worktreePath } : {}),
       ...(window?.windowId ? { windowId: window.windowId } : {}),
       ...(command ? { command } : {}),
-      ...(title ? { title } : {}),
     });
   } catch (err) {
     terminalLog.error("Failed to start terminal", { terminalId, error: err });
@@ -3548,30 +3554,40 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
   return queue ? error(NO_WINDOW_FOR_FOLDER, 409) : error(NO_WINDOW, 503);
 }
 
-// GET /api/tabs?worktree=&windowId= — `loxel tabs`: the tabs open in the worktree holding a path, in
-// the layout of `windowId`'s window if it has one there, else of the window in use, else the one
-// saved last.
+// GET /api/tabs?worktree=&windowId= — `loxel tabs`: the tabs a window has in the worktree holding a
+// path, and how they are arranged. The window answers for its layout; the server adds the status.
 async function handleListTabs(req: Request, ctx: RouteContext): Promise<Response> {
   const { searchParams } = new URL(req.url);
   const path = searchParams.get("worktree");
   if (!path) return error("Missing worktree parameter", 400);
   const worktree = await namedWorktree(ctx, path);
   if (!worktree) return error("No project found for worktree", 404);
+  let asked;
+  try {
+    asked = await ctx.askWindowTabs(worktree, searchParams.get("windowId"));
+  } catch (err) {
+    return error(err instanceof Error ? err.message : String(err), 504);
+  }
+  if (!asked) return error(NO_WINDOW, 503);
+
   const { terminals } = await ctx.listTerminals({ programs: false });
-  const windows = [searchParams.get("windowId"), ctx.activeWindow(null)?.windowId];
-  return json(
-    worktreeTabs({
-      worktree,
-      layouts: storeDb.listSavedLayouts(CENTER_LAYOUT_SCOPE, worktree),
-      preferredWindows: windows.filter((id) => typeof id === "string"),
-      terminals,
-      notifications: ctx.notifications(),
-      isShownIn: (windowId) => {
-        const window = ctx.activeWindow(windowId);
-        return window?.windowId === windowId && window.worktreePath === worktree;
-      },
-    }),
+  const running = new Set(terminals.map((terminal) => terminal.id));
+  const notified = new Set(
+    ctx.notifications().flatMap(({ source }) => (isPanelSource(source) ? [source.panelId] : [])),
   );
+  const { tabs, ...layout } = asked.answer;
+  const reply: WorktreeTabs = {
+    worktree,
+    windowId: asked.windowId,
+    ...layout,
+    tabs: tabs.map(({ terminalId, ...tab }) => {
+      if (terminalId === undefined) {
+        return tab.type === "browser" ? { ...tab, unread: notified.has(tab.id) } : tab;
+      }
+      return { ...tab, running: running.has(terminalId), unread: notified.has(terminalId) };
+    }),
+  };
+  return json(reply);
 }
 
 // POST /api/browser-control — `loxel --browser-use`: hand one window a page to open (`url`) or an open

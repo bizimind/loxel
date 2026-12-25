@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import {
   LAYOUT_SESSION_PREFIX,
-  layoutCanonicalKey,
   layoutCanonicalKeyFromSuffix,
   layoutSessionSuffix,
   layoutSessionWindowId,
@@ -75,30 +74,6 @@ export function deleteStore(key: string): void {
 export function listStoreKeys(): string[] {
   const rows = getDb().prepare("SELECT key FROM stores").all() as Array<{ key: string }>;
   return rows.map((row) => row.key);
-}
-
-/** A layout as a window saved it: the row's raw value. */
-export interface SavedLayout {
-  /** The window it belongs to, or null for the last closed window's (canonical). */
-  windowId: string | null;
-  value: string;
-}
-
-/**
- * Every saved layout of a worktree in `scope`: each window's own, most recently saved first, then
- * the last closed window's.
- */
-export function listSavedLayouts(scope: string, worktreeKey: string): SavedLayout[] {
-  // Keys first: other worktrees' layouts can be large (a patch panel's params hold its patch).
-  const rows = getDb()
-    .prepare("SELECT key FROM stores WHERE key LIKE ? || '%' ORDER BY updated_at DESC")
-    .all(LAYOUT_SESSION_PREFIX) as { key: string }[];
-  const suffix = `${scope}:${worktreeKey}`;
-  const sessions = rows
-    .filter((row) => layoutSessionSuffix(row.key) === suffix)
-    .map((row) => ({ windowId: layoutSessionWindowId(row.key), value: getStore(row.key) ?? "" }));
-  const canonical = getStore(layoutCanonicalKey(scope, worktreeKey));
-  return canonical === null ? sessions : [...sessions, { windowId: null, value: canonical }];
 }
 
 /**

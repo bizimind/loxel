@@ -65,6 +65,7 @@ describe("browser control routes", () => {
       startTerminal: async () => {},
       listTerminals: async () => ({ terminals: [] }),
       notifications: () => [],
+      askWindowTabs: async () => null,
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,

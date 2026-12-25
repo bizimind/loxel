@@ -9,6 +9,7 @@ import type { ServerWebSocket } from "bun";
 import type { StatusInfo, WorktreeEntry } from "@/api/git-models";
 import { HOME_KEY } from "@/api/home-model";
 import type { DirEntry } from "@/api/project-files-model";
+import type { WindowTabs } from "@/api/tabs-model";
 import { BIN_HEADER_SIZE, BIN_MSG_INPUT, parseBinaryHeader } from "@/api/terminal-stream";
 import {
   type FileMoveSource,
@@ -98,6 +99,7 @@ import {
 import { toolchainEnvs } from "./toolchain-envs";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
+import { WindowTabsRequests } from "./window-tabs-requests";
 import { deleteRowsOfMissingWorktrees, deleteWorktreeRows } from "./worktree-rows";
 import { WorktreeStatusTracker } from "./worktree-status-tracker";
 import { INTERNAL_WORKTREE_PREFIX } from "./worktree-utils";
@@ -480,11 +482,42 @@ function activeWindow(windowId: string | null): ActiveWindow | null {
 }
 
 /**
+ * The sockets of the windows showing `wtPath`. A window that left the worktree can stay subscribed
+ * until its saves finish, and does not count.
+ */
+function windowsShowing(wtPath: string): ServerWebSocket<WsData>[] {
+  return [...(wtResources.get(wtPath)?.subscribers ?? [])].filter(
+    (ws) => clients.get(ws)?.shownWorktree === wtPath,
+  );
+}
+
+const windowTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>>();
+
+/**
+ * Ask a window for the tabs of `wtPath`: the one `windowId` names, else the window in use, but one
+ * showing the worktree before one that is not. Resolves to null when no window is connected.
+ */
+async function askWindowTabs(
+  wtPath: string,
+  windowId: string | null,
+): Promise<{ windowId: string; answer: WindowTabs } | null> {
+  const [inUse] = activeWindowSockets(windowId);
+  const isNamed = windowId !== null && inUse && clients.get(inUse)?.windowId === windowId;
+  const showing = windowsShowing(wtPath);
+  const ws = isNamed || (inUse && showing.includes(inUse)) ? inUse : (showing[0] ?? inUse);
+  const askedId = ws && clients.get(ws)?.windowId;
+  if (!ws || !askedId) return null;
+  const answer = await windowTabsRequests.ask(ws, (requestId) =>
+    sendTo(ws, { type: "tabs_request", requestId, wtPath }),
+  );
+  return { windowId: askedId, answer };
+}
+
+/**
  * Send `message` to every window showing `wtPath`, except the one the user is working in among
  * them, which gets `primary`: the window `windowId` names, else the most recently focused one, else
- * any of them. With a null `message`, only that one is sent anything. A window that left the
- * worktree can stay subscribed until its saves finish, and does not count. Returns false when no
- * window shows it.
+ * any of them. With a null `message`, only that one is sent anything. Returns false when no window
+ * shows it.
  */
 function sendToWorktreeWindows(
   wtPath: string,
@@ -492,9 +525,7 @@ function sendToWorktreeWindows(
   message: WsMessage | null,
   primary: WsMessage,
 ): boolean {
-  const showing = [...(wtResources.get(wtPath)?.subscribers ?? [])].filter(
-    (ws) => clients.get(ws)?.shownWorktree === wtPath,
-  );
+  const showing = windowsShowing(wtPath);
   const named = windowId ? showing.find((ws) => clients.get(ws)?.windowId === windowId) : undefined;
   const focused = showing.find((ws) => ws === lastFocusedClient);
   const inUse = named ?? focused ?? showing[0];
@@ -1305,6 +1336,10 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
       }
       break;
 
+    case "tabs_answer":
+      windowTabsRequests.answer(ws, msg.requestId, msg.tabs);
+      break;
+
     case "window_focused":
       lastFocusedClient = ws;
       break;
@@ -1557,7 +1592,7 @@ const routeContext: RouteContext = {
   getDetectedFormatters: (wtPath) => formatService.getDetectedFormatters(wtPath),
   activeWindow,
   homeDrafts,
-  startTerminal: ({ command, title = "Terminal", ...target }) => {
+  startTerminal: ({ command, ...target }) => {
     const settings = terminalSpawnSettings();
     return terminalManager.ensureSpawned(target.id, {
       ...terminalSpawnTarget({ ...target, activatePythonEnv: settings.activatePythonEnv }),
@@ -1565,7 +1600,6 @@ const routeContext: RouteContext = {
       cols: 80,
       rows: 24,
       scrollbackLines: settings.scrollbackLines,
-      title,
       command,
     });
   },
@@ -1587,13 +1621,13 @@ const routeContext: RouteContext = {
         id,
         worktreePath: meta.worktreePath,
         cwd: meta.cwd,
-        ...(meta.title === undefined ? {} : { title: meta.title }),
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
   },
   notifications: () => notificationStore.getAll(),
+  askWindowTabs,
 };
 
 // A server that cannot have the port must fail before it touches the terminal hosts: taking them
@@ -1805,6 +1839,7 @@ const server = Bun.serve<WsData>({
       logSubscribers.delete(ws);
       clients.delete(ws);
       if (lastFocusedClient === ws) lastFocusedClient = null;
+      windowTabsRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
       agentTerminals.windowClosed(isWindowConnected, activeWindow(null)?.windowId ?? null);
       log.debug(`Client disconnected (${clients.size} remaining)`);

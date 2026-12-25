@@ -18,7 +18,7 @@ import { getQueryScope } from "@/queries/use-scope";
 import { queryClient } from "@/query-client";
 import { layoutKeyOf } from "@/store/active-worktree";
 import { setBrowserControlIntent } from "@/store/browser-control";
-import { loadBrowserPage } from "@/store/browser-pages";
+import { loadBrowserPage, newBrowserPanelId } from "@/store/browser-pages";
 import {
   type ListedProject,
   deriveProject,
@@ -317,7 +317,10 @@ async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Pr
     dispatchPendingOpen(open);
     return false;
   }
-  ui.queueOpen(open);
+  // The page's tab is listed (`loxel tabs`) before its panel exists, with the id it will have.
+  ui.queueOpen(
+    open.kind === "url" ? { ...open, panelId: open.control?.panelId ?? newBrowserPanelId() } : open,
+  );
   const focus = (open.kind === "terminal" ? open.terminal.focus : open.focus) !== false;
   if (focus && target !== null && !isActive) await switchWorktree(target);
   return true;
@@ -339,15 +342,17 @@ export function dispatchPendingOpen(open: PendingOpen): void {
     case "file":
       dispatchOpenFile(open.path, open.location, open);
       break;
-    case "url":
+    case "url": {
+      const panelId = open.panelId ?? open.control?.panelId;
       dispatchLoxelEvent("loxel-create-browser", {
         url: open.url,
         placement: open.placement,
         focus: open.focus,
         ...(open.incognito ? { incognito: true } : {}),
-        ...(open.control ? { panelId: open.control.panelId } : {}),
+        ...(panelId ? { panelId } : {}),
       });
       break;
+    }
     case "terminal":
       dispatchLoxelEvent("loxel-create-terminal", open.terminal);
       break;

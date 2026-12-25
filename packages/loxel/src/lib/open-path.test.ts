@@ -100,7 +100,9 @@ describe("opens from outside the window", () => {
 
     expect(created).toEqual([]);
     expect(switched).toEqual([]);
-    expect(pending(HOME_LAYOUT_KEY)).toEqual([{ kind: "url", url: URL_TARGET }]);
+    expect(pending(HOME_LAYOUT_KEY)).toEqual([
+      { kind: "url", panelId: expect.any(String), url: URL_TARGET },
+    ]);
   });
 
   test("a file link in Home opens in the worktree holding it, switching there", async () => {
@@ -172,7 +174,7 @@ describe("opens from outside the window", () => {
 
     expect(created).toEqual([]);
     expect(switched).toEqual([OTHER]);
-    expect(pending(OTHER)).toEqual([{ kind: "url", url: URL_TARGET }]);
+    expect(pending(OTHER)).toEqual([{ kind: "url", panelId: expect.any(String), url: URL_TARGET }]);
   });
 
   test("without focus a page for another worktree waits there, leaving the window alone", async () => {
@@ -180,7 +182,9 @@ describe("opens from outside the window", () => {
 
     expect(created).toEqual([]);
     expect(switched).toEqual([]);
-    expect(pending(OTHER)).toEqual([{ kind: "url", url: URL_TARGET, focus: false }]);
+    expect(pending(OTHER)).toEqual([
+      { kind: "url", panelId: expect.any(String), url: URL_TARGET, focus: false },
+    ]);
   });
 
   test("an open from the inbox is done with once its panel is placed, and opens once", async () => {
@@ -290,7 +294,7 @@ describe("opens from outside the window", () => {
     expect(openedFiles).toEqual([]);
     expect(pending(OTHER)).toEqual([
       { kind: "file", path: `${OTHER}/a.md` },
-      { kind: "url", url: URL_TARGET },
+      { kind: "url", panelId: expect.any(String), url: URL_TARGET },
       { kind: "file", path: `${OTHER}/b.md` },
     ]);
   });
@@ -336,7 +340,9 @@ describe("opens from outside the window", () => {
 
     refresh.resolve();
     await Promise.all([first, second]);
-    expect(pending(fresh)).toEqual([{ kind: "url", url: URL_TARGET, focus: false }]);
+    expect(pending(fresh)).toEqual([
+      { kind: "url", panelId: expect.any(String), url: URL_TARGET, focus: false },
+    ]);
     expect(openedFiles).toEqual([`${MAIN}/a.md`]);
     getWorktreeUI(localRef(fresh)).getState().takePendingOpens();
   });
@@ -351,7 +357,9 @@ describe("opens from outside the window", () => {
 
     await openUrl(HERE, fresh, { url: URL_TARGET, focus: false });
 
-    expect(pending(fresh)).toEqual([{ kind: "url", url: URL_TARGET, focus: false }]);
+    expect(pending(fresh)).toEqual([
+      { kind: "url", panelId: expect.any(String), url: URL_TARGET, focus: false },
+    ]);
     getWorktreeUI(localRef(fresh)).getState().takePendingOpens();
   });
 });

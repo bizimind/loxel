@@ -45,8 +45,7 @@ Each tab has:
 
 Things to know:
 
-- Tabs belong to a window. You get your terminal's window's tabs, or, if it has none saved for that worktree, those of the window used last.
-- The list is what Loxel last saved, about half a second after a change.
-- A terminal you opened in the background in a worktree the user isn't looking at is listed with `"group": null` while its shell runs, until they go there. Files and pages opened that way are not listed until then.
+- Tabs belong to a window. Your terminal's window answers, or, if it is closed, the one the user is working in. The answer is live.
+- What you open in the background in a worktree the user isn't looking at is listed with `"group": null` until they go there.
 - Incognito tabs are never listed.
-- It never launches Loxel: with none running it fails.
+- It never launches Loxel or opens a window: with none open it fails.

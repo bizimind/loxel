@@ -55,6 +55,7 @@ import {
   INCOGNITO_TAB_TITLE,
   closeBrowserPage,
   loadBrowserPage,
+  newBrowserPanelId,
   openIncognitoTab,
 } from "@/store/browser-pages";
 import { retargetClosedTabs, takeLastClosedTab } from "@/store/closed-tabs";
@@ -421,11 +422,6 @@ export async function createDrawing(placement?: PanelPlacement): Promise<void> {
   } finally {
     creatingDrawing = false;
   }
-}
-
-/** A new browser panel's dockview id. */
-export function newBrowserPanelId(): string {
-  return `browser-${crypto.randomUUID()}`;
 }
 
 /**
