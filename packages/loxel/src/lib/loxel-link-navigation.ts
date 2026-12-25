@@ -3,11 +3,11 @@ import { useEffect } from "react";
 
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
-import { type ServerId, formatWorktreeRef, worktreeRef } from "@/api/worktree-ref";
+import { type ServerId, worktreeRef } from "@/api/worktree-ref";
 import { showToast } from "@/components/ui/toast";
 import { type LoxelLink, loxelLinkSchema } from "@/loxel-link";
-import { projectRef, useProjectStore, whenProjectsLoaded } from "@/store/projects";
-import { useWorktreeStore } from "@/store/worktrees";
+import { whenProjectsLoaded } from "@/store/projects";
+import { listedWorktrees } from "@/store/worktrees";
 
 import { releasePanelFocus } from "./focus-hold";
 import { frontendLog } from "./frontend-logger";
@@ -40,12 +40,10 @@ export function useLoxelLinks(): void {
  * moment ago, and the root checkouts of regular repos.
  */
 function listedWorktree(server: ServerId, id: string): string | undefined {
-  const { byProject } = useWorktreeStore.getState();
-  return useProjectStore
-    .getState()
-    .projects.filter((project) => project.server === server)
-    .flatMap((project) => byProject[formatWorktreeRef(projectRef(project))]?.worktrees ?? [])
-    .find((worktree) => worktree.wtId === id)?.path;
+  const listed = listedWorktrees().find(
+    ({ ref, entry }) => ref.server === server && entry.wtId === id,
+  );
+  return listed?.ref.path;
 }
 
 /**

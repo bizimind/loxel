@@ -38,7 +38,6 @@ mock.module("@/components/ui/toast", () => ({
   showToast: (message: string) => void toasts.push(message),
 }));
 
-const { useProjectStore } = actualProjects;
 const { createDockview } = await import("dockview-react");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 const { setCenterApi } = await import("@/store/tools-bar");
@@ -119,7 +118,6 @@ describe("a link to another worktree", () => {
     expect(lookups).toBe(1);
 
     const project = localRef("/repo");
-    useProjectStore.setState({ projects: [project] as never });
     const worktrees = [{ path: THERE.path, wtId: ID }];
     useWorktreeStore.setState({
       byProject: { [formatWorktreeRef(project)]: { worktrees } } as never,
@@ -130,7 +128,6 @@ describe("a link to another worktree", () => {
       expect(activeWorktree()).toEqual(THERE);
       expect(lookups).toBe(1);
     } finally {
-      useProjectStore.setState({ projects: [] });
       useWorktreeStore.setState({ byProject: {} });
     }
   });
