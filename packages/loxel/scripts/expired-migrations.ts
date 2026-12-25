@@ -15,7 +15,6 @@ export const GRACE_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REPO_ROOT = join(import.meta.dir, "../../..");
-const $ = Bun.$.cwd(REPO_ROOT);
 const MIGRATIONS_DIR = "packages/loxel/src/server/migrations/";
 const MIGRATION_FILE = /^\d{4}-\d{2}-\d{2}-.*(?<!\.test)\.ts$/;
 
@@ -57,10 +56,14 @@ async function currentMigrations(): Promise<Migration[]> {
   const migrations: Migration[] = [];
   for (const file of files.toSorted()) {
     const path = `${MIGRATIONS_DIR}${file}`;
-    const added = await $`git log --no-renames --diff-filter=A --format=%H -- ${path}`.text();
+    const added = await Bun.$`git log --no-renames --diff-filter=A --format=%H -- ${path}`
+      .cwd(REPO_ROOT)
+      .text();
     const commit = lines(added).at(-1);
     if (!commit) continue;
-    const tags = await $`git tag --contains ${commit} --list ${"loxel-v*"}`.text();
+    const tags = await Bun.$`git tag --contains ${commit} --list ${"loxel-v*"}`
+      .cwd(REPO_ROOT)
+      .text();
     migrations.push({ file, tags: lines(tags) });
   }
   return migrations;
@@ -69,7 +72,9 @@ async function currentMigrations(): Promise<Migration[]> {
 async function publishedReleases(): Promise<Release[]> {
   const published = `.[] | select(.draft | not) | "\\(.tag_name) \\(.published_at)"`;
   const list =
-    await $`gh api --paginate repos/{owner}/{repo}/releases?per_page=100 --jq ${published}`.text();
+    await Bun.$`gh api --paginate repos/{owner}/{repo}/releases?per_page=100 --jq ${published}`
+      .cwd(REPO_ROOT)
+      .text();
   return lines(list).map((line) => {
     const [tag = "", publishedAt = ""] = line.split(" ");
     return { tag, publishedAt: new Date(publishedAt) };
