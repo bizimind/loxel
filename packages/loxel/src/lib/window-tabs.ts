@@ -8,6 +8,7 @@ import { Orientation, type SerializedDockview } from "dockview-react";
 import { terminalPanelId } from "@/api/running-terminals-model";
 import type { LayoutNode, WindowTab, WindowTabs } from "@/api/tabs-model";
 import type { WorktreeRef } from "@/api/worktree-ref";
+import { detachedGroups, gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
 import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
 import { isOuterSwapping, savedLayout } from "@/components/dockview/PersistedLayout";
 import { getDisplayFilename } from "@/lib/detached-path";
@@ -20,7 +21,6 @@ import { getCenterApi, getCenterApiLayoutKey } from "@/store/tools-bar";
 import { type PendingOpen, getWorktreeUI } from "@/store/worktree-ui";
 
 type GridNode = SerializedDockview["grid"]["root"];
-type Group = Exclude<GridNode["data"], GridNode[]>;
 
 /**
  * What callers see of each panel type (its dockview component): the kind of panel, and apart from it
@@ -47,16 +47,13 @@ function isPanelType(component: string | undefined): component is keyof typeof P
   return component !== undefined && Object.hasOwn(PUBLIC_TYPES, component);
 }
 
-/** A group's id outside dockview, whose bare numbers would pass for anything. */
-const groupId = (id: string) => `g${id}`;
-
 /**
  * How the groups under a grid node are arranged, or null for a node with none. Splits alternate:
  * the parts of a side by side split are stacked in turn. Dockview keeps a split with a single part
  * where a neighbour closed; that part takes its place.
  */
 function arrangement({ data }: GridNode, sideBySide: boolean): LayoutNode | null {
-  if (!Array.isArray(data)) return { group: groupId(data.id) };
+  if (!Array.isArray(data)) return { group: data.id };
   const arrange = sideBySide ? "left-to-right" : "top-to-bottom";
   const children = data.flatMap((part) => {
     const node = arrangement(part, !sideBySide);
@@ -66,20 +63,8 @@ function arrangement({ data }: GridNode, sideBySide: boolean): LayoutNode | null
   return children.length > 1 ? { arrange, children } : (children[0] ?? null);
 }
 
-function gridGroups({ data }: GridNode): Group[] {
-  return Array.isArray(data) ? data.flatMap(gridGroups) : [data];
-}
-
-/** The groups floating over the grid or in a popout window, which holds one or a grid of them. */
-function detachedGroups({ floatingGroups = [], popoutGroups = [] }: SerializedDockview): Group[] {
-  return [...floatingGroups, ...popoutGroups].flatMap((window) => [
-    ...(window.data ? [window.data] : []),
-    ...(window.grid ? gridGroups(window.grid.root) : []),
-  ]);
-}
-
 /** A panel's tab, or none for an incognito one, or a type Loxel no longer has. */
-function panelTab(layout: SerializedDockview, group: Group, id: string): WindowTab[] {
+function panelTab(layout: SerializedDockview, group: SavedGroup, id: string): WindowTab[] {
   const panel = layout.panels[id];
   const component = panel?.contentComponent;
   if (!panel || !isPanelType(component)) return [];
@@ -94,7 +79,7 @@ function panelTab(layout: SerializedDockview, group: Group, id: string): WindowT
       title: panel.title ?? "",
       active: visible && group.id === layout.activeGroup,
       visible,
-      group: groupId(group.id),
+      group: group.id,
       ...(typeof filePath === "string" ? { filePath } : {}),
       ...(component === "browser" ? { url: typeof url === "string" ? url : "" } : {}),
       ...(typeof terminalId === "string" ? { terminalId } : {}),
@@ -152,10 +137,10 @@ export async function windowTabs(worktree: WorktreeRef): Promise<WindowTabs> {
   }
   return {
     shown: center !== null,
-    maximized: maximized ? groupId(maximized.id) : null,
+    maximized: maximized?.id ?? null,
     layout:
       layout && arrangement(layout.grid.root, layout.grid.orientation !== Orientation.VERTICAL),
-    ...(floating.length > 0 ? { floating: floating.map((group) => groupId(group.id)) } : {}),
+    ...(floating.length > 0 ? { floating: floating.map((group) => group.id) } : {}),
     tabs: [...byId.values()],
   };
 }

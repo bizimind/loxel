@@ -119,8 +119,8 @@ export function retargetClosedTabs(
 }
 
 /**
- * A group was removed. Its closed tabs stop naming its id, which dockview reuses for later groups,
- * and share a name no group has, so they still reopen together.
+ * A group was removed. Its closed tabs stop naming its id, which a later group could draw, and
+ * share a name no group has, so they still reopen together.
  */
 export function forgetClosedTabGroup(worktree: WorktreeRef | null, groupId: string): void {
   retargetClosedTabs(worktree, groupId, `removed-${crypto.randomUUID()}`, 0);
