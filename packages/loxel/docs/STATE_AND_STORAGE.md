@@ -181,7 +181,7 @@ The renderer uses browser storage only where state is per window or must exist w
 2. Add it to the store's `SyncTarget.getState` in [store-sync.ts](../src/store/store-sync.ts) with the same shape, plus `deserialize` if it is not plain JSON. Settings needs no step here: its `partialize` and sync target share `persistedSettings`.
 3. If older persisted data lacks the field and the default spread is not enough, bump `version` and add a `migrate` step (settings) or handle it in `merge`. If the change moves a field the server reads (`terminal.notificationSequences`, `autoCheckForUpdates`), update its reader ([terminal-settings.ts](../src/server/terminal-settings.ts), `isAutoCheckEnabled` in [persisted-settings.ts](../src/server/persisted-settings.ts)) with it.
 4. For a new persisted store, add a `createServerStorage("<key>")` instance in [server-storage.ts](../src/store/server-storage.ts) and a `SyncTarget` for the key.
-5. Do not add a field that contains a secret: `stores.db` is plain text, and Loxel has no secret storage.
+5. Do not add a field that contains a secret: `stores.db` is plain text, and the server has no secret storage.
 
 ## Where to look
 
