@@ -463,7 +463,7 @@ describe("a worktree removed outside the app", () => {
 
   test("releases a worktree that was not the active one", async () => {
     const worktreeUi = getWorktreeUI(localRef(WT_PATH));
-    worktreeUi.getState().queueOpen({ kind: "file", filePath: `${WT_PATH}/a.ts` } as never);
+    worktreeUi.getState().setSearchQuery("stale");
     const elsewhere = toServerId("other-server");
     const layoutCache = new Map<LayoutKey, unknown>([
       [layoutKeyOf(localRef(WT_PATH)), {}],

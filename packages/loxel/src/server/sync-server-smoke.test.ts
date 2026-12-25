@@ -401,13 +401,14 @@ describe.each(["bare", "regular"] as const)("real server, %s repo", (layout) => 
 
         // Holds the branch deletion until the terminal is gone. It ignores the hang-up itself: what
         // this checks is that `wt` lives on to deal with the branch and start the file deletion.
+        // It leaves PATH before running git, which may be a wrapper that looks git up there again.
         const release = path.join(stateDir, `${name}.release`);
         const shimDir = path.join(wtBinDir, name);
         mkdirSync(shimDir);
         const shim = path.join(shimDir, "git");
         writeFileSync(
           shim,
-          `#!/bin/sh\ntrap '' HUP\nif [ "$1" = branch ]; then while [ ! -e "${release}" ]; do sleep 0.05; done; fi\nexec "${Bun.which("git")}" "$@"\n`,
+          `#!/bin/sh\ntrap '' HUP\nif [ "$1" = branch ]; then while [ ! -e "${release}" ]; do sleep 0.05; done; fi\nPATH="\${PATH#"${shimDir}:"}" exec "${Bun.which("git")}" "$@"\n`,
         );
         chmodSync(shim, 0o755);
 

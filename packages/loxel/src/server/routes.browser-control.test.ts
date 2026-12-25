@@ -37,6 +37,7 @@ describe("browser control routes", () => {
         sent.push({ windowId, msg });
         return true;
       },
+      windowWithTabs: () => null,
       sendToWorktreeWindows: (_wtPath, windowId, msg, primary) => {
         if (!showsWorktree) return false;
         worktreeSent.push({ windowId, msg, primary });

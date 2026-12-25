@@ -87,6 +87,7 @@ import { getMediaType } from "@/lib/media-extensions";
 import { findTreeRoot, isWithin } from "@/lib/project-file-helpers";
 import { classifySchemaGlob, schemaFilePatterns } from "@/lib/schema-glob";
 import { isRemoteSchemaUrl } from "@/lib/schema-references";
+import { formatLoxelLink } from "@/loxel-link";
 import { isHttpUrl } from "@/url-utils";
 
 import type { AgentTerminals, StoredAsk } from "./agent-terminals";
@@ -110,6 +111,8 @@ import * as projectStore from "./project-store";
 import {
   childWorktreeOptions,
   titleMeta,
+  findProjectWorktree,
+  worktreeIdOf,
   listProjectWorktrees,
   nestedBelow,
   projectWorktreesResponse,
@@ -180,6 +183,11 @@ export interface RouteContext {
    * else the most recently focused window. Returns false when no window is connected.
    */
   sendToActiveWindow: (windowId: string | null, msg: WsMessage) => boolean;
+  /**
+   * The window to change `wtPath`'s tabs in without showing it: the window in use (`windowId`'s, or
+   * the focused one), unless only another window has tabs there. Null when no window is connected.
+   */
+  windowWithTabs: (wtPath: string, windowId: string | null) => string | null;
   /**
    * Send to every window subscribed to `wtPath`; the one the user is working in among them
    * (`windowId`'s, else the most recently focused) gets `primary` instead, and with a null `msg`
@@ -3118,6 +3126,24 @@ async function owningWorktree(ctx: RouteContext, dir: string): Promise<string | 
   return findTreeRoot(dir, project.isBare ? worktrees : [...worktrees, project.cwd]);
 }
 
+// GET /api/worktree/find?id= — the path of the worktree with a `wt-id` in any project, or null.
+async function handleFindWorktree(req: Request, ctx: RouteContext): Promise<Response> {
+  const id = new URL(req.url).searchParams.get("id");
+  if (!id) return error("Missing id parameter", 400);
+  const { projects } = await projectStore.loadProjects();
+  const paths = await Promise.all(
+    projects.map(async ({ path }) => {
+      const project = ctx.getProject(path);
+      if (!project) return null;
+      return findProjectWorktree(project.cwd, id).catch((err: unknown) => {
+        wtLog.warn("Could not look for a worktree in a project", { project: path, error: err });
+        return null;
+      });
+    }),
+  );
+  return json({ path: paths.find((path) => path !== null) ?? null });
+}
+
 /** The worktree a request names (any path in it), or null when it names none that exists. */
 async function namedWorktree(ctx: RouteContext, path: unknown): Promise<string | null> {
   if (typeof path !== "string") return null;
@@ -3155,6 +3181,20 @@ function inboxFull(): Response {
 const AGENT_TERMINALS_BLOCKED =
   "Loxel's settings do not let coding agents start terminals (Settings > Terminal > When an Agent Starts a Terminal is Never)";
 
+/**
+ * The window an open goes to. With focus it is the window in use, which switches to the worktree.
+ * Without focus it is the one that has the worktree's tabs.
+ */
+function windowForOpen(
+  ctx: RouteContext,
+  worktreePath: string | null,
+  focus: unknown,
+  windowId: string | null,
+): string | null {
+  if (focus !== false || worktreePath === null) return windowId;
+  return ctx.windowWithTabs(worktreePath, windowId) ?? windowId;
+}
+
 /** A terminal to open, resolved from a request: where its shell starts and how its panel opens. */
 interface TerminalLaunch extends PanelOpenOptions {
   cwd: string;
@@ -3177,6 +3217,7 @@ async function launchTerminal(
   windowId: string | null,
 ): Promise<Response> {
   const terminalId = crypto.randomUUID();
+  const target = windowForOpen(ctx, worktreePath, focus, windowId);
   const message: InboxOpenMessage = {
     type: "open_terminal",
     data: {
@@ -3192,7 +3233,7 @@ async function launchTerminal(
   // Sent, or queued, in the tick that found the window or none: a window that connects while the
   // shell starts gets the inbox with it, and a full inbox starts no shell.
   const outcome = window
-    ? ctx.sendToActiveWindow(windowId, message)
+    ? ctx.sendToActiveWindow(target, message)
       ? "sent"
       : null
     : ctx.queueForWindow(message, worktreePath);
@@ -3207,7 +3248,7 @@ async function launchTerminal(
       id: terminalId,
       cwd,
       ...(worktreePath ? { worktreePath } : {}),
-      ...(window?.windowId ? { windowId: window.windowId } : {}),
+      ...(window ? { windowId: target ?? window.windowId ?? undefined } : {}),
       ...(command ? { command } : {}),
     });
   } catch (err) {
@@ -3421,7 +3462,8 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
     );
     // No window shows the worktree: the window in use opens it there, like a file, and with no
     // window connected it waits like a file.
-    if (shown || ctx.sendToActiveWindow(windowId, primary)) return json({ ok: true });
+    const target = windowForOpen(ctx, wtPath, body.focus, windowId);
+    if (shown || ctx.sendToActiveWindow(target, primary)) return json({ ok: true });
     return openWithoutWindow(ctx, queue, primary, wtPath);
   }
 
@@ -3442,9 +3484,12 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
       type: "open_file",
       data: { filePath: path, ...(worktreePath ? { worktreePath } : {}), ...placed },
     };
-    if (ctx.sendToActiveWindow(windowId, message)) return json({ ok: true });
-    // Where it opens, for the notification: outside every worktree, in what the window shows.
-    const place = worktreePath ?? (queue ? await owningWorktree(ctx, path) : null) ?? undefined;
+    const unfocused = body.focus === false;
+    // Null for a file outside every worktree, which opens in what the window shows.
+    const owner = worktreePath ?? (queue || unfocused ? await owningWorktree(ctx, path) : null);
+    const target = windowForOpen(ctx, owner, body.focus, windowId);
+    if (ctx.sendToActiveWindow(target, message)) return json({ ok: true });
+    const place = owner ?? undefined;
     return openWithoutWindow(ctx, queue, message, place);
   }
 
@@ -3486,12 +3531,17 @@ async function handleListTabs(req: Request, ctx: RouteContext): Promise<Response
   const notified = new Set(
     ctx.notifications().flatMap(({ source }) => (isPanelSource(source) ? [source.panelId] : [])),
   );
+  const worktreeId = await worktreeIdOf(worktree);
+  const linkTo = (tabId: string | null) =>
+    worktreeId === undefined ? {} : { link: formatLoxelLink({ worktreeId, tabId }) };
   const { tabs, ...layout } = asked.answer;
   const reply: WorktreeTabs = {
     worktree,
+    ...linkTo(null),
     windowId: asked.windowId,
     ...layout,
-    tabs: tabs.map(({ terminalId, ...tab }) => {
+    tabs: tabs.map(({ terminalId, ...listed }) => {
+      const tab = { ...listed, ...linkTo(listed.id) };
       if (terminalId === undefined) {
         return tab.type === "browser" ? { ...tab, unread: notified.has(tab.id) } : tab;
       }
@@ -3967,6 +4017,7 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/detached-files": handleDetachedFiles,
     "/api/external-files": handleExternalFiles,
     "/api/path-info": handlePathInfo,
+    "/api/worktree/find": handleFindWorktree,
     "/api/terminals": handleListTerminals,
     "/api/tabs": handleListTabs,
     "/api/search": handleSearch,

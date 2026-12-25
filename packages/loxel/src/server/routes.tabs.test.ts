@@ -3,9 +3,17 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { ensureWorktreeId } from "@bizimind/wt/lib";
+
 import type { ServerNotification } from "@/api/notification-model";
 import type { TabsCommand, TabsCommandResult } from "@/api/tabs-command-model";
-import { type WindowTab, type WindowTabs, WindowTabsSchema } from "@/api/tabs-model";
+import {
+  type WindowTab,
+  type WindowTabs,
+  WindowTabsSchema,
+  WorktreeTabsSchema,
+} from "@/api/tabs-model";
+import { parseLoxelLink } from "@/loxel-link";
 
 import { type RouteContext, handleRequest } from "./routes";
 import { WindowTabsRequests } from "./window-tabs-requests";
@@ -61,6 +69,24 @@ describe("GET /api/tabs", () => {
     } as unknown as RouteContext;
     return handleRequest(new Request(`http://x/api/tabs?${new URLSearchParams(params)}`), ctx);
   }
+
+  test("links to the worktree and each tab once the worktree has a wt-id", async () => {
+    const id = "codeeditor-/repo/a b.ts";
+    answer = async () => ({ windowId: "w1", answer: answerOf(tab(id, "code-editor")) });
+    const links = async () => {
+      const res = await get({ worktree: root });
+      const { link, tabs } = WorktreeTabsSchema.parse(await res.json());
+      return [link, ...tabs.map((listed) => listed.link)];
+    };
+    expect(await links()).toEqual([undefined, undefined]);
+
+    Bun.spawnSync(["git", "config", "extensions.worktreeConfig", "true"], { cwd: root });
+    const worktreeId = await ensureWorktreeId({ repoPath: root, path: root });
+    expect((await links()).map((link) => parseLoxelLink(link!))).toEqual([
+      { worktreeId, tabId: null },
+      { worktreeId, tabId: id },
+    ]);
+  });
 
   test("asks the caller's window about the worktree, and adds the status of its tabs", async () => {
     const source = { kind: "terminal", panelId: "t1", worktreePath: root } as const;

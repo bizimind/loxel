@@ -30,6 +30,8 @@ describe("POST /api/open terminals and placement", () => {
   let started: StartedTerminal[];
   let window: ActiveWindow | null;
   let queued: QueuedOpen[];
+  /** Another window that has a worktree's tabs. */
+  let holders: Map<string, string>;
   let inboxRoom: number;
   let policy: AgentTerminalPolicy;
   let agentState: AgentTerminalsState;
@@ -40,6 +42,7 @@ describe("POST /api/open terminals and placement", () => {
     sent = [];
     started = [];
     queued = [];
+    holders = new Map();
     inboxRoom = 10;
     window = { windowId: "w1", worktreePath: "/projects/app" };
     policy = "run";
@@ -52,6 +55,7 @@ describe("POST /api/open terminals and placement", () => {
         sent.push({ windowId, msg });
         return true;
       },
+      windowWithTabs: (wtPath) => (window ? (holders.get(wtPath) ?? null) : null),
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: () => undefined,
@@ -393,6 +397,24 @@ describe("POST /api/open terminals and placement", () => {
       type: "open_file",
       data: { filePath: join(root, "file.txt"), placement: { split: "down" }, focus: false },
     });
+  });
+
+  test("without focus, sends an open to the window that has the worktree's tabs", async () => {
+    registerRootAsProject();
+    holders.set(root, "w2");
+    const requests = [
+      { terminal: { cwd: root } },
+      { filePath: join(root, "file.txt") },
+      { url: "https://example.com", wtPath: root },
+    ];
+
+    for (const request of requests) await open({ ...request, windowId: "w1", focus: false });
+    expect(sent.map(({ windowId }) => windowId)).toEqual(["w2", "w2", "w2"]);
+    expect(started[0]?.windowId).toBe("w2");
+
+    sent = [];
+    for (const request of requests) await open({ ...request, windowId: "w1" });
+    expect(sent.map(({ windowId }) => windowId)).toEqual(["w1", "w1", "w1"]);
   });
 
   test("opens a folder without its placement, with a warning", async () => {

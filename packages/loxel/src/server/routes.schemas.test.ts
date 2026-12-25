@@ -143,6 +143,7 @@ describe("POST /api/schemas/sync", () => {
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,
+      windowWithTabs: () => null,
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: () => undefined,

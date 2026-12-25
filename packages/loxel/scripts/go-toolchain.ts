@@ -3,7 +3,7 @@
  * install. go-toolchain.json pins its version and archives by SHA256 (see pinned-download.ts), and
  * it is downloaded into `build/`, so a toolchain bump brings Go's own fixes to every Go server. Which
  * modules a server compiles is its own release's business: `installGoPackage` builds exactly what the
- * release's go.mod requires.
+ * release's go.mod requires, except modules the caller raises.
  */
 
 import { createHash } from "node:crypto";
@@ -60,6 +60,8 @@ export interface GoInstall {
   module: string;
   /** Version of `module`, without the leading `v`. */
   version: string;
+  /** Modules to link at a higher version than the release requires, without the leading `v`. */
+  raise?: Record<string, string>;
   outBinary: string;
   ldflags: string;
 }
@@ -73,14 +75,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * module, so the binary links exactly the module versions the release's own go.mod requires, every
  * one checked against the Go checksum database. The build reads and leaves nothing in the machine's
  * own Go setup: the toolchain and caches stay in `build/`. Skips the build when `outBinary` was
- * built from the same toolchain, version and flags.
+ * built from the same toolchain, versions and flags.
+ *
+ * `go install pkg@version` takes no other versions, so with `raise` it builds from a throwaway module
+ * that requires the release and the raised modules instead.
  */
 export async function installGoPackage(build: GoInstall): Promise<void> {
   const name = path.basename(build.outBinary);
   const target = `${build.pkg}@v${build.version}`;
+  const raised = Object.entries(build.raise ?? {});
   const flags = ["-trimpath", `-ldflags=${build.ldflags}`];
   const source = createHash("sha256")
-    .update(JSON.stringify([GO_VERSION, target, flags, GOFLAGS, CGO_ENABLED]))
+    .update(JSON.stringify([GO_VERSION, target, raised, flags, GOFLAGS, CGO_ENABLED]))
     .digest("hex");
   if (installedFrom(build.outBinary, source)) {
     console.log(`${name} already built at ${build.outBinary}, skipping`);
@@ -132,7 +138,17 @@ export async function installGoPackage(build: GoInstall): Promise<void> {
   };
   try {
     console.log(`Building ${target} with Go ${GO_VERSION}...`);
-    await runGo(["install", ...flags, target], "inherit");
+    if (raised.length > 0) {
+      await runGo(["mod", "init", "loxel.invalid/build"], "inherit");
+      // An old `go` line, which `go get` raises to what the modules need: the runtime defaults
+      // (GODEBUG) follow it, and would otherwise be the toolchain's instead of the release's.
+      await runGo(["mod", "edit", "-go=1.21"], "inherit");
+      const modules = raised.map(([module, version]) => `${module}@v${version}`);
+      await runGo(["get", target, ...modules], "inherit");
+      await runGo(["install", ...flags, build.pkg], "inherit");
+    } else {
+      await runGo(["install", ...flags, target], "inherit");
+    }
     // `go install` names the binary after the package's last path element.
     const built = path.join(workDir, `${path.basename(build.pkg)}${ext}`);
     const info: unknown = JSON.parse(await runGo(["version", "-m", "-json", built], "pipe"));
@@ -146,6 +162,12 @@ export async function installGoPackage(build: GoInstall): Promise<void> {
       !main.Sum.startsWith("h1:")
     ) {
       throw new Error(`${name} does not record ${build.module}@v${build.version} as its module`);
+    }
+    const deps = isRecord(info) && Array.isArray(info.Deps) ? info.Deps.filter(isRecord) : [];
+    for (const [module, version] of raised) {
+      if (!deps.some((dep) => dep.Path === module && dep.Version === `v${version}`)) {
+        throw new Error(`${name} does not link ${module}@v${version}, which its build raises`);
+      }
     }
     renameSync(built, build.outBinary);
   } finally {
