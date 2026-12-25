@@ -47,7 +47,8 @@ export function runTabsCommand(
   return inOrder(() => runNext(worktree, command));
 }
 
-function inOrder<T>(run: () => Promise<T>): Promise<T> {
+/** Run `run` once the tabs commands before it have finished, and hold up those after it. */
+export function inOrder<T>(run: () => Promise<T>): Promise<T> {
   const result = commandChain.then(run);
   commandChain = result.catch(() => {});
   return result;
@@ -263,21 +264,36 @@ function maximize(dv: DockviewApi, ref: string): void {
   holdFocus(focused, keepsFocus);
 }
 
+/**
+ * Take the user to tab `id` of `worktree`, with the keyboard, switching to the worktree if needed.
+ * Resolves to why the tab is not shown, if it isn't: it is `gone`, or the window went `elsewhere`
+ * meanwhile.
+ */
+export async function goToTab(
+  worktree: WorktreeRef,
+  id: string,
+): Promise<"shown" | "gone" | "elsewhere"> {
+  releasePanelFocus();
+  await showWorktree(worktree);
+  const center = await settledCenter(layoutKeyOf(worktree));
+  if (!center) return "elsewhere";
+  await pendingOpensPlaced(worktree);
+  const panel = center.getPanel(id);
+  if (!panel) return "gone";
+  panel.api.setActive();
+  focusActiveCenterPanel();
+  return "shown";
+}
+
 async function focusTab(worktree: WorktreeRef, ref: string): Promise<void> {
   // Before switching worktrees: a tab that is not there must leave the user where they are.
   const { tabs } = await windowTabs(worktree);
   const tab = tabs.find(({ id, group }) => names(ref, id, group));
   if (!tab) throw new Refusal(noTab(ref));
 
-  releasePanelFocus();
-  await showWorktree(worktree);
-  const center = await settledCenter(layoutKeyOf(worktree));
-  if (!center) throw new Refusal("the window went to another worktree meanwhile");
-  await pendingOpensPlaced(worktree);
-  const panel = center.getPanel(tab.id);
-  if (!panel) throw new Refusal(noTab(ref));
-  panel.api.setActive();
-  focusActiveCenterPanel();
+  const result = await goToTab(worktree, tab.id);
+  if (result === "elsewhere") throw new Refusal("the window went to another worktree meanwhile");
+  if (result === "gone") throw new Refusal(noTab(ref));
 }
 
 /** Resolves once the layout that just mounted has created the tabs that waited for it. */

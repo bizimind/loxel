@@ -11,6 +11,7 @@ export function stubElectronAPI(overrides: Partial<ElectronAPI> = {}): ElectronA
     onWebviewKeystroke: () => () => {},
     onWebviewFocused: () => () => {},
     onOpenInNewBrowserTab: () => () => {},
+    onFollowLoxelLink: () => () => {},
     macOSVersion: undefined,
     getZoomFactor: () => 1,
     isFullScreen: () => false,

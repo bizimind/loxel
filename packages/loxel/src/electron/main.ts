@@ -102,6 +102,7 @@ import { requestExternalApp } from "./browser-external-apps";
 import { installBrowserFavicons } from "./browser-favicons";
 import { requestFileAccess } from "./browser-file-access";
 import { installLocalNetworkAccess, localNetworkPermitted } from "./browser-local-network";
+import { handleWebviewLoxelLinks, installLoxelLinks } from "./browser-loxel-links";
 import {
   checkMediaPermission,
   installBrowserMedia,
@@ -772,6 +773,8 @@ app.on("web-contents-created", (_, contents) => {
   trackWebviewFocus(contents);
   trackWebviewExclusiveAccess(contents);
 
+  handleWebviewLoxelLinks(contents);
+
   if (contents.getType() === "webview") {
     // New tabs and windows a browser panel's page opens become browser tabs next to it, and its
     // popups child windows. Each webview gets its own webContents, so mainWindow's handler
@@ -869,6 +872,7 @@ installNativeTheme();
 installBrowserNotifications();
 installBrowserMedia();
 installSiteAccess();
+installLoxelLinks();
 installBrowserControl();
 installPointerLockReports();
 

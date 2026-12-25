@@ -174,6 +174,7 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 ```json
 {
   "worktree": "/Users/me/app/.worktrees/fix-login",
+  "link": "loxel://open/worktree/0f8fad5b-…",
   "windowId": "0b6e8c1e-41a3-4f0c-9d6c-1b0c6b4a2f10",
   "shown": true,
   "maximized": null,
@@ -187,6 +188,7 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
   "tabs": [
     {
       "id": "terminal-5f0c…",
+      "link": "loxel://open/worktree/0f8fad5b-…/tab/terminal-5f0c…",
       "type": "terminal",
       "title": "claude",
       "active": true,
@@ -211,19 +213,20 @@ A group keeps its id until it closes: moving tabs, switching worktrees, reloadin
 
 Tabs are listed group by group, in the order of the tab bar.
 
-| Field      | On                     | Meaning                                                                                                                                                                                                                 |
-| ---------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`       | Every tab              | Identifies the tab in its worktree. It stays the same when you move the tab, switch worktrees or reload. Don't rely on what's in it                                                                                     |
-| `type`     | Every tab              | `terminal`, `browser`, `code-editor`, `markdown-editor`, `drawing`, `media`, `diff` or `database`; new types may appear                                                                                                 |
-| `source`   | Diffs and code editors | What the tab shows. A `diff`: `git` changes, a `patch` from a Markdown file, or two `files` compared. A `code-editor`: a `file`, or `virtual` text that isn't a file, such as a library's source from a language server |
-| `title`    | Every tab              | The title on the tab                                                                                                                                                                                                    |
-| `active`   | Every tab              | `true` for the worktree's active tab                                                                                                                                                                                    |
-| `visible`  | Every tab              | `true` for the tab in front in its group                                                                                                                                                                                |
-| `group`    | Every tab              | The group (split) the tab is in now, as `layout` names it, or `null` for a tab that isn't placed yet (see below)                                                                                                        |
-| `filePath` | Tabs showing a file    | The file's absolute path                                                                                                                                                                                                |
-| `url`      | Browser tabs           | The page's address                                                                                                                                                                                                      |
-| `running`  | Terminals              | Whether the terminal's shell is running. The shell stays open after a command exits, so this isn't the command's status                                                                                                 |
-| `unread`   | Terminals and browsers | Whether the tab has a [notification](/docs/coding-agents#notifications) you haven't seen                                                                                                                                |
+| Field      | On                                 | Meaning                                                                                                                                                                                                                 |
+| ---------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`       | Every tab                          | Identifies the tab in its worktree. It stays the same when you move the tab, switch worktrees or reload. Don't rely on what's in it                                                                                     |
+| `link`     | Every tab, and the worktree itself | Takes you there when you click it in a page in a browser panel (see [Links to your tasks and tabs](/docs/browser#links-to-your-tasks-and-tabs)). Left out when the project's worktree metadata is off                   |
+| `type`     | Every tab                          | `terminal`, `browser`, `code-editor`, `markdown-editor`, `drawing`, `media`, `diff` or `database`; new types may appear                                                                                                 |
+| `source`   | Diffs and code editors             | What the tab shows. A `diff`: `git` changes, a `patch` from a Markdown file, or two `files` compared. A `code-editor`: a `file`, or `virtual` text that isn't a file, such as a library's source from a language server |
+| `title`    | Every tab                          | The title on the tab                                                                                                                                                                                                    |
+| `active`   | Every tab                          | `true` for the worktree's active tab                                                                                                                                                                                    |
+| `visible`  | Every tab                          | `true` for the tab in front in its group                                                                                                                                                                                |
+| `group`    | Every tab                          | The group (split) the tab is in now, as `layout` names it, or `null` for a tab that isn't placed yet (see below)                                                                                                        |
+| `filePath` | Tabs showing a file                | The file's absolute path                                                                                                                                                                                                |
+| `url`      | Browser tabs                       | The page's address                                                                                                                                                                                                      |
+| `running`  | Terminals                          | Whether the terminal's shell is running. The shell stays open after a command exits, so this isn't the command's status                                                                                                 |
+| `unread`   | Terminals and browsers             | Whether the tab has a [notification](/docs/coding-agents#notifications) you haven't seen                                                                                                                                |
 
 The answer comes from a Loxel window, so it is what the window has at that moment. Each window keeps its own tabs for a worktree. The command asks the window of the Loxel terminal it runs in, or, outside Loxel or when that window is closed, the window you are working in, preferring one that shows the worktree. `windowId` says which window answered. In a worktree the window isn't showing, a page keeps the title and address it had when you left.
 
