@@ -218,7 +218,12 @@ export async function savedLayout(
   key: LayoutKey,
   version: number,
 ): Promise<SerializedDockview | null> {
-  return sharedLayoutCache(prefix).get(key) ?? (await fetchLayout(prefix, key, version));
+  const cache = sharedLayoutCache(prefix);
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const fetched = await fetchLayout(prefix, key, version);
+  // Shown or changed while it was being fetched.
+  return cache.get(key) ?? fetched;
 }
 
 /**

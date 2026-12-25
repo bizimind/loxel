@@ -37,6 +37,7 @@ import { renameEditorCacheKey, setEditorContent } from "@/components/editor/Mark
 import { renameDrawingCacheKey } from "@/components/excalidraw-editor/ExcalidrawEditor";
 import { showToast } from "@/components/ui/toast";
 import { getDisplayFilename } from "@/lib/detached-path";
+import { releasePanelFocus } from "@/lib/focus-hold";
 import { frontendLog } from "@/lib/frontend-logger";
 import { filePanelType } from "@/lib/open-file";
 import type { FilePanelType } from "@/lib/open-file";
@@ -519,6 +520,8 @@ export function openBrowserTab(
   url: string,
   { sourcePanelId, activate = false, incognito = false, control }: OpenBrowserTabOptions,
 ): string | undefined {
+  // The page asked for it at the user's click, which the window does not see.
+  if (activate) releasePanelFocus();
   const cApi = getCenterApi();
   if (!cApi) return undefined;
   const source = cApi.getPanel(sourcePanelId);

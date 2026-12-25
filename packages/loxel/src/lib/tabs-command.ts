@@ -27,11 +27,23 @@ import { waitingTab, windowTabs } from "./window-tabs";
 /** The command cannot be done, for a reason to print; anything else thrown is a bug. */
 class Refusal extends Error {}
 
-/** Run `command` on `worktree`'s tabs in this window. */
-export async function runTabsCommand(
+/** The commands so far: each runs once the last has finished. */
+let commandChain: Promise<unknown> = Promise.resolve();
+
+/**
+ * Run `command` on `worktree`'s tabs in this window, after those before it: two that change a saved
+ * layout at once would each save their own copy, and the later one undo the other.
+ */
+export function runTabsCommand(
   worktree: WorktreeRef,
   command: TabsCommand,
 ): Promise<TabsCommandResult> {
+  const result = commandChain.then(() => runNext(worktree, command));
+  commandChain = result.catch(() => {});
+  return result;
+}
+
+async function runNext(worktree: WorktreeRef, command: TabsCommand): Promise<TabsCommandResult> {
   // So that `loxel a.ts && loxel tabs move ...` finds the tab.
   await opensFinished();
   try {
@@ -153,10 +165,13 @@ function groupNamed(dv: DockviewApi, ref: string): DockviewGroupPanel {
   return group;
 }
 
-/** The open waiting for the worktree to be shown whose tab, listed already, will be `ref`. */
-function findWaiting(worktree: WorktreeRef, ref: string): PendingOpen | undefined {
+/**
+ * The opens waiting for the worktree to be shown whose tab will be `id`. There can be several, and
+ * the tab can be open already: a file opened again is listed once.
+ */
+function findWaiting(worktree: WorktreeRef, id: string): PendingOpen[] {
   const { pendingOpens } = getWorktreeUI(worktree).getState();
-  return pendingOpens.find((open) => waitingTab(open).some((tab) => tab.id === ref));
+  return pendingOpens.filter((open) => waitingTab(open).some((tab) => tab.id === id));
 }
 
 const noTab = (ref: string) => `no open tab ${ref} in this worktree`;
@@ -165,7 +180,7 @@ function placedTab(worktree: WorktreeRef, dv: DockviewApi, ref: string): IDockvi
   const panel = findTab(dv, ref);
   if (panel) return panel;
   throw new Refusal(
-    findWaiting(worktree, ref)
+    findWaiting(worktree, ref).length > 0
       ? `${ref} is in no group yet: its tab is created when the worktree is next shown`
       : noTab(ref),
   );
@@ -268,14 +283,17 @@ async function pendingOpensPlaced(worktree: WorktreeRef): Promise<void> {
 
 /** Close each tab that can be; resolves to why the others stay open. */
 async function closeTabs(worktree: WorktreeRef, refs: string[], force: boolean): Promise<string[]> {
+  // First, so that what the terminals run is not asked long before they close.
+  await settledCenter(layoutKeyOf(worktree));
   const busy = force ? () => null : await busyTerminal(worktree);
-  return change(worktree, (dv) =>
-    // Once each: a tab named twice would be reported missing the second time.
-    [...new Set(refs)].flatMap((ref) => {
+  return change(worktree, (dv) => {
+    // Once each: a tab named twice, in either form, would be reported missing the second time.
+    const byTab = new Map(refs.map((ref) => [findTab(dv, ref)?.id ?? ref, ref]));
+    return [...byTab.values()].flatMap((ref) => {
       const problem = closeTab(worktree, dv, ref, busy);
       return problem === null ? [] : [problem];
-    }),
-  );
+    });
+  });
 }
 
 type BusyCheck = (terminalId: string) => string | null;
@@ -309,20 +327,24 @@ function closeTab(
   const reason = typeof terminalId === "string" ? busy(terminalId) : null;
   if (reason) return `${ref} stays open: ${reason}`;
   closeTabOf(layoutKeyOf(worktree), panel);
+  // Or the tab would come back with the worktree.
+  for (const open of findWaiting(worktree, panel.id)) cancelPendingOpen(worktree, open);
   return null;
 }
 
 /** Close a tab before it is created: give up its open, and end what already runs for it. */
 function closeWaiting(worktree: WorktreeRef, ref: string, busy: BusyCheck): string | null {
-  const open = findWaiting(worktree, ref);
-  if (!open) return noTab(ref);
-  if (open.kind === "terminal") {
-    const { terminalId } = open.terminal;
-    const reason = busy(terminalId);
-    if (reason) return `${ref} stays open: ${reason}`;
-    endTerminal(worktree.server, terminalId);
+  const opens = findWaiting(worktree, ref);
+  if (opens.length === 0) return noTab(ref);
+  for (const open of opens) {
+    if (open.kind === "terminal") {
+      const { terminalId } = open.terminal;
+      const reason = busy(terminalId);
+      if (reason) return `${ref} stays open: ${reason}`;
+      endTerminal(worktree.server, terminalId);
+    }
+    if (open.kind === "url") closeBrowserPage(ref);
+    cancelPendingOpen(worktree, open);
   }
-  if (open.kind === "url") closeBrowserPage(ref);
-  cancelPendingOpen(worktree, open);
   return null;
 }

@@ -34,7 +34,9 @@ const { createDockview } = await import("dockview-react");
 const { releaseClosedPanels } = await import("@/components/dockview/closed-panels");
 const { layoutSnapshot } = await import("@/components/dockview/layout-snapshot");
 const { replaceSavedLayout } = await import("@/components/dockview/PersistedLayout");
-const { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } = await import("@/lib/layout-key-schema");
+const { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION, layoutSessionKey } =
+  await import("@/lib/layout-key-schema");
+const { WINDOW_ID } = await import("@/lib/window-id");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 const { takeLastClosedTab } = await import("@/store/closed-tabs");
 const { fileEditorKey, useEditorStateStore } = await import("@/store/editor-state");
@@ -228,6 +230,28 @@ describe("a worktree that is not shown", () => {
     expect(isPanelFocusHeld()).toBe(false);
   });
 
+  test("keeps the changes of commands that overlap", async () => {
+    // Never shown in this window, so each command reads its layout from the server.
+    const FETCHED = localRef("/repo/fetched");
+    const hidden = layoutOf(document.createElement("div"));
+    const key = layoutSessionKey(WINDOW_ID, CENTER_LAYOUT_SCOPE, FETCHED.path);
+    const data = layoutSnapshot(hidden);
+    stored.set(key, JSON.stringify({ version: CENTER_LAYOUT_VERSION, data }));
+    hidden.dispose();
+    const options = { worktree: FETCHED, force: true };
+    expect(
+      await Promise.all([close(["terminal-t1"], options), close([file("a")], options)]),
+    ).toEqual([[], []]);
+    expect(await tabsOf(FETCHED)).toEqual(["b c*", "t2*"]);
+  });
+
+  test("a closed tab does not come back from opens of its file still waiting", async () => {
+    const { queueOpen } = getWorktreeUI(HIDDEN).getState();
+    for (const path of ["/a", "/new", "/new"]) queueOpen({ kind: "file", path });
+    expect(await close([file("a"), file("new")], { worktree: HIDDEN })).toEqual([]);
+    expect(getWorktreeUI(HIDDEN).getState().pendingOpens).toEqual([]);
+  });
+
   test("has no maximized group", async () => {
     const [failure] = await run({ action: "maximize", target: left() }, HIDDEN);
     expect(failure).toContain("only the worktree the window shows");
@@ -282,6 +306,17 @@ describe("in the shown worktree", () => {
     await run({ action: "move", tab: "terminal-t2", target: { group: left() } });
     expect(dv.activePanel?.id).toBe("terminal-t2");
     expect(focusedId()).toBe("in-terminal-t2");
+  });
+
+  test("typing where the keyboard is ends the hold on it", async () => {
+    await close([file("a")]);
+    expect(isPanelFocusHeld()).toBe(true);
+    window.dispatchEvent(new Event("keydown"));
+    expect(isPanelFocusHeld()).toBe(false);
+  });
+
+  test("a tab named in both forms closes once", async () => {
+    expect(await close([file("a"), `${left()}/${file("a")}`])).toEqual([]);
   });
 
   test("no tab gets the keyboard in place of the one that closed", async () => {
