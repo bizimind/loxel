@@ -14,7 +14,7 @@ Kotlin source (`.kt`) and script (`.kts`) files get highlighting and 4-space ind
 
 ## Format on save
 
-Saving a Kotlin file formats it with [ktfmt](https://github.com/facebook/ktfmt) or [ktlint](https://pinterest.github.io/ktlint/), whichever the project uses. See [Formatter auto-detection](/docs/editor#formatter-auto-detection) for when formatting runs.
+Saving a Kotlin file formats it with [ktfmt](https://github.com/facebook/ktfmt) or [ktlint](https://ktlint.github.io/ktlint/), whichever the project uses. See [Formatter auto-detection](/docs/editor#formatter-auto-detection) for when formatting runs.
 
 Loxel looks in the file's folder and up to the root of the worktree, so each project in a monorepo can use its own formatter. It reads these files and never runs your build:
 
