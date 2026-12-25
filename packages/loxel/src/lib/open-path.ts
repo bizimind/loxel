@@ -13,7 +13,6 @@ import type {
   OpenTerminalPanel,
 } from "@/api/ws-protocol";
 import { showToast } from "@/components/ui/toast";
-import type { LoxelLink } from "@/loxel-link";
 import { queryKeys } from "@/queries/query-keys";
 import { getQueryScope } from "@/queries/use-scope";
 import { queryClient } from "@/query-client";
@@ -27,17 +26,12 @@ import {
   useProjectStore,
   whenProjectsLoaded,
 } from "@/store/projects";
-import {
-  getCenterApi,
-  getCenterApiLayoutKey,
-  showPanel,
-  showPanelAfterLayoutRestore,
-} from "@/store/tools-bar";
+import { getCenterApiLayoutKey, showPanel, showPanelAfterLayoutRestore } from "@/store/tools-bar";
 import type { PendingOpen } from "@/store/worktree-ui";
 import { getCurrentWorktreeUI, getWorktreeUI } from "@/store/worktree-ui";
 import { deriveOwningWorktree, useWorktreeStore } from "@/store/worktrees";
 
-import { holdPanelFocus, releasePanelFocus } from "./focus-hold";
+import { releasePanelFocus } from "./focus-hold";
 import { frontendLog } from "./frontend-logger";
 import { dispatchLoxelEvent } from "./loxel-events";
 import type { FileLocation } from "./open-file";
@@ -61,6 +55,11 @@ function inOrder<T>(open: () => Promise<T>): Promise<T | undefined> {
   });
   openChain = run.then(() => {});
   return run;
+}
+
+/** Resolves once the opens sent from outside the window so far have finished. */
+export function opensFinished(): Promise<void> {
+  return openChain;
 }
 
 /**
@@ -282,51 +281,6 @@ export function openUrl(
 }
 
 /**
- * Show what a link names (`loxel-link.ts`): its worktree, switching to it if needed, and its tab
- * there. Nothing is opened, and neither is given the keyboard. A worktree the window's server has
- * none of leaves the window where it is; a tab that is gone leaves it on the worktree. Both say so.
- */
-export function showLinked({ worktreeId, tabId }: LoxelLink): Promise<void> {
-  return inOrder(async () => {
-    await whenProjectsLoaded();
-    const server = localServerId();
-    const { path } = await api.findWorktree(server, worktreeId);
-    if (path === null) {
-      showToast("That link's worktree isn't in Loxel. It may have been removed.", "info");
-      return;
-    }
-    await refreshIfUnlisted(server, path);
-    const target = worktreeRef(server, path);
-    const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
-    const fromHere = sameOptionalWorktreeRef(target, activeWorktree);
-    // Before the switch: the panel its layout restores as active takes focus as it mounts.
-    if (!fromHere) holdPanelFocus();
-    if (tabId !== null) await openInWorktree(target, { kind: "tab", tabId, fromHere });
-    else if (!fromHere) await switchWorktree(target);
-  });
-}
-
-/**
- * Bring an open tab to the front of its group without giving it the keyboard. When the link to it
- * was followed in this layout and the active tab stays in sight, that one stays active, so a page
- * listing the tabs beside it keeps the user's focus.
- */
-function showTab(tabId: string, fromHere: boolean): void {
-  const center = getCenterApi();
-  const panel = center?.getPanel(tabId);
-  if (!center || !panel) {
-    showToast("That link's tab is no longer open.", "info");
-    return;
-  }
-  const previous = center.activePanel;
-  if (fromHere && previous === panel) return;
-  const staysInSight = fromHere && previous !== undefined && previous.group !== panel.group;
-  if (!staysInSight) holdPanelFocus();
-  panel.api.setActive();
-  if (staysInSight) previous.api.setActive();
-}
-
-/**
  * Make sure a worktree the server named is in the store: one created moments ago (`wt add` from a
  * shell) may not be listed yet, so its project's worktrees are refreshed. The server vouched for
  * the worktree, so a failed refresh does not stop the open.
@@ -342,6 +296,20 @@ async function refreshIfUnlisted(server: ServerId, worktreePath: string): Promis
       project: project.path,
     });
   });
+}
+
+/** Switch the window to a worktree a server named, if it shows another. */
+export async function showWorktree(target: WorktreeRef): Promise<void> {
+  await whenProjectsLoaded();
+  await refreshIfUnlisted(target.server, target.path);
+  const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
+  if (!sameOptionalWorktreeRef(target, activeWorktree)) await switchWorktree(target);
+}
+
+/** Give up an open waiting for its worktree to be shown, in this window and the open inbox. */
+export function cancelPendingOpen(target: WorktreeRef, open: PendingOpen): void {
+  getWorktreeUI(target).getState().dropPendingOpen(open);
+  if (open.inboxId) inboxOpenDone(open.inboxId);
 }
 
 /**
@@ -361,8 +329,9 @@ async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Pr
       incognito: open.incognito === true,
     });
   }
-  // Opened for the user to type in, whatever a link showed before.
-  if (open.kind !== "tab" && takesUserThere(open)) releasePanelFocus();
+  const focus = (open.kind === "terminal" ? open.terminal.focus : open.focus) !== false;
+  // Opened for the user to type in, whatever was shown without focus before.
+  if (focus) releasePanelFocus();
   const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
   const isActive = sameOptionalWorktreeRef(target, activeWorktree);
   const ui = getWorktreeUI(target).getState();
@@ -375,43 +344,12 @@ async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Pr
   ui.queueOpen(
     open.kind === "url" ? { ...open, panelId: open.control?.panelId ?? newBrowserPanelId() } : open,
   );
-  if (takesUserThere(open) && target !== null && !isActive) await switchWorktree(target);
-  if (open.kind === "tab") dropOnceLeft(target, open);
+  if (focus && target !== null && !isActive) await switchWorktree(target);
   return true;
 }
 
 /**
- * Drop a tab queued to be shown if the user leaves its worktree first: a link they clicked a while
- * ago must not change the tab they find when they come back.
- */
-function dropOnceLeft(target: WorktreeRef | null, open: PendingOpen): void {
-  const stop = useWorktreeStore.subscribe(({ activeWorktree }) => {
-    if (sameOptionalWorktreeRef(target, activeWorktree)) return;
-    stop();
-    getWorktreeUI(target).getState().dropPendingOpen(open);
-  });
-}
-
-/** Whether an open switches to its worktree, rather than wait for the user to go there. */
-function takesUserThere(open: PendingOpen): boolean {
-  switch (open.kind) {
-    case "tab":
-      return true;
-    case "terminal":
-      return open.terminal.focus !== false;
-    case "file":
-    case "url":
-      return open.focus !== false;
-    default: {
-      const _exhaustive: never = open;
-      throw new Error(`Unknown pending open: ${String(_exhaustive)}`);
-    }
-  }
-}
-
-/**
- * Create the panel a {@link PendingOpen} describes in the mounted center layout, or show the open
- * tab it names. Creation goes
+ * Create the panel a {@link PendingOpen} describes in the mounted center layout. Creation goes
  * through the typed window events, like every other panel, so this module does not depend on the
  * panel creators. The open inbox request it came from, if any, is done with; one another window
  * placed meanwhile is not placed again.
@@ -439,9 +377,6 @@ export function dispatchPendingOpen(open: PendingOpen): void {
     }
     case "terminal":
       dispatchLoxelEvent("loxel-create-terminal", open.terminal);
-      break;
-    case "tab":
-      showTab(open.tabId, open.fromHere);
       break;
     default: {
       const _exhaustive: never = open;

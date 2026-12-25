@@ -62,6 +62,11 @@ import type {
 import type { RepoTrustDecision, RepoTrustListResponse } from "@/api/repo-trust-model";
 import type { RunningTerminals } from "@/api/running-terminals-model";
 import type { SearchMatch } from "@/api/search-model";
+import {
+  type TabsCommand,
+  TabsCommandBodySchema,
+  type TabsCommandResult,
+} from "@/api/tabs-command-model";
 import type { WindowTabs, WorktreeTabs } from "@/api/tabs-model";
 import type {
   NestedRemoval,
@@ -254,6 +259,12 @@ export interface RouteContext {
     wtPath: string,
     windowId: string | null,
   ) => Promise<{ windowId: string; answer: WindowTabs } | null>;
+  /** Have the window `askWindowTabs` would ask change its tabs in `wtPath`; answers like it. */
+  runTabsCommand: (
+    wtPath: string,
+    windowId: string | null,
+    command: TabsCommand,
+  ) => Promise<TabsCommandResult | null>;
   /**
    * Keep an open for the next window to connect, in the open inbox: `worktreePath` is where it
    * opens (null for Home, undefined for what the window shows). A window that connected since the
@@ -3616,6 +3627,22 @@ async function handleListTabs(req: Request, ctx: RouteContext): Promise<Response
   return json(reply);
 }
 
+// POST /api/tabs — `loxel tabs move|focus|close` and `loxel group`: have a window change the tabs it
+// has in the worktree holding a path. What the window refused is in a 200's `failures`.
+async function handleTabsCommand(req: Request, ctx: RouteContext): Promise<Response> {
+  const body = TabsCommandBodySchema.safeParse(await req.json().catch(() => null));
+  if (!body.success) return error(`Invalid tabs command: ${body.error.issues[0]?.message}`, 400);
+  const { worktree: path, windowId = null, command } = body.data;
+  const worktree = await namedWorktree(ctx, path);
+  if (!worktree) return error("No project found for worktree", 404);
+  try {
+    const result = await ctx.runTabsCommand(worktree, windowId, command);
+    return result ? json(result) : error(NO_WINDOW, 503);
+  } catch (err) {
+    return error(err instanceof Error ? err.message : String(err), 504);
+  }
+}
+
 // POST /api/browser-control — `loxel --browser-use`: hand one window a page to open (`url`) or an open
 // tab to find (`tab`) and ask the user about. Never kept in the open inbox: it needs an answer now.
 async function handleBrowserControlRequest(req: Request, ctx: RouteContext): Promise<Response> {
@@ -4135,6 +4162,7 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/schemas/consent": handleSchemaConsent,
     "/api/schemas/never-fetch": handleSchemaNeverFetch,
     "/api/open": handleOpen,
+    "/api/tabs": handleTabsCommand,
     "/api/browser-control": handleBrowserControlRequest,
     "/api/browser-control/answer": handleBrowserControlAnswer,
     "/api/agent-terminals/answer": handleAgentTerminalAnswer,

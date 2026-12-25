@@ -21,6 +21,12 @@ export function isPanelFocusHeld(): boolean {
 /** Take focus from wherever it is, and keep panels from taking it until the user acts. */
 export function holdPanelFocus(): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  hold();
+  // Left by a hold on an element: typing ends that one, but must never end this one.
+  window.removeEventListener("keydown", releasePanelFocus, { capture: true });
+}
+
+function hold(): void {
   if (stopWaiting) return;
   // A control pressed with the keyboard sends only a click.
   for (const type of RELEASING) window.addEventListener(type, releasePanelFocus, { capture: true });
@@ -30,7 +36,18 @@ export function holdPanelFocus(): void {
       window.removeEventListener(type, releasePanelFocus, { capture: true });
     }
     offWebviewFocus();
+    window.removeEventListener("keydown", releasePanelFocus, { capture: true });
   };
+}
+
+/**
+ * Keep panels from taking focus from `element`, which gets it back if it lost it, until the user
+ * acts, by typing there too.
+ */
+export function holdFocusOn(element: HTMLElement): void {
+  hold();
+  if (document.activeElement !== element) element.focus({ preventScroll: true });
+  window.addEventListener("keydown", releasePanelFocus, { capture: true, once: true });
 }
 
 /** The user acted: panels take focus again as they are activated. */

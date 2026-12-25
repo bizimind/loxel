@@ -36,6 +36,12 @@ loxel --browser-use [--worktree <path>] [--focus | --no-focus] --tab <tab>
 loxel browser-use <page> <command> [args...]
 loxel terminal [--cwd <dir>] [--title <name>] [open flags] [--] [command...]
 loxel tabs --json [--worktree <path>]
+loxel tabs move <tab> (--group <group> [--first] | --before <tab> | --after <tab>) [--worktree <path>]
+loxel tabs focus <tab> [--worktree <path>]
+loxel tabs close <tab>... [--worktree <path>]
+loxel group merge <group> --into <group> [--worktree <path>]
+loxel group maximize <tab | group> [--worktree <path>]
+loxel group restore [--worktree <path>]
 loxel --version
 
 open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree <path>] [--focus | --no-focus]
@@ -58,6 +64,8 @@ open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree
 | `loxel --browser-use http://localhost:5173` | Ask to control a new tab and print its page id            |
 | `loxel browser-use "$page" snapshot`        | Show the elements of a page you control                   |
 | `loxel tabs --json`                         | List the tabs open in the current worktree                |
+| `loxel tabs close "$tab"`                   | Close a tab by its id (see below)                         |
+| `loxel group maximize "$group"`             | Fill the editor area with one group (see below)           |
 
 ---
 
@@ -173,8 +181,8 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
   "layout": {
     "arrange": "left-to-right",
     "children": [
-      { "group": "g1" },
-      { "arrange": "top-to-bottom", "children": [{ "group": "g2" }, { "group": "g3" }] }
+      { "group": "g7f3a" },
+      { "arrange": "top-to-bottom", "children": [{ "group": "g04c9" }, { "group": "gb21e" }] }
     ]
   },
   "tabs": [
@@ -185,7 +193,7 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
       "title": "claude",
       "active": true,
       "visible": true,
-      "group": "g3",
+      "group": "gb21e",
       "running": true,
       "unread": false
     }
@@ -195,9 +203,9 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 
 ### How the tabs are arranged
 
-`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g1` is on the left, with `g2` over `g3` to its right. It is `null` when there are no groups. Floating groups are listed in `floating` instead, when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
+`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g7f3a` is on the left, with `g04c9` over `gb21e` to its right. It is `null` when there are no groups. Floating groups are listed in `floating` instead, when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
 
-Group ids say where tabs are now. Read them again before you use them rather than storing them: a closed group's id can come back as another group's.
+A group keeps its id until it closes: moving tabs, switching worktrees, reloading and restarting Loxel don't change it. Ids are unique within a worktree's layout, not across worktrees.
 
 `shown` is `true` while the window shows this worktree. `maximized` is the group filling the editor area while it is [maximized](/docs/panel-layout#center), or `null`; the other groups are hidden behind it.
 
@@ -225,6 +233,37 @@ The answer comes from a Loxel window, so it is what the window has at that momen
 What `loxel` opened in the background in a worktree you aren't looking at gets its tab when you next go there. Until then it is listed last, with `"group": null`. Incognito tabs are never listed.
 
 `loxel tabs` never launches Loxel or opens a window: if Loxel isn't running, or no window is open, the command fails. Since `tabs` is a subcommand, open a file or folder of that name as `loxel ./tabs`.
+
+---
+
+## Moving, focusing and closing tabs
+
+These commands change the tabs that `loxel tabs --json` lists, so you can tell an agent to tidy up your tabs. They name tabs and groups by the `id` and `group` in that list, and act on the same window and worktree, with the same `--worktree <path>`.
+
+| Command                                    | What it does                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `loxel tabs move <tab> --group <group>`    | Moves the tab to the end of a group, or to its start with `--first`                               |
+| `loxel tabs move <tab> --before <tab>`     | Moves the tab right before another tab, in that tab's group. `--after <tab>` moves it right after |
+| `loxel tabs focus <tab>`                   | Shows the tab and gives it the keyboard, switching the window to its worktree if needed           |
+| `loxel tabs close <tab>...`                | Closes one or more tabs, once you agree                                                           |
+| `loxel group merge <group> --into <group>` | Moves all of a group's tabs to the end of another group                                           |
+| `loxel group maximize <tab \| group>`      | [Maximizes](/docs/panel-layout#center) a group, bringing the tab to its front if you name one     |
+| `loxel group restore`                      | Brings back the groups behind a maximized one                                                     |
+
+```sh
+# Close every diff in this worktree
+loxel tabs --json | jq -r '.tabs[] | select(.type == "diff") | .id' | xargs loxel tabs close
+```
+
+Apart from `close`, they print nothing when they succeed. An unknown tab or group, or anything else Loxel can't do, is an error and exits with status 1.
+
+**Closing asks you first.** A dialog in Loxel lists the tabs, and nothing closes until you click **Close**. If any has unsaved changes, you choose **Save and Close**, **Discard and Close** or **Cancel** instead. Closing a terminal ends anything running in it. The command doesn't wait for you: it prints that Loxel is asking you, and exits with status 3. A closed tab can be reopened like any other.
+
+**Only `focus` takes you somewhere.** The other commands never switch your worktree, and leave the tab you are on active with your cursor in it. If a command closes that tab or hides it behind a maximized group, no other tab gets the keyboard until you click, so nothing you type ends up in the wrong terminal. Run outside a Loxel terminal, `focus` also brings Loxel to the front.
+
+**Worktrees you aren't looking at.** You can move, merge and close tabs there, and you see the result when you go there. Only the worktree on screen can have a maximized group, so `maximize` fails for another one. A tab that `loxel` opened there in the background can be focused or closed, but not moved, until you have been there.
+
+You can also name a tab as `<group>/<id>`, which finds it only while it is in that group. Since `group` is a subcommand, open a file or folder of that name as `loxel ./group`.
 
 ---
 

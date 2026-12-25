@@ -1,8 +1,8 @@
 import type { DockviewApi } from "dockview-react";
-
-import "dockview-react/dist/styles/dockview.css";
 import { useEffect, useRef } from "react";
 
+import "dockview-react/dist/styles/dockview.css";
+import { CloseTabsDialogHost } from "@/components/dockview/close-tabs-dialog";
 import { useLoxelLinks } from "@/lib/loxel-link-navigation";
 
 import { BrowserPagePool } from "./components/browser/BrowserPagePool";
@@ -139,6 +139,7 @@ export default function App() {
       <SchemaConsentPrompt />
       <AgentTerminalPrompt />
       <ConfirmDialogHost />
+      <CloseTabsDialogHost />
       <QuitQuestionHost />
     </div>
   );

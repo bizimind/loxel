@@ -44,6 +44,7 @@ const SENT_AFTER_RECONNECT: Record<WsClientMessage["type"], boolean> = {
   window_focused: false,
   inbox_open_done: true,
   tabs_answer: false,
+  tabs_command_answer: false,
   notification_dismiss: true,
   notification_dismiss_panel: true,
   notifications_clear: true,

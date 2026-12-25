@@ -60,6 +60,7 @@ describe("detached file project destinations", () => {
       listTerminals: async () => ({ terminals: [] }),
       notifications: () => [],
       askWindowTabs: async () => null,
+      runTabsCommand: async () => null,
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,

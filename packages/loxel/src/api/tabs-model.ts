@@ -42,8 +42,9 @@ export const WorktreeTabSchema = z.object({
   /** The tab in front in its group. The user sees it if its group is on screen. */
   visible: z.boolean(),
   /**
-   * The group (split) the tab is in now, as `layout` names it, shared by the tabs of one group; null
-   * for a tab opened in the background that the window creates when it next shows the worktree.
+   * The group (split) the tab is in now, as `layout` names it, shared by the tabs of one group. A
+   * group keeps its id until it closes. Null for a tab opened in the background that the window
+   * creates when it next shows the worktree.
    */
   group: z.string().nullable(),
   /** The file a tab shows. */
