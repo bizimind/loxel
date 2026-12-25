@@ -426,7 +426,7 @@ function bridgeConnection({ server: connectionServer, ws }: ServerConnection): (
         if (message.type === "refs_changed") {
           queryClient.invalidateQueries({ queryKey: queryKeys.branches(project) });
         }
-        // A commit or reset moves what uncommitted/staged diffs compare against. Commit and
+        // A commit or reset moves what uncommitted diffs compare against. Commit and
         // range diffs are keyed by SHA; an amend or rebase yields new SHAs, hence new keys.
         queryClient.invalidateQueries({
           predicate: (query) => isWorkingTreeDiffKey(query.queryKey, project),

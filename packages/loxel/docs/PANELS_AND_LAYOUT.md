@@ -123,7 +123,7 @@ Spatial navigation, focus targets and find are covered in [KEYBINDINGS.md](KEYBI
 
 ## Tools bars and zone state
 
-Per-worktree zone state is [worktree-tools-bar.ts](../src/store/worktree-tools-bar.ts), a [`createWorktreeStore`](../src/store/worktree-store.ts) instance: `left/bottom/rightEntries` (icon order per zone), `activeLeft/Bottom/RightPanel` (`null` = zone collapsed), `terminals` (PTY bookkeeping) and `sidebarSizes`. It is in memory only; see persistence below.
+Per-worktree zone state is [worktree-tools-bar.ts](../src/store/worktree-tools-bar.ts), a [`createWorktreeStore`](../src/store/worktree-store.ts) instance: `left/bottom/rightEntries` (icon order per zone), `activeLeft/Bottom/RightPanel` (`null` = zone collapsed) and `sidebarSizes`. It is in memory only; see persistence below.
 
 Operations are in [tools-bar.ts](../src/store/tools-bar.ts): `togglePanel` (flip the zone's active panel, clear its badge, expand/collapse the zone), `showPanel`, `showPanelAfterLayoutRestore` (queue until the next outer restore), `movePanel` (entries only, after dockview already moved it), `movePanelToZone` (entries and dockview; re-adds the panel next to `centerHost` when the target zone has no group) and `activateEditorArea` (makes `centerHost` the active group, for content laid over the layout from outside it, whose clicks dockview never sees). UI callers use `toggleSidebarPanel` in [focus-navigation.ts](../src/lib/focus-navigation.ts), which also moves focus.
 
