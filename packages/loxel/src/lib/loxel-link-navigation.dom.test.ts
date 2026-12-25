@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { DockviewApi } from "dockview-react";
 
 import { localRef } from "@/api/local-server";
-import type { WorktreeRef } from "@/api/worktree-ref";
+import { type WorktreeRef, formatWorktreeRef } from "@/api/worktree-ref";
 
 // The editors' module-level caches pull in Milkdown and Excalidraw.
 mock.module("@/components/editor/MarkdownEditor", () => ({
@@ -19,10 +19,15 @@ const HERE = localRef("/repo/here");
 const THERE = localRef("/repo/there");
 /** The worktree `ID` names. */
 let linked: WorktreeRef;
+/** How often the server was asked for one. */
+let lookups = 0;
 const actualClient = await import("@/api/client");
 mock.module("@/api/client", () => ({
   ...actualClient,
-  findWorktree: async (_server: string, id: string) => ({ path: id === ID ? linked.path : null }),
+  findWorktree: async (_server: string, id: string) => {
+    lookups++;
+    return { path: id === ID ? linked.path : null };
+  },
 }));
 const actualProjects = await import("@/store/projects");
 mock.module("@/store/projects", () => ({ ...actualProjects, whenProjectsLoaded: async () => {} }));
@@ -33,12 +38,13 @@ mock.module("@/components/ui/toast", () => ({
   showToast: (message: string) => void toasts.push(message),
 }));
 
+const { useProjectStore } = actualProjects;
 const { createDockview } = await import("dockview-react");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 const { setCenterApi } = await import("@/store/tools-bar");
 const { getWorktreeUI } = await import("@/store/worktree-ui");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
-const { isPanelFocusHeld, releasePanelFocus } = await import("./focus-hold");
+const { holdPanelFocus, isPanelFocusHeld, releasePanelFocus } = await import("./focus-hold");
 const { showLinked } = await import("./loxel-link-navigation");
 
 let layouts: DockviewApi[] = [];
@@ -102,23 +108,39 @@ afterEach(() => {
 });
 
 describe("a link to another worktree", () => {
-  test("shows the worktree without giving it the keyboard", async () => {
+  test("shows the worktree", async () => {
     await showLinked({ worktreeId: ID, tabId: null });
     expect(activeWorktree()).toEqual(THERE);
-    expect(isPanelFocusHeld()).toBe(true);
   });
 
-  test("shows its tab once the layout is on screen, without the keyboard", async () => {
+  test("asks the server only for a worktree the window doesn't list", async () => {
+    lookups = 0;
+    await showLinked({ worktreeId: ID, tabId: null });
+    expect(lookups).toBe(1);
+
+    const project = localRef("/repo");
+    useProjectStore.setState({ projects: [project] as never });
+    const worktrees = [{ path: THERE.path, wtId: ID }];
+    useWorktreeStore.setState({
+      byProject: { [formatWorktreeRef(project)]: { worktrees } } as never,
+    });
+    try {
+      show(HERE);
+      await showLinked({ worktreeId: ID, tabId: null });
+      expect(activeWorktree()).toEqual(THERE);
+      expect(lookups).toBe(1);
+    } finally {
+      useProjectStore.setState({ projects: [] });
+      useWorktreeStore.setState({ byProject: {} });
+    }
+  });
+
+  test("shows its tab once the layout is on screen, with the keyboard", async () => {
+    holdPanelFocus();
     await showLinked({ worktreeId: ID, tabId: "terminal-1" });
     expect(there.activePanel?.id).toBe("terminal-1");
-    expect(isPanelFocusHeld()).toBe(true);
+    expect(isPanelFocusHeld()).toBe(false);
     expect(toasts).toEqual([]);
-  });
-
-  test("doesn't give the tab the keyboard after a click while the layout mounts", async () => {
-    beforeMount = () => window.dispatchEvent(new Event("pointerdown"));
-    await showLinked({ worktreeId: ID, tabId: "terminal-1" });
-    expect(isPanelFocusHeld()).toBe(true);
   });
 
   test("changes no tab when the user goes elsewhere meanwhile", async () => {
@@ -138,26 +160,12 @@ describe("a link to another worktree", () => {
   test("that isn't in Loxel leaves the window where it is, with a notice", async () => {
     await showLinked({ worktreeId: "00000000-0000-0000-0000-000000000000", tabId: "terminal-1" });
     expect(activeWorktree()).toEqual(HERE);
-    expect(isPanelFocusHeld()).toBe(false);
     expect(toasts).toEqual(["That link's worktree isn't in Loxel. It may have been removed."]);
   });
 });
 
-describe("a link to a tab of the worktree on screen", () => {
-  beforeEach(() => {
-    linked = HERE;
-  });
-
-  test("leaves the page with the link active when the tab is beside it", async () => {
-    await showLinked({ worktreeId: ID, tabId: "terminal-beside" });
-    expect(here().getPanel("terminal-beside")!.group.activePanel?.id).toBe("terminal-beside");
-    expect(here().activePanel?.id).toBe("browser-list");
-    expect(isPanelFocusHeld()).toBe(false);
-  });
-
-  test("holds the keyboard when the tab covers the page", async () => {
-    await showLinked({ worktreeId: ID, tabId: "terminal-over" });
-    expect(here().activePanel?.id).toBe("terminal-over");
-    expect(isPanelFocusHeld()).toBe(true);
-  });
+test("a link to a tab beside the page with the link goes to that tab", async () => {
+  linked = HERE;
+  await showLinked({ worktreeId: ID, tabId: "terminal-beside" });
+  expect(here().activePanel?.id).toBe("terminal-beside");
 });

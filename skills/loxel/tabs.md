@@ -83,4 +83,4 @@ loxel tabs --json --worktree ../fix-login | jq -r '.link, (.tabs[] | "\(.title)\
 - Use plain links, not scripts: `window.open` never follows them, and `location.href` doesn't in some embedded pages.
 - The first click asks the user to allow the page's site, by origin, so serve the page from a fixed port.
 - A link shows only what is open. If the tab was closed, the user lands in its worktree with a notice, so list the tabs again when you refresh the page. The page can't tell whether a link worked.
-- What a link shows doesn't get keyboard focus, and a link works only when the user clicks it: it can't start or type anything.
+- A link works only when the user clicks it, and focuses the tab as if they had picked it. It can't start or type anything.

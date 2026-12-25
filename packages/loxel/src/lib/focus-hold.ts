@@ -1,6 +1,6 @@
 /**
- * Showing a panel without giving it the keyboard, when it isn't the user who chose it: a link in a
- * browser page can bring an agent's terminal to the front while the user types.
+ * Showing a panel without giving it the keyboard, when it isn't the user who chose it: a command an
+ * agent runs (`loxel tabs close`) can bring another terminal to the front while the user types.
  *
  * A panel takes focus whenever it is the active one, on mount included, which is some time after
  * the layout with it was asked for. While focus is held no panel does, and what the user types goes
@@ -22,8 +22,6 @@ export function isPanelFocusHeld(): boolean {
 export function holdPanelFocus(): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   hold();
-  // Left by a hold on an element: typing ends that one, but must never end this one.
-  window.removeEventListener("keydown", releasePanelFocus, { capture: true });
 }
 
 function hold(): void {

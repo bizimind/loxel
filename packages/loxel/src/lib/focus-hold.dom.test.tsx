@@ -6,7 +6,7 @@ import type { DockviewPanelApi } from "dockview-react";
 import { usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { stubElectronAPI } from "@/test/electron-api-stub";
 
-import { holdFocusOn, holdPanelFocus, isPanelFocusHeld, releasePanelFocus } from "./focus-hold";
+import { holdPanelFocus, isPanelFocusHeld, releasePanelFocus } from "./focus-hold";
 
 /** An active panel's API; `activate` fires the event of activating it. */
 function activePanel() {
@@ -75,20 +75,6 @@ describe("held focus", () => {
     const { container } = render(<button />);
     holdPanelFocus();
     container.querySelector("button")!.click();
-    expect(isPanelFocusHeld()).toBe(false);
-  });
-
-  test("typing doesn't end it, even after a hold on an element that typing ends", () => {
-    const { container } = render(<input />);
-    const input = container.querySelector("input")!;
-    holdFocusOn(input);
-    holdPanelFocus();
-    window.dispatchEvent(new Event("keydown"));
-    expect(isPanelFocusHeld()).toBe(true);
-
-    releasePanelFocus();
-    holdFocusOn(input);
-    window.dispatchEvent(new Event("keydown"));
     expect(isPanelFocusHeld()).toBe(false);
   });
 

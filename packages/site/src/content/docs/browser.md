@@ -170,7 +170,6 @@ The first time you click such a link, a bar names the site and asks whether it m
 
 - A link only shows what is already open. It never opens, runs or types anything.
 - It works only when you click it or press a key in the page, in the window you clicked in.
-- Your keyboard stays out of what it shows: click the terminal or editor before you type in it.
 - If the tab was closed, you still land in its task. If the task is gone, you stay where you are. Either way Loxel tells you, and the page never finds out.
 
 Change or remove a site's choice in **Settings > Browser > Other Apps**. Your agents get these links from `loxel tabs --json` (see [Listing tabs](/docs/cli#listing-tabs)).

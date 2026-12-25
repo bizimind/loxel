@@ -1,23 +1,18 @@
-/**
- * Follows the links to a worktree or tab that main hands over (`browser-loxel-links.ts`). They go
- * where `loxel tabs focus` does (`showTabs`), but never give what they show the keyboard: the user
- * may still be typing, and an agent's terminal must not get it.
- */
-import type { DockviewApi } from "dockview-react";
+/** Follows the links to a worktree or tab that main hands over (`browser-loxel-links.ts`). */
 import { useEffect } from "react";
 
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
-import { sameOptionalWorktreeRef, worktreeRef } from "@/api/worktree-ref";
+import { type ServerId, formatWorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import { showToast } from "@/components/ui/toast";
 import { type LoxelLink, loxelLinkSchema } from "@/loxel-link";
-import { whenProjectsLoaded } from "@/store/projects";
+import { projectRef, useProjectStore, whenProjectsLoaded } from "@/store/projects";
 import { useWorktreeStore } from "@/store/worktrees";
 
-import { holdPanelFocus } from "./focus-hold";
+import { releasePanelFocus } from "./focus-hold";
 import { frontendLog } from "./frontend-logger";
 import { opensFinished, showWorktree } from "./open-path";
-import { inOrder, showTabs } from "./tabs-command";
+import { goToTab, inOrder } from "./tabs-command";
 
 const log = frontendLog.child("ui");
 
@@ -41,7 +36,20 @@ export function useLoxelLinks(): void {
 }
 
 /**
- * Show what a link names: its worktree, switching to it if needed, and its tab there. Nothing is
+ * The path of `server`'s worktree with `wt-id` `id` in this window's lists. They lack one created a
+ * moment ago, and the root checkouts of regular repos.
+ */
+function listedWorktree(server: ServerId, id: string): string | undefined {
+  const { byProject } = useWorktreeStore.getState();
+  return useProjectStore
+    .getState()
+    .projects.filter((project) => project.server === server)
+    .flatMap((project) => byProject[formatWorktreeRef(projectRef(project))]?.worktrees ?? [])
+    .find((worktree) => worktree.wtId === id)?.path;
+}
+
+/**
+ * Go to what a link names: its worktree, switching to it if needed, and its tab there. Nothing is
  * opened. A worktree the window's server has none of leaves the window where it is; a tab that is
  * gone leaves it on the worktree. Both say so.
  */
@@ -51,37 +59,19 @@ export function showLinked({ worktreeId, tabId }: LoxelLink): Promise<void> {
     await opensFinished();
     await whenProjectsLoaded();
     const server = localServerId();
-    const { path } = await api.findWorktree(server, worktreeId);
+    // The server runs git in every project to find it, which takes a while.
+    const path =
+      listedWorktree(server, worktreeId) ?? (await api.findWorktree(server, worktreeId)).path;
     if (path === null) {
       showToast("That link's worktree isn't in Loxel. It may have been removed.", "info");
       return;
     }
     const target = worktreeRef(server, path);
-    const fromHere = sameOptionalWorktreeRef(target, useWorktreeStore.getState().activeWorktree);
-    // Before the switch: the panel its layout restores as active takes focus as it mounts.
-    if (!fromHere) holdPanelFocus();
-    if (tabId === null) return showWorktree(target);
-    const center = await showTabs(target);
-    if (center) showTab(center, tabId, fromHere);
+    if (tabId === null) {
+      releasePanelFocus();
+      await showWorktree(target);
+    } else if ((await goToTab(target, tabId)) === "gone") {
+      showToast("That link's tab is no longer open.", "info");
+    }
   });
-}
-
-/**
- * Bring an open tab to the front of its group without giving it the keyboard. When the link to it
- * was followed in this layout and the active tab stays in sight, that one stays active, so a page
- * listing the tabs beside it keeps the user's focus.
- */
-function showTab(center: DockviewApi, tabId: string, fromHere: boolean): void {
-  const panel = center.getPanel(tabId);
-  if (!panel) {
-    showToast("That link's tab is no longer open.", "info");
-    return;
-  }
-  const previous = center.activePanel;
-  if (fromHere && previous === panel) return;
-  const staysInSight = fromHere && previous !== undefined && previous.group !== panel.group;
-  // Again after a switch: a click while the layout mounted ended the hold.
-  if (!staysInSight) holdPanelFocus();
-  panel.api.setActive();
-  if (staysInSight) previous.api.setActive();
 }
