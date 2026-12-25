@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
+import { cleanup, renderHook } from "@testing-library/react";
 import type { DockviewApi } from "dockview-react";
 
 import { localRef } from "@/api/local-server";
 import { type WorktreeRef, formatWorktreeRef } from "@/api/worktree-ref";
+import { stubElectronAPI } from "@/test/electron-api-stub";
 
 // The editors' module-level caches pull in Milkdown and Excalidraw.
 mock.module("@/components/editor/MarkdownEditor", () => ({
@@ -44,7 +46,7 @@ const { setCenterApi } = await import("@/store/tools-bar");
 const { getWorktreeUI } = await import("@/store/worktree-ui");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
 const { holdPanelFocus, isPanelFocusHeld, releasePanelFocus } = await import("./focus-hold");
-const { showLinked } = await import("./loxel-link-navigation");
+const { showLinked, useLoxelLinks } = await import("./loxel-link-navigation");
 
 let layouts: DockviewApi[] = [];
 
@@ -165,4 +167,37 @@ test("a link to a tab beside the page with the link goes to that tab", async () 
   linked = HERE;
   await showLinked({ worktreeId: ID, tabId: "terminal-beside" });
   expect(here().activePanel?.id).toBe("terminal-beside");
+});
+
+describe("a link from another app", () => {
+  test("shows the worktree without giving it the keyboard", async () => {
+    await showLinked({ worktreeId: ID, tabId: null }, "os");
+    expect(activeWorktree()).toEqual(THERE);
+    expect(isPanelFocusHeld()).toBe(true);
+  });
+
+  test("shows its tab without the keyboard, even after a click while the layout mounts", async () => {
+    beforeMount = () => window.dispatchEvent(new Event("pointerdown"));
+    await showLinked({ worktreeId: ID, tabId: "terminal-1" }, "os");
+    expect(there.activePanel?.id).toBe("terminal-1");
+    expect(isPanelFocusHeld()).toBe(true);
+  });
+
+  test("takes the keyboard at once, even when it is no link", () => {
+    let receive = (_link: unknown) => {};
+    window.electronAPI = stubElectronAPI({
+      onOSLoxelLink: (callback) => {
+        receive = callback;
+        return () => {};
+      },
+    });
+    renderHook(() => useLoxelLinks());
+    for (const link of [null, { worktreeId: crypto.randomUUID(), tabId: null }]) {
+      releasePanelFocus();
+      receive(link);
+      expect(isPanelFocusHeld()).toBe(true);
+    }
+    cleanup();
+    delete window.electronAPI;
+  });
 });

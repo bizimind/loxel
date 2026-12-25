@@ -6,7 +6,7 @@ import type { DockviewPanelApi } from "dockview-react";
 import { usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { stubElectronAPI } from "@/test/electron-api-stub";
 
-import { holdPanelFocus, isPanelFocusHeld, releasePanelFocus } from "./focus-hold";
+import { holdFocusOn, holdPanelFocus, isPanelFocusHeld, releasePanelFocus } from "./focus-hold";
 
 /** An active panel's API; `activate` fires the event of activating it. */
 function activePanel() {
@@ -75,6 +75,64 @@ describe("held focus", () => {
     const { container } = render(<button />);
     holdPanelFocus();
     container.querySelector("button")!.click();
+    expect(isPanelFocusHeld()).toBe(false);
+  });
+
+  test("refuses Tab and a text field's focus until the user clicks", () => {
+    const { container } = render(
+      <>
+        <button />
+        <input type="checkbox" />
+        <input />
+        <textarea />
+      </>,
+    );
+    const field = container.querySelector("textarea")!;
+    const tab = () => {
+      const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(event);
+      return !event.defaultPrevented;
+    };
+    holdPanelFocus();
+    expect(tab()).toBe(false);
+    for (const text of [field, container.querySelector<HTMLElement>("input:not([type])")!]) {
+      text.focus();
+      expect(document.activeElement).toBe(document.body);
+    }
+    // A dialog's buttons and checkboxes can still be focused, and moved among.
+    for (const control of ["button", "[type=checkbox]"]) {
+      const element = container.querySelector<HTMLElement>(control)!;
+      element.focus();
+      expect(document.activeElement).toBe(element);
+      expect(tab()).toBe(true);
+    }
+
+    window.dispatchEvent(new Event("pointerdown"));
+    field.focus();
+    expect(document.activeElement).toBe(field);
+    expect(tab()).toBe(true);
+  });
+
+  test("on an element, gives a text field focus back, even after one that refused it", () => {
+    const { container } = render(<textarea />);
+    const field = container.querySelector("textarea")!;
+    holdPanelFocus();
+    holdFocusOn(field);
+    expect(document.activeElement).toBe(field);
+    expect(isPanelFocusHeld()).toBe(true);
+  });
+
+  test("typing doesn't end it, even after a hold on an element that typing ends", () => {
+    const { container } = render(<input />);
+    const input = container.querySelector("input")!;
+    holdFocusOn(input);
+    holdPanelFocus();
+    window.dispatchEvent(new Event("keydown"));
+    expect(isPanelFocusHeld()).toBe(true);
+
+    releasePanelFocus();
+    holdFocusOn(input);
+    window.dispatchEvent(new Event("keydown"));
     expect(isPanelFocusHeld()).toBe(false);
   });
 

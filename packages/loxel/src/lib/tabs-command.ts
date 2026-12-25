@@ -265,23 +265,28 @@ function maximize(dv: DockviewApi, ref: string): void {
 }
 
 /**
- * Take the user to tab `id` of `worktree`, with the keyboard, switching to the worktree if needed.
+ * Take the user to tab `id` of `worktree`, switching to the worktree if needed. The tab gets the
+ * keyboard, unless it is to be held (`focus-hold.ts`).
  * Resolves to why the tab is not shown, if it isn't: it is `gone`, or the window went `elsewhere`
  * meanwhile.
  */
 export async function goToTab(
   worktree: WorktreeRef,
   id: string,
+  { holdKeyboard = false } = {},
 ): Promise<"shown" | "gone" | "elsewhere"> {
-  releasePanelFocus();
+  if (holdKeyboard) holdPanelFocus();
+  else releasePanelFocus();
   await showWorktree(worktree);
   const center = await settledCenter(layoutKeyOf(worktree));
   if (!center) return "elsewhere";
   await pendingOpensPlaced(worktree);
   const panel = center.getPanel(id);
   if (!panel) return "gone";
+  // Again: a click while the layout mounted ended the hold.
+  if (holdKeyboard) holdPanelFocus();
   panel.api.setActive();
-  focusActiveCenterPanel();
+  if (!holdKeyboard) focusActiveCenterPanel();
   return "shown";
 }
 

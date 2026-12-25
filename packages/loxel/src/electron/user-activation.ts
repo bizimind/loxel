@@ -31,7 +31,9 @@ export function trackUserActivation(contents: WebContents, now = Date.now): User
   contents.on("before-mouse-event", (_, input) => {
     if (input.type === "mouseDown") lastActivation = now();
   });
-  contents.on("before-input-event", (_, input) => {
+  contents.on("before-input-event", (event, input) => {
+    // Discarded, so the page never gets it (os-loxel-links.ts).
+    if (event.defaultPrevented) return;
     if (input.type === "keyDown" && !input.isAutoRepeat && !isModifierKey(input.key)) {
       lastActivation = now();
     }

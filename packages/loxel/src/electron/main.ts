@@ -78,6 +78,7 @@ let metaKeyHeld = false;
 
 import type { PromoteLayoutBody } from "../api/layout-promote-model";
 import { newSessionSecret } from "../app-session";
+import { type LoxelLink, isLoxelUrl, parseLoxelLink } from "../loxel-link";
 import { type OpenRequest, requestOpen } from "../open-request";
 import {
   PARENT_CHANNEL_FD,
@@ -94,7 +95,13 @@ import {
   scheduleAutomaticUpdateCheck,
   terminalsForUpdateInstall,
 } from "./app-updater";
-import { appWindowList, isAppWindow, onAppWindowMessage, registerAppWindow } from "./app-windows";
+import {
+  appWindowList,
+  isAppWindow,
+  lastUsedAppWindow,
+  onAppWindowMessage,
+  registerAppWindow,
+} from "./app-windows";
 import { installClientCertificatePicker } from "./browser-client-certificates";
 import { installBrowserControl } from "./browser-control";
 import { installBrowserDownloads } from "./browser-downloads";
@@ -142,6 +149,7 @@ import { LayoutWindows } from "./layout-windows";
 import { localFontsCheckHandler } from "./local-fonts-permission";
 import { startMainProcessMonitor } from "./main-perf-monitor";
 import { applyPersistedTheme, installNativeTheme, windowBackgroundColor } from "./native-theme";
+import { installOSLoxelLinks, showLinkFromOS, trackOSLoxelLinks } from "./os-loxel-links";
 import {
   ASK,
   QUIT,
@@ -392,7 +400,7 @@ async function createWindow(): Promise<BrowserWindow> {
   // Whether *no other* loxel windows are alive at the moment of creation.
   // The renderer uses this to decide whether to restore the canonical layout
   // (first window) or start with the default (additional window).
-  const isFirstWindow = BrowserWindow.getAllWindows().length === 0;
+  const isFirstWindow = appWindowList().length === 0;
 
   const win = new BrowserWindow({
     // A demo window has the size of the site's screenshots.
@@ -765,6 +773,7 @@ app.on("web-contents-created", (_, contents) => {
       metaKeyHeld = input.type === "keyDown";
     }
   });
+  trackOSLoxelLinks(contents);
   forwardWebviewKeystrokes(contents);
   trackWebviewDialogs(contents);
   trackWebviewNotifications(contents);
@@ -873,6 +882,7 @@ installBrowserNotifications();
 installBrowserMedia();
 installSiteAccess();
 installLoxelLinks();
+installOSLoxelLinks();
 installBrowserControl();
 installPointerLockReports();
 
@@ -937,10 +947,11 @@ let windowStarting: Promise<void> | null = null;
 
 /**
  * Open a window if none is (macOS keeps running with all windows closed), once the server answers:
- * it may be restarting after a crash. Concurrent callers share the one window.
+ * it may be restarting after a crash. Concurrent callers share the one window. A page's popup, which
+ * can outlive the window it came from, doesn't count.
  */
 function ensureWindow(): Promise<void> {
-  if (BrowserWindow.getAllWindows().length > 0) return Promise.resolve();
+  if (appWindowList().length > 0) return Promise.resolve();
   windowStarting ??= (async () => {
     await serverReady();
     await createWindow();
@@ -989,6 +1000,27 @@ function receiveOpenFromOS(open: OsOpen): void {
   else openFromOS(open);
 }
 
+/** The last `loxel:` URL's link (null if it is none) received before the startup window exists. */
+let launchLink: { link: LoxelLink | null } | null = null;
+
+function receiveLinkFromOS(link: LoxelLink | null): void {
+  if (!link) console.warn("[electron] Refused a loxel: URL of an unknown form");
+  if (launchOpens) launchLink = { link };
+  else showInLastUsedWindow(link);
+}
+
+/** Show what a link names in the window in use, opening one if there is none. */
+function showInLastUsedWindow(link: LoxelLink | null): void {
+  const win = lastUsedAppWindow();
+  if (!win) {
+    ensureWindow().then(() => showInLastUsedWindow(link), showStartupError);
+    return;
+  }
+  // First: the window must take no key once it is in front.
+  showLinkFromOS(win.webContents, link);
+  if (win.isMinimized()) win.restore();
+}
+
 app.on("open-file", (event, filePath) => {
   event.preventDefault();
   receiveOpenFromOS({ request: { filePath }, label: path.basename(filePath), target: filePath });
@@ -996,8 +1028,13 @@ app.on("open-file", (event, filePath) => {
 
 // A link opened with Loxel as the browser goes straight to a browser panel at that URL: of the
 // worktree the window in use shows, else of Home. No `wtPath`, so the server picks the window.
+// A `loxel://` link to a worktree or tab has nothing to open: the window in use shows it.
 app.on("open-url", (event, url) => {
   event.preventDefault();
+  if (isLoxelUrl(url)) {
+    receiveLinkFromOS(parseLoxelLink(url));
+    return;
+  }
   if (!isHttpUrl(url)) return;
   receiveOpenFromOS({ request: { url }, label: "the link", target: url });
 });
@@ -1182,6 +1219,7 @@ app.whenReady().then(async () => {
     const opensAtLaunch = launchOpens;
     launchOpens = null;
     for (const open of opensAtLaunch ?? []) openFromOS(open);
+    if (launchLink) showInLastUsedWindow(launchLink.link);
     startMainProcessMonitor();
     if (!IS_DEMO) scheduleAutomaticUpdateCheck();
 

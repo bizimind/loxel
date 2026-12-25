@@ -14,6 +14,12 @@ export const LOXEL_LINK_CLICKED = "loxel-link:clicked";
 export const LOXEL_LINK_CONFIRM = "loxel-link:confirm";
 /** Main → renderer: follow a link (`LoxelLink`) the user clicked in one of its webviews. */
 export const LOXEL_LINK_FOLLOW = "loxel-link:follow";
+/** Main → renderer: follow a link (`LoxelLink`) from another app; null only takes the focus away. */
+export const OS_LOXEL_LINK = "os-loxel-link";
+/** Renderer → main: the window's page is up and follows such links. */
+export const OS_LOXEL_LINK_LISTEN = "os-loxel-link:listen";
+/** Renderer → main: the window has a link, and has dropped its keyboard focus. */
+export const OS_LOXEL_LINK_TAKEN = "os-loxel-link:taken";
 export const SET_DOCK_BADGE = "set-dock-badge";
 export const WINDOW_FOCUS_CHANGE = "window:focus-change";
 /** Main → renderer: the window entered (`true`) or left (`false`) macOS native fullscreen. */
