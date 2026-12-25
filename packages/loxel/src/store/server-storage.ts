@@ -18,8 +18,7 @@ export function consumeNonce(nonce: string): boolean {
 
 /**
  * Create a Zustand-compatible StateStorage that persists to the server's SQLite
- * stores table. On first hydration, migrates from localStorage if the server has
- * no data yet.
+ * stores table.
  *
  * Each store key maps to a row in the `stores` table. The value is the raw JSON
  * string Zustand persist produces (includes `{ state, version }`).
@@ -50,28 +49,13 @@ export function createServerStorage(storeKey: string): StateStorage {
   }
 
   return {
-    getItem: async (name: string): Promise<string | null> => {
-      // Try server first
+    getItem: async (): Promise<string | null> => {
       try {
-        const value = await api.getStore(storeKey);
-        if (value) return value;
+        return await api.getStore(storeKey);
       } catch {
-        // Server unreachable — fall through to localStorage
+        // Server unreachable: the store keeps its defaults.
+        return null;
       }
-
-      // Server empty or unreachable — try localStorage migration
-      const local = localStorage.getItem(name);
-      if (local) {
-        try {
-          await api.putStore(storeKey, local);
-          localStorage.removeItem(name);
-        } catch {
-          // Migration failed — localStorage stays as fallback
-        }
-        return local;
-      }
-
-      return null;
     },
 
     setItem: (_name: string, value: string): void => {

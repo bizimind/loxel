@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 
 import { DEFAULT_FONT_SETTINGS } from "@/lib/font-settings";
 import { DEFAULT_MARKDOWN_OUTPUT_SETTINGS } from "@/lib/formatting-model";
@@ -261,134 +261,92 @@ describe("BUILTIN_SCHEMA_DEFAULTS", () => {
   });
 });
 
-describe("settings migration", () => {
-  const migrate = useSettingsStore.persist.getOptions().migrate;
+describe("loading a stored row", () => {
+  const { storage } = useSettingsStore.persist.getOptions();
+  const reset = () => useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 
-  test("v13 editor settings get inlay hints on, and keep the rest", async () => {
-    const editor = { indentation: { tabSize: 8, insertSpaces: false } };
-    const migrated = (await migrate?.({ editor }, 13)) as SettingsState;
-    expect(migrated.editor).toEqual({ ...editor, inlayHints: "on" } as EditorSettings);
+  afterEach(() => {
+    useSettingsStore.persist.setOptions({ storage });
+    reset();
   });
 
-  test("a chosen inlay hints mode survives migration", async () => {
-    const migrated = (await migrate?.({ editor: { inlayHints: "off" } }, 13)) as SettingsState;
-    expect(migrated.editor.inlayHints).toBe("off");
-  });
+  /** The settings a new window has once it loaded `row`, as a store of `version` saved it. */
+  async function load(row: Record<string, unknown>, version = 18): Promise<SettingsState> {
+    useSettingsStore.persist.setOptions({
+      storage: {
+        getItem: () => ({ state: row as unknown as SettingsState, version }),
+        setItem: () => {},
+        removeItem: () => {},
+      },
+    });
+    reset();
+    await useSettingsStore.persist.rehydrate();
+    return useSettingsStore.getState();
+  }
 
-  test("v11 settings get the automatic update check turned on", async () => {
-    const migrated = (await migrate?.({ terminal: {} }, 11)) as SettingsState;
-    expect(migrated.autoCheckForUpdates).toBe(true);
-  });
-
-  test("keeps an existing opt-out", async () => {
-    const migrated = (await migrate?.({ autoCheckForUpdates: false }, 11)) as SettingsState;
-    expect(migrated.autoCheckForUpdates).toBe(false);
-  });
-});
-
-describe("settings migration v13: the built-in coding agent is gone", () => {
-  const migrate = useSettingsStore.persist.getOptions().migrate;
-
-  const run = async (state: Record<string, unknown>, version = 12) =>
-    (await migrate?.(state, version)) as unknown as Record<string, unknown>;
-
-  test("drops the model library and the agent settings, and keeps the rest", async () => {
-    const migrated = await run({
-      models: [{ id: "1", modelId: "m", provider: "openrouter", apiKey: "enc:v1:abc" }],
-      codingAgent: { baseModelId: "1", functionOverrides: {} },
+  test("a row lacking nested fields gets their defaults and keeps the user's values", async () => {
+    const loaded = await load({
       autoCheckForUpdates: false,
-      terminal: { scrollbackLines: 123 },
+      terminal: { scrollbackLines: 123, notificationSequences: { osc9: false } },
+      editor: { indentation: { tabSize: 8 }, inlayHints: "off" },
+      fonts: { prose: { family: "Georgia", size: 17 } },
     });
-    expect(migrated).not.toHaveProperty("models");
-    expect(migrated).not.toHaveProperty("codingAgent");
-    expect(migrated.autoCheckForUpdates).toBe(false);
-    expect(migrated.terminal).toEqual({ scrollbackLines: 123 });
+    const defaults = useSettingsStore.getInitialState();
+
+    expect(loaded.autoCheckForUpdates).toBe(false);
+    expect(loaded.terminal).toEqual({
+      ...defaults.terminal,
+      scrollbackLines: 123,
+      notificationSequences: { ...defaults.terminal.notificationSequences, osc9: false },
+    });
+    expect(loaded.editor).toEqual({
+      ...DEFAULT_EDITOR_SETTINGS,
+      indentation: { tabSize: 8, insertSpaces: true },
+      inlayHints: "off",
+    });
+    expect(loaded.fonts).toEqual({
+      ...DEFAULT_FONT_SETTINGS,
+      prose: { family: "Georgia", size: 17 },
+    });
+    expect(loaded.layout).toEqual(defaults.layout);
+    expect(loaded.schemas).toEqual([]);
   });
 
-  test("takes the Fork Tree out of every zone", async () => {
-    const migrated = await run({
+  test("partly stored formatting settings are completed", async () => {
+    const { editor } = await load({
+      editor: { formatting: { enabled: false, markdownOutput: { bullet: "*" } } },
+    });
+    expect(editor.formatting).toEqual({
+      ...DEFAULT_EDITOR_SETTINGS.formatting,
+      enabled: false,
+      markdownOutput: { ...DEFAULT_MARKDOWN_OUTPUT_SETTINGS, bullet: "*" },
+    });
+  });
+
+  test("an object or a list stored as something else falls back to its default", async () => {
+    const loaded = await load({ fonts: null, schemas: "none", editor: { overrides: {} } });
+    expect(loaded.fonts).toEqual(DEFAULT_FONT_SETTINGS);
+    expect(loaded.schemas).toEqual([]);
+    expect(loaded.editor.overrides).toEqual([]);
+  });
+
+  test("complete fields load as stored, whichever version saved the row", async () => {
+    const row = {
       layout: {
-        zoneDefaults: { left: false, bottom: false, right: false },
-        zonePanelOrder: {
-          left: ["changes", "forkTree"],
-          bottom: ["git"],
-          right: ["forkTree", "comments"],
-        },
+        zoneDefaults: { left: { size: 250, activePanel: "changes" }, bottom: false, right: false },
+        zonePanelOrder: { left: ["changes"], bottom: [], right: ["comments"] },
       },
-    });
-    expect(migrated.layout).toEqual({
-      zoneDefaults: { left: false, bottom: false, right: false },
-      zonePanelOrder: { left: ["changes"], bottom: ["git"], right: ["comments"] },
-    });
-  });
-
-  test("a zone that opened with the Fork Tree opens with its next panel, or closed", async () => {
-    const migrated = await run({
-      layout: {
-        zoneDefaults: {
-          left: { activePanel: "changes", size: 250 },
-          bottom: { activePanel: "forkTree", size: 200 },
-          right: { activePanel: "forkTree", size: 300 },
-        },
-        zonePanelOrder: {
-          left: ["changes"],
-          bottom: ["forkTree"],
-          right: ["forkTree", "comments", "logs"],
-        },
-      },
-    });
-    expect(migrated.layout).toEqual({
-      zoneDefaults: {
-        left: { activePanel: "changes", size: 250 },
-        bottom: false,
-        right: { activePanel: "comments", size: 300 },
-      },
-      zonePanelOrder: { left: ["changes"], bottom: [], right: ["comments", "logs"] },
-    });
-  });
-
-  test("a row from the oldest versions comes out clean too", async () => {
-    const migrated = await run(
-      {
-        codingAgent: { openrouterApiKey: "sk-plain", plannerModel: "m" },
-        layout: {
-          zoneDefaults: { left: false, bottom: false, right: false },
-          zonePanelOrder: { left: [], bottom: ["terminal"], right: ["forkTree"] },
-        },
-      },
-      1,
-    );
-    expect(migrated).not.toHaveProperty("models");
-    expect(migrated).not.toHaveProperty("codingAgent");
-    expect(migrated.layout).toEqual({
-      zoneDefaults: { left: false, bottom: false, right: false },
-      zonePanelOrder: { left: [], bottom: [], right: [] },
-    });
-    expect(migrated.autoCheckForUpdates).toBe(true);
-  });
-
-  test("tolerates a row without a layout", async () => {
-    expect(await run({ models: [] })).toEqual(expect.not.objectContaining({ models: [] }));
+      fonts: { ...DEFAULT_FONT_SETTINGS, terminal: { family: "Menlo", size: null } },
+    };
+    for (const version of [12, 18, 19]) {
+      const loaded = await load(row, version);
+      expect(loaded.layout).toBe(row.layout as SettingsState["layout"]);
+      expect(loaded.fonts).toBe(row.fonts);
+    }
   });
 });
 
-describe("settings migration v16: font settings", () => {
-  const migrate = useSettingsStore.persist.getOptions().migrate;
-
-  test("adds the default fonts", async () => {
-    const migrated = (await migrate?.({ autoCheckForUpdates: false }, 15)) as SettingsState;
-    expect(migrated.fonts).toEqual(DEFAULT_FONT_SETTINGS);
-  });
-
-  test("chains after the older steps, and keeps fonts a row already has", async () => {
-    const fromOld = (await migrate?.({ editor: {} }, 13)) as SettingsState;
-    expect(fromOld.fonts).toEqual(DEFAULT_FONT_SETTINGS);
-    expect(fromOld.editor.inlayHints).toBe("on");
-    const fonts = { ...DEFAULT_FONT_SETTINGS, prose: { family: "Georgia", size: 17 } };
-    const kept = (await migrate?.({ fonts }, 15)) as SettingsState;
-    expect(kept.fonts).toEqual(fonts);
-  });
-
+describe("updateFont", () => {
   test("updating one font keeps the others", () => {
     const { updateFont } = useSettingsStore.getState();
     updateFont("terminal", { family: "Menlo" });
@@ -397,39 +355,6 @@ describe("settings migration v16: font settings", () => {
       terminal: { family: "Menlo", size: null },
     });
     useSettingsStore.setState({ fonts: structuredClone(DEFAULT_FONT_SETTINGS) });
-  });
-});
-
-describe("settings migration v17: markdown output markers", () => {
-  const migrate = useSettingsStore.persist.getOptions().migrate;
-
-  test("v16 formatting settings get the markdownOutput defaults, and keep the rest", async () => {
-    const formatting = { enabled: true, formatOnAutoSave: false, autoDetect: true, overrides: [] };
-    const migrated = (await migrate?.({ editor: { formatting } }, 16)) as SettingsState;
-    expect(migrated.editor.formatting).toEqual({
-      ...formatting,
-      markdownOutput: DEFAULT_MARKDOWN_OUTPUT_SETTINGS,
-    });
-  });
-
-  test("valid pre-existing markdownOutput values survive migration", async () => {
-    const migrated = (await migrate?.(
-      { editor: { formatting: { enabled: true, markdownOutput: { bullet: "*", setext: true } } } },
-      16,
-    )) as SettingsState;
-    expect(migrated.editor.formatting.markdownOutput).toEqual({
-      ...DEFAULT_MARKDOWN_OUTPUT_SETTINGS,
-      bullet: "*",
-      setext: true,
-    });
-  });
-
-  test("a v7 row gets formatting including markdownOutput", async () => {
-    const migrated = (await migrate?.(
-      { editor: { indentation: { tabSize: 2, insertSpaces: true } } },
-      7,
-    )) as SettingsState;
-    expect(migrated.editor.formatting.markdownOutput).toEqual(DEFAULT_MARKDOWN_OUTPUT_SETTINGS);
   });
 });
 

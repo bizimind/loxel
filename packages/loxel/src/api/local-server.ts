@@ -16,7 +16,7 @@ export function setLocalServerId(id: string): void {
 
 /**
  * Resolves once the window's server is known, for work that can start before the first render,
- * such as a store loading its persisted state.
+ * such as the save outbox recovering unsaved edits.
  */
 export function whenLocalServerKnown(): Promise<ServerId> {
   return localServerKnown.promise;

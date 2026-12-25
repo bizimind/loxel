@@ -7,7 +7,6 @@
  * unnecessary re-renders.
  */
 
-import { localServerId } from "@/api/local-server";
 import type { LogLevel } from "@/api/log-entry-model";
 import { reconcile } from "@/lib/reconcile";
 
@@ -79,9 +78,7 @@ const syncTargets: Record<string, SyncTarget> = {
       };
     },
     setState: (partial) => useUIStore.setState(partial),
-    // `darkMode` is resolved per window from the theme setting; a renderer from before it was,
-    // which still syncs it, must not flip this window's editors and terminals.
-    deserialize: ({ darkMode: _darkMode, ...raw }) => ({
+    deserialize: (raw) => ({
       ...raw,
       favoriteBranches: new Set((raw.favoriteBranches as string[]) ?? []),
       logExcludedLevels: new Set((raw.logExcludedLevels as LogLevel[]) ?? []),
@@ -107,7 +104,6 @@ const syncTargets: Record<string, SyncTarget> = {
         byProject: mergePersistedProjectStates(
           useWorktreeStore.getState().byProject,
           partial.byProject,
-          localServerId(),
         ),
       });
     },

@@ -4,8 +4,6 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { setWorktreeMeta } from "@bizimind/wt/lib";
-
 import type { WsMessage } from "@/api/ws-protocol";
 
 import { listProjectWorktrees, projectWorktreesResponse } from "./project-worktrees";
@@ -310,19 +308,6 @@ describe("worktree routes on a regular (non-bare) repo", () => {
       const { parent, titled } = await byName();
       expect(titled?.title).toBe("My task");
       expect(titled?.parentWtId).toBe(parent!.wtId!);
-    });
-
-    test("reads a title stored under the old key, and clears it when the title changes", async () => {
-      await create("old");
-      await setWorktreeMeta({
-        repoPath: repo,
-        path: wtPath("old"),
-        values: { "loxel-pretty-name": "Old title" },
-      });
-      expect((await byName()).old?.title).toBe("Old title");
-
-      expect((await meta(wtPath("old"), { title: "" })).status).toBe(200);
-      expect((await byName()).old?.title).toBeUndefined();
     });
 
     test("removing a parent moves its children up to its own parent", async () => {

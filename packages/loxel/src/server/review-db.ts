@@ -140,25 +140,17 @@ export class ReviewDb {
     db.exec("PRAGMA foreign_keys = ON");
 
     const instance = new ReviewDb(db);
-    instance.migrateToV2();
+    instance.createSchema();
     return instance;
   }
 
-  /**
-   * Migrate to schema v2 (review-based comments).
-   * Since the comment system hasn't shipped, we drop old tables and recreate.
-   */
-  private migrateToV2(): void {
+  /** Create the schema in a new file; `user_version` 2 marks one that has it. */
+  private createSchema(): void {
     const { user_version: version } = UserVersionSchema.parse(
       this.db.prepare("PRAGMA user_version").get(),
     );
 
     if (version < 2) {
-      // Drop old scope-based tables if they exist
-      this.db.exec("DROP TABLE IF EXISTS comments");
-      this.db.exec("DROP TABLE IF EXISTS comment_threads");
-
-      // Create new review-based schema
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS reviews (
           id TEXT PRIMARY KEY,

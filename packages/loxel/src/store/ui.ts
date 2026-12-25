@@ -94,8 +94,6 @@ export const useUIStore = create<UIState>()(
       merge: (persisted, current) => ({
         ...current,
         ...(persisted as object),
-        // Older versions persisted darkMode; it is now derived from the theme setting.
-        darkMode: current.darkMode,
         favoriteBranches: new Set(
           (persisted as { favoriteBranches?: string[] })?.favoriteBranches ?? [],
         ),

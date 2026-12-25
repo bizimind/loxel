@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import * as api from "@/api/client";
 import { localConnection, localServerId } from "@/api/local-server";
-import { STORAGE_PREFIX } from "@/lib/env";
 import { CENTER_LAYOUT_SCOPE, layoutCanonicalKey, layoutSessionKey } from "@/lib/layout-key-schema";
 import { IS_FIRST_WINDOW, WINDOW_ID } from "@/lib/window-id";
 import {
@@ -61,8 +60,8 @@ const DEBOUNCE_MS = 500;
 
 // Storage keys are constructed via the shared `layout-key-schema` module so the
 // server's promote/recovery code matches exactly. Server SQLite is already
-// scoped per-environment (loxel vs loxel-dev state dirs), so STORAGE_PREFIX
-// isn't needed in the key (it's still used below to scan legacy localStorage).
+// scoped per-environment (loxel vs loxel-dev state dirs), so the key needs no
+// STORAGE_PREFIX.
 function sessionKey(prefix: string, key: LayoutKey): string {
   return layoutSessionKey(WINDOW_ID, prefix, layoutStorageKey(key));
 }
@@ -97,54 +96,12 @@ function parseLayout(
 }
 
 /**
- * One-shot migration of pre-server-storage localStorage layouts to canonical.
- * Old format: `${STORAGE_PREFIX}-layout:<oldWindowId>:<prefix>:<key>` (or without prefix).
- * Picks any matching legacy entry and copies its raw value to the canonical server slot.
- */
-async function migrateLegacyLayout(
-  prefix: string,
-  key: LayoutKey,
-  version: number,
-): Promise<SerializedDockview | null> {
-  const suffix = `:${prefix}:${layoutStorageKey(key)}`;
-  const legacyKeys: string[] = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
-    if (!k) continue;
-    if (!k.startsWith(`${STORAGE_PREFIX}-layout:`)) continue;
-    if (k.startsWith(`${STORAGE_PREFIX}-layout:session:`)) continue;
-    if (k.startsWith(`${STORAGE_PREFIX}-layout:canonical:`)) continue;
-    if (k.endsWith(suffix)) legacyKeys.push(k);
-  }
-  if (legacyKeys.length === 0) return null;
-
-  let raw: string | null = null;
-  for (const k of legacyKeys) {
-    const v = localStorage.getItem(k);
-    if (v) raw = v;
-  }
-  if (!raw) {
-    for (const k of legacyKeys) localStorage.removeItem(k);
-    return null;
-  }
-
-  try {
-    await api.putStore(canonicalKey(prefix, key), raw);
-    for (const k of legacyKeys) localStorage.removeItem(k);
-  } catch {
-    // Server unavailable; leave legacy entries in place to retry on next launch.
-  }
-  return parseLayout(raw, prefix, key, version);
-}
-
-/**
  * Resolve the layout to restore for a given (prefix, key) on this window.
  *
  * Lookup order:
  *   1. session for THIS windowId — survives renderer reloads (Cmd+R).
  *   2. canonical (last-closed-window state) — only consulted when this is the
  *      first/only loxel window alive; additional windows start with the default.
- *   3. legacy localStorage migration — one-time copy into canonical.
  *
  * Returns the raw layout to apply via `api.fromJSON`, or null if nothing applies.
  */
@@ -176,7 +133,7 @@ async function fetchLayout(
     /* fall through */
   }
 
-  return migrateLegacyLayout(prefix, key, version);
+  return null;
 }
 
 /**
