@@ -457,11 +457,12 @@ function openInActiveWindow(
 
 /**
  * Hand the open inbox to a window that just said hello, or to the one left in use when another
- * closed: every request no window has placed yet, oldest first, each without focus (the inbox keeps them so), so it waits in its worktree and
- * switches no window there, until a window says it placed the panel (`inbox_open_done`), which
- * tells every window to drop its copy. A window that reloads or closes first gets it again, or
- * leaves it for the next; one that has it already ignores it. One notification per worktree says what opened the first time a request
- * is handed over, since the panel waits unseen in a worktree the user may not be on.
+ * closed: every request no window has placed yet, oldest first, each without focus (the inbox keeps
+ * them so), so it waits in its worktree and switches no window there, until a window says it placed
+ * the panel (`inbox_open_done`), which tells every window to drop its copy. A window that reloads
+ * or closes first gets it again, or leaves it for the next; one that has it already ignores it. One
+ * notification per worktree says what opened the first time a request is handed over, since the
+ * panel waits unseen in a worktree the user may not be on.
  */
 function deliverInbox(ws: ServerWebSocket<WsData>): void {
   const entries = openInbox.list();
