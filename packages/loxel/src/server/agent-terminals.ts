@@ -16,7 +16,7 @@ const log = logger.child("server");
 
 /** Like the open inbox: enough for a night of agents, while a runaway loop cannot grow it. */
 const MAX_ASKS = 100;
-/** Like the open inbox's files and pages: an older unanswered request is stale, its agent gone. */
+/** Like the open inbox: an unanswered request older than this is stale, its agent long gone. */
 const ASK_TTL_MS = 72 * 60 * 60_000;
 
 /**

@@ -47,8 +47,7 @@ Each tab has:
 
 Things to know:
 
-- Tabs belong to a window. Your terminal's window answers, or, if it is closed, the one the user is working in. The answer is live.
-- What you open in the background in a worktree the user isn't looking at is listed with `"group": null` until they go there.
+- Tabs belong to a window. Your terminal's window answers, or, if it is closed, the one the user is working in. If that window has no tabs for the worktree, another one that does answers. The answer is live.
 - Incognito tabs are never listed.
 - It never launches Loxel or opens a window: with none open it fails.
 
@@ -69,7 +68,7 @@ loxel group restore                          # undo maximize
 - They print nothing on success. Otherwise each problem is a line on stderr, and the exit code is 1.
 - `close` asks the user in a dialog, and exits with code 3 at once, before they answer. Name all the tabs in one command so they are asked once, tell them the question is waiting in Loxel, and don't retry. List the tabs later to see whether they agreed.
 - Only `focus` moves the user: use it when they asked to see the tab. The others keep their tab and cursor, though closing the tab they are on, or maximizing another group, takes the keyboard from them.
-- They work in a worktree the user isn't looking at, except `maximize`. A tab with `"group": null` can't be moved yet.
+- They work in a worktree the user isn't looking at, except `maximize`.
 
 ## Linking to worktrees and tabs
 

@@ -185,15 +185,10 @@ export interface RouteContext {
    */
   sendToActiveWindow: (windowId: string | null, msg: WsMessage) => boolean;
   /**
-   * Send an open to the window `sendToActiveWindow` delivers to. One without focus for a known
-   * worktree (null for Home) is kept in the open inbox until its panel is placed; `worktreePath` is
-   * undefined for an open in what the window shows. Returns false when no window is connected.
+   * The window to change `wtPath`'s tabs in without showing it: the window in use (`windowId`'s, or
+   * the focused one), unless only another window has tabs there. Null when no window is connected.
    */
-  openInActiveWindow: (
-    windowId: string | null,
-    message: InboxMessage,
-    worktreePath: string | null | undefined,
-  ) => boolean;
+  windowWithTabs: (wtPath: string, windowId: string | null) => string | null;
   /**
    * Send to every window subscribed to `wtPath`; the one the user is working in among them
    * (`windowId`'s, else the most recently focused) gets `primary` instead, and with a null `msg`
@@ -3290,6 +3285,20 @@ function inboxFull(): Response {
 const AGENT_TERMINALS_BLOCKED =
   "Loxel's settings do not let coding agents start terminals (Settings > Terminal > When an Agent Starts a Terminal is Never)";
 
+/**
+ * The window an open goes to. With focus it is the window in use, which switches to the worktree.
+ * Without focus it is the one that has the worktree's tabs.
+ */
+function windowForOpen(
+  ctx: RouteContext,
+  worktreePath: string | null,
+  focus: unknown,
+  windowId: string | null,
+): string | null {
+  if (focus !== false || worktreePath === null) return windowId;
+  return ctx.windowWithTabs(worktreePath, windowId) ?? windowId;
+}
+
 /** A terminal to open, resolved from a request: where its shell starts and how its panel opens. */
 interface TerminalLaunch extends PanelOpenOptions {
   cwd: string;
@@ -3312,6 +3321,7 @@ async function launchTerminal(
   windowId: string | null,
 ): Promise<Response> {
   const terminalId = crypto.randomUUID();
+  const target = windowForOpen(ctx, worktreePath, focus, windowId);
   const message: InboxMessage = {
     type: "open_terminal",
     data: {
@@ -3327,7 +3337,7 @@ async function launchTerminal(
   // Sent, or queued, in the tick that found the window or none: a window that connects while the
   // shell starts gets the inbox with it, and a full inbox starts no shell.
   const outcome = window
-    ? ctx.openInActiveWindow(windowId, message, worktreePath)
+    ? ctx.sendToActiveWindow(target, message)
       ? "sent"
       : null
     : ctx.queueForWindow(message, worktreePath);
@@ -3342,7 +3352,7 @@ async function launchTerminal(
       id: terminalId,
       cwd,
       ...(worktreePath ? { worktreePath } : {}),
-      ...(window?.windowId ? { windowId: window.windowId } : {}),
+      ...(window ? { windowId: target ?? window.windowId ?? undefined } : {}),
       ...(command ? { command } : {}),
     });
   } catch (err) {
@@ -3552,7 +3562,8 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
     );
     // No window shows the worktree: the window in use opens it there, like a file, and with no
     // window connected it waits like a file.
-    if (shown || ctx.openInActiveWindow(windowId, primary, wtPath)) return json({ ok: true });
+    const target = windowForOpen(ctx, wtPath, body.focus, windowId);
+    if (shown || ctx.sendToActiveWindow(target, primary)) return json({ ok: true });
     return openWithoutWindow(ctx, queue, primary, wtPath);
   }
 
@@ -3573,10 +3584,12 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
       type: "open_file",
       data: { filePath: path, ...(worktreePath ? { worktreePath } : {}), ...placed },
     };
-    // Where it opens, for an open that may wait: outside every worktree, in what the window shows.
-    const mayWait = queue || body.focus === false;
-    const place = worktreePath ?? (mayWait ? await owningWorktree(ctx, path) : null) ?? undefined;
-    if (ctx.openInActiveWindow(windowId, message, place)) return json({ ok: true });
+    const unfocused = body.focus === false;
+    // Null for a file outside every worktree, which opens in what the window shows.
+    const owner = worktreePath ?? (queue || unfocused ? await owningWorktree(ctx, path) : null);
+    const target = windowForOpen(ctx, owner, body.focus, windowId);
+    if (ctx.sendToActiveWindow(target, message)) return json({ ok: true });
+    const place = owner ?? undefined;
     return openWithoutWindow(ctx, queue, message, place);
   }
 

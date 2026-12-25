@@ -46,7 +46,6 @@ describe("OpenInbox", () => {
     expect([first?.message, second?.message]).toEqual([file("/wt/a.ts"), terminal("t1")]);
     inbox.markDelivered([first!.id, second!.id]);
     inbox.remove(first!.id);
-    inbox.remove(first!.id);
     expect(inbox.list()).toEqual([{ ...second!, delivered: true }]);
   });
 
@@ -79,35 +78,19 @@ describe("OpenInbox", () => {
     expect(inbox.size).toBe(100);
   });
 
-  test("keeps what a connected window got, however many wait, and takes others beside it", () => {
-    const inbox = new OpenInbox({ now: clock });
-    for (let i = 0; i < 150; i++) inbox.addDelivered(terminal(`t${i}`), "/wt");
-
-    expect(inbox.size).toBe(150);
-    expect(inbox.list().every((entry) => entry.delivered)).toBe(true);
-    expect(inbox.add(file("/wt/a.ts"), "/wt")).toBe(true);
-  });
-
   test("lets files and pages expire after 72 hours, but never a terminal", () => {
-    const path = join(dir, "open-inbox.db");
-    const inbox = new OpenInbox({ path, now: clock });
+    const inbox = new OpenInbox({ now: clock });
     inbox.add(terminal("t1"), "/wt");
-    inbox.addDelivered(terminal("t2"), "/wt");
     inbox.add(page("http://localhost:5173/"), "/wt");
     now += 71 * HOUR;
     inbox.add(file("/wt/a.ts"), "/wt");
     now += 2 * HOUR;
     const messages = () => inbox.list().map((entry) => entry.message);
-    expect(messages()).toEqual([terminal("t1"), terminal("t2"), file("/wt/a.ts")]);
+    expect(messages()).toEqual([terminal("t1"), file("/wt/a.ts")]);
 
     now += 60 * 24 * HOUR;
-    expect(messages()).toEqual([terminal("t1"), terminal("t2")]);
+    expect(messages()).toEqual([terminal("t1")]);
     expect(inbox.holdsTerminal("t1")).toBe(true);
-    inbox.close();
-
-    const reopened = new OpenInbox({ path, now: clock });
-    expect(reopened.holdsTerminal("t2")).toBe(true);
-    reopened.close();
   });
 
   test("drops what matches", () => {

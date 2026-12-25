@@ -31,8 +31,8 @@ describe("POST /api/open terminals and placement", () => {
   let started: StartedTerminal[];
   let window: ActiveWindow | null;
   let queued: QueuedOpen[];
-  /** Where each open sent to the window goes, for the inbox to keep it. */
-  let places: Array<string | null | undefined>;
+  /** Another window that has a worktree's tabs. */
+  let holders: Map<string, string>;
   let inboxRoom: number;
   let policy: AgentTerminalPolicy;
   let agentState: AgentTerminalsState;
@@ -43,7 +43,7 @@ describe("POST /api/open terminals and placement", () => {
     sent = [];
     started = [];
     queued = [];
-    places = [];
+    holders = new Map();
     inboxRoom = 10;
     window = { windowId: "w1", worktreePath: "/projects/app" };
     policy = "run";
@@ -57,12 +57,7 @@ describe("POST /api/open terminals and placement", () => {
         sent.push({ windowId, msg });
         return true;
       },
-      openInActiveWindow: (windowId, msg, worktreePath) => {
-        if (!window) return false;
-        sent.push({ windowId, msg });
-        places.push(worktreePath);
-        return true;
-      },
+      windowWithTabs: (wtPath) => (window ? (holders.get(wtPath) ?? null) : null),
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: () => undefined,
@@ -406,17 +401,22 @@ describe("POST /api/open terminals and placement", () => {
     });
   });
 
-  test("says where an open without focus goes, for the inbox to keep it until it is placed", async () => {
+  test("without focus, sends an open to the window that has the worktree's tabs", async () => {
     registerRootAsProject();
-    const unfocused = { windowId: "w1", focus: false };
+    holders.set(root, "w2");
+    const requests = [
+      { terminal: { cwd: root } },
+      { filePath: join(root, "file.txt") },
+      { url: "https://example.com", wtPath: root },
+    ];
 
-    await open({ terminal: { cwd: root }, ...unfocused });
-    await open({ filePath: join(root, "file.txt"), ...unfocused });
-    await open({ url: "https://example.com", wtPath: root, ...unfocused });
-    // In no worktree: it opens in what the window shows, at once.
-    await open({ filePath: import.meta.path, ...unfocused });
+    for (const request of requests) await open({ ...request, windowId: "w1", focus: false });
+    expect(sent.map(({ windowId }) => windowId)).toEqual(["w2", "w2", "w2"]);
+    expect(started[0]?.windowId).toBe("w2");
 
-    expect(places).toEqual([root, root, root, undefined]);
+    sent = [];
+    for (const request of requests) await open({ ...request, windowId: "w1" });
+    expect(sent.map(({ windowId }) => windowId)).toEqual(["w1", "w1", "w1"]);
   });
 
   test("opens a folder without its placement, with a warning", async () => {

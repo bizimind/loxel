@@ -13,15 +13,8 @@ import { withDrawingCachePreserved } from "@/components/excalidraw-editor/Excali
 import { restoreLayoutWhenAnotherGroupActivates } from "@/lib/center-maximize";
 import { focusAreaProps } from "@/lib/focus-targets";
 import { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
-import { dispatchPendingOpen } from "@/lib/open-path";
-import {
-  activeLayoutKey,
-  HOME_LAYOUT_KEY,
-  type LayoutKey,
-  layoutWorktree,
-} from "@/store/active-worktree";
-import { getCenterApi, setCenterApi } from "@/store/tools-bar";
-import { getWorktreeUI } from "@/store/worktree-ui";
+import { activeLayoutKey, HOME_LAYOUT_KEY, type LayoutKey } from "@/store/active-worktree";
+import { setCenterApi } from "@/store/tools-bar";
 
 import { CenterWatermark } from "./center-watermark";
 import { releaseClosedPanels } from "./closed-panels";
@@ -94,18 +87,6 @@ function CenterLayout({
     // Not during layout swaps — both the center's own swap (worktree switch
     // changes layoutKey) and the outer swap (unmounts CenterHost entirely).
     releaseClosedPanels(api, layoutKeyRef.current, () => swappingRef.current || isOuterSwapping());
-
-    // Open panels queued for this worktree while its editor area was being swapped in or had not
-    // mounted yet (see openInWorktree). Deferred so only the instance that stays
-    // mounted takes them — React StrictMode mounts the layout twice in dev — and left queued if
-    // the worktree was switched away again meanwhile, for the next center mounted for it.
-    queueMicrotask(() => {
-      const key = layoutKeyRef.current;
-      if (getCenterApi() !== api || activeLayoutKey() !== key) return;
-      for (const open of getWorktreeUI(layoutWorktree(key)).getState().takePendingOpens()) {
-        dispatchPendingOpen(open);
-      }
-    });
   }, []);
 
   const handleLayoutRestored = useCallback((api: DockviewApi) => {

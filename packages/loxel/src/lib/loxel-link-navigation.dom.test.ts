@@ -41,7 +41,6 @@ mock.module("@/components/ui/toast", () => ({
 const { createDockview } = await import("dockview-react");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 const { setCenterApi } = await import("@/store/tools-bar");
-const { getWorktreeUI } = await import("@/store/worktree-ui");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
 const { holdPanelFocus, isPanelFocusHeld, releasePanelFocus } = await import("./focus-hold");
 const { showLinked } = await import("./loxel-link-navigation");
@@ -101,7 +100,6 @@ beforeEach(() => {
 afterEach(() => {
   setCenterApi(null);
   releasePanelFocus();
-  getWorktreeUI(THERE).getState().takePendingOpens();
   for (const dv of layouts) dv.dispose();
   layouts = [];
 });

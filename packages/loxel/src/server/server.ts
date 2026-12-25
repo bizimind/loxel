@@ -24,6 +24,7 @@ import {
   type WsMessage,
 } from "@/api/ws-protocol";
 import { newSessionSecret } from "@/app-session";
+import { CENTER_LAYOUT_SCOPE, layoutSessionKey } from "@/lib/layout-key-schema";
 import { STOPPING_SERVER_WAIT_MS, type ShutdownTerminals } from "@/parent-channel-protocol";
 import { TerminalHostPool, currentHostBuildId } from "@/terminal-host";
 import { isStorableFavicon } from "@/url-utils";
@@ -50,7 +51,7 @@ import { tomlLspManager, worktreeLspManagers, xmlLspManager } from "./language-s
 import { logger } from "./logger";
 import { NodeModulesChanges } from "./node-modules-changes";
 import { NotificationStore } from "./notification-store";
-import { type InboxMessage, OpenInbox, deliveredNotices } from "./open-inbox";
+import { OpenInbox, deliveredNotices } from "./open-inbox";
 import { listenToParent, parentChannelInput, tellParent } from "./parent-channel";
 import { ProjectFilesService } from "./project-files-service";
 import { addProject, loadProjects } from "./project-store";
@@ -432,43 +433,23 @@ function sendToActiveWindow(windowId: string | null, message: WsMessage): boolea
 }
 
 /**
- * Send an open to the window {@link sendToActiveWindow} would. One without focus for a known
- * worktree (or Home, null) may wait there until the user goes, which outlives the window's memory:
- * the open inbox keeps it until the window says its panel is placed. `worktreePath` is undefined for
- * an open in whatever the window shows, which places it at once. Returns false when no window is
- * connected.
- */
-function openInActiveWindow(
-  windowId: string | null,
-  message: InboxMessage,
-  worktreePath: string | null | undefined,
-): boolean {
-  if (activeWindowSockets(windowId).length === 0) return false;
-  if (message.data.focus !== false || worktreePath === undefined) {
-    return sendToActiveWindow(windowId, message);
-  }
-  const entry = openInbox.addDelivered(message, worktreePath);
-  return sendToActiveWindow(windowId, {
-    type: "open_from_inbox",
-    inboxId: entry.id,
-    message: entry.message,
-  });
-}
-
-/**
- * Hand the open inbox to a window that just said hello, or to the one left in use when another
- * closed: every request no window has placed yet, oldest first, each without focus (the inbox keeps
- * them so), so it waits in its worktree and switches no window there, until a window says it placed
- * the panel (`inbox_open_done`), which tells every window to drop its copy. A window that reloads
- * or closes first gets it again, or leaves it for the next; one that has it already ignores it. One
- * notification per worktree says what opened the first time a request is handed over, since the
- * panel waits unseen in a worktree the user may not be on.
+ * Send `ws` the open inbox requests that no connected window has yet, oldest first. Called when a
+ * window connects, and for a remaining window when another one closes.
+ *
+ * The requests have no focus, so the window stays on its worktree. A notification per worktree tells
+ * the user what was opened, the first time a request is sent. The request stays in the inbox until
+ * the window answers `inbox_open_done`.
  */
 function deliverInbox(ws: ServerWebSocket<WsData>): void {
-  const entries = openInbox.list();
+  const states = [...clients.values()];
+  const entries = openInbox
+    .list()
+    .filter(({ id }) => !states.some(({ inboxOpens }) => inboxOpens.has(id)));
   if (entries.length === 0) return;
-  for (const { id, message } of entries)
+  for (const { id, message } of entries) {
+    clients.get(ws)?.inboxOpens.add(id);
     sendTo(ws, { type: "open_from_inbox", inboxId: id, message });
+  }
   const fresh = entries.filter((entry) => !entry.delivered);
   openInbox.markDelivered(fresh.map((entry) => entry.id));
   for (const { worktreePath, title, body } of deliveredNotices(fresh)) {
@@ -480,9 +461,7 @@ function deliverInbox(ws: ServerWebSocket<WsData>): void {
     });
     broadcastAll({ type: "notification_added", data: notification });
   }
-  if (fresh.length > 0) {
-    log.info(`Delivered ${fresh.length} open(s) queued while no window was connected`);
-  }
+  log.info(`Delivered ${entries.length} open(s) queued while no window was connected`);
 }
 
 /**
@@ -535,19 +514,24 @@ const tabsCommandRequests = new WindowTabsRequests<ServerWebSocket<WsData>, Tabs
 );
 
 /**
- * The window whose tabs of `wtPath` a command is about: the one `windowId` names, else the window in
- * use, but one showing the worktree before one that is not. Null when no window is connected.
+ * The window whose tabs of `wtPath` a command is about, or an open without focus adds to. It is the
+ * window in use (`windowId`'s, or the focused one) if it shows the worktree or has a layout for it,
+ * else another window that does, else the window in use. Null when no window is connected.
  */
 function windowForTabs(
   wtPath: string,
   windowId: string | null,
 ): { ws: ServerWebSocket<WsData>; windowId: string } | null {
   const [inUse] = activeWindowSockets(windowId);
-  const isNamed = windowId !== null && inUse && clients.get(inUse)?.windowId === windowId;
+  if (!inUse) return null;
   const showing = windowsShowing(wtPath);
-  const ws = isNamed || (inUse && showing.includes(inUse)) ? inUse : (showing[0] ?? inUse);
-  const askedId = ws && clients.get(ws)?.windowId;
-  return ws && askedId ? { ws, windowId: askedId } : null;
+  const withLayout = [...clients].flatMap(([ws, { windowId: id }]) =>
+    id && getStore(layoutSessionKey(id, CENTER_LAYOUT_SCOPE, wtPath)) !== null ? [ws] : [],
+  );
+  const candidates = [...showing, ...withLayout];
+  const ws = candidates.includes(inUse) ? inUse : (candidates[0] ?? inUse);
+  const askedId = clients.get(ws)?.windowId;
+  return askedId ? { ws, windowId: askedId } : null;
 }
 
 async function askWindowTabs(
@@ -1259,7 +1243,7 @@ const terminalManager = new TerminalManager(terminalHosts, {
   },
 });
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
-/** What `loxel` asked to open whose panel no window has placed yet. */
+/** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
 /** A panel for the terminal is waiting in the inbox: it is not an orphan. */
 const queuedTerminal = (id: string) => openInbox.holdsTerminal(id);
@@ -1393,8 +1377,7 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
 
     case "inbox_open_done":
       openInbox.remove(msg.inboxId);
-      // Even for a request that expired meanwhile: other windows may still hold a copy.
-      broadcastAll({ type: "inbox_open_placed", inboxId: msg.inboxId });
+      clients.get(ws)?.inboxOpens.delete(msg.inboxId);
       break;
 
     case "tabs_answer":
@@ -1636,7 +1619,7 @@ const routeContext: RouteContext = {
   broadcastToProject,
   broadcastAll,
   sendToActiveWindow,
-  openInActiveWindow,
+  windowWithTabs: (wtPath, windowId) => windowForTabs(wtPath, windowId)?.windowId ?? null,
   sendToWorktreeWindows,
   externalFolderConflict: externalFolderConflictFor,
   getProject: (cwd: string) => projects.get(cwd),
@@ -1672,7 +1655,7 @@ const routeContext: RouteContext = {
   // A window may have connected while the route awaited: it gets the request now, since the inbox
   // goes out only on a window's hello.
   queueForWindow: (message, worktreePath) => {
-    if (openInActiveWindow(null, message, worktreePath)) return "sent";
+    if (clients.size > 0 && sendToActiveWindow(null, message)) return "sent";
     return openInbox.add(message, worktreePath) ? "queued" : "full";
   },
   dropQueuedTerminal,
@@ -1882,7 +1865,11 @@ const server = Bun.serve<WsData>({
         idleTimer = null;
         log.info("Idle timer cancelled — client connected");
       }
-      clients.set(ws, { terminals: new Map(), subscribedWorktrees: new Set() });
+      clients.set(ws, {
+        terminals: new Map(),
+        subscribedWorktrees: new Set(),
+        inboxOpens: new Set(),
+      });
       // First, so the client knows whether this is the server it saw before (see WsClient).
       sendTo(ws, { type: "server_hello", version: getCurrentVersion(), ...serverIdentity });
       sendTo(ws, { type: "notifications_sync", data: notificationStore.getAll() });
@@ -1909,9 +1896,8 @@ const server = Bun.serve<WsData>({
       windowTabsRequests.windowClosed(ws);
       tabsCommandRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
-      agentTerminals.windowClosed(isWindowConnected, activeWindow(null)?.windowId ?? null);
-      // So do the opens waiting in it, which the other windows may not have.
       const [inUse] = activeWindowSockets(null);
+      agentTerminals.windowClosed(isWindowConnected, activeWindow(null)?.windowId ?? null);
       if (inUse && !shuttingDown) deliverInbox(inUse);
       log.debug(`Client disconnected (${clients.size} remaining)`);
 
@@ -2017,7 +2003,7 @@ function startIdleTimer(): void {
   }, IDLE_SHUTDOWN_MS);
 }
 
-/** Destroy the orphaned terminals, other than those whose panels wait in the open inbox. */
+/** Destroy orphaned terminals, except those still waiting in the open inbox. */
 function cleanUpOrphans(): void {
   idleTimer = null;
   const destroyed = terminalManager.destroyOrphans(queuedTerminal);

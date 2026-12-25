@@ -80,8 +80,8 @@ export function releaseClosedPanels(
   };
 }
 
-/** End a terminal whose tab closed, or was never created. */
-export function endTerminal(server: ServerId, terminalId: string): void {
+/** End a terminal whose tab closed. */
+function endTerminal(server: ServerId, terminalId: string): void {
   sendTo(server, { type: "terminal_destroy", id: terminalId });
   usePanelNotificationStore.getState().unregisterPanel(server, terminalId);
 }

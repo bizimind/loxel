@@ -1,5 +1,6 @@
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
+import type { PanelOpenOptions } from "@/api/panel-placement-model";
 import {
   type ServerId,
   type WorktreeRef,
@@ -12,13 +13,12 @@ import type {
   OpenRequestMessage,
   OpenTerminalPanel,
 } from "@/api/ws-protocol";
+import { inOrder, openInLayout } from "@/components/dockview/change-center-layout";
 import { showToast } from "@/components/ui/toast";
 import { queryKeys } from "@/queries/query-keys";
 import { getQueryScope } from "@/queries/use-scope";
 import { queryClient } from "@/query-client";
 import { layoutKeyOf } from "@/store/active-worktree";
-import { setBrowserControlIntent } from "@/store/browser-control";
-import { loadBrowserPage, newBrowserPanelId } from "@/store/browser-pages";
 import {
   type ListedProject,
   deriveProject,
@@ -26,40 +26,34 @@ import {
   useProjectStore,
   whenProjectsLoaded,
 } from "@/store/projects";
-import { getCenterApiLayoutKey, showPanel, showPanelAfterLayoutRestore } from "@/store/tools-bar";
-import type { PendingOpen } from "@/store/worktree-ui";
+import { showPanel, showPanelAfterLayoutRestore } from "@/store/tools-bar";
 import { getCurrentWorktreeUI, getWorktreeUI } from "@/store/worktree-ui";
 import { deriveOwningWorktree, useWorktreeStore } from "@/store/worktrees";
 
 import { releasePanelFocus } from "./focus-hold";
 import { frontendLog } from "./frontend-logger";
-import { dispatchLoxelEvent } from "./loxel-events";
 import type { FileLocation } from "./open-file";
-import { dispatchOpenFile } from "./open-file";
+import { dispatchOpenFile, filePanelType } from "./open-file";
+import {
+  type CenterLayout,
+  type CreateBrowserOptions,
+  createBrowser,
+  createTerminal,
+  openFileBacked,
+} from "./panel-creators";
 
 const log = frontendLog.child("files");
 
-/** The opens sent from outside the window so far: each runs once the last has finished. */
-let openChain: Promise<void> = Promise.resolve();
-
 /**
- * Run an open after those before it, so the targets of one command keep their order even when one
- * has to refresh a worktree list. A failure is reported and does not stop the ones after it.
- * Resolves to what the open resolved to, undefined for a failure.
+ * Queue an open, so the targets of one command keep their order. If it fails, show a toast and
+ * resolve to false; the next ones still run.
  */
-function inOrder<T>(open: () => Promise<T>): Promise<T | undefined> {
-  const run = openChain.then(open).catch((err: unknown) => {
+function openInOrder(open: () => Promise<boolean>): Promise<boolean> {
+  return inOrder(open).catch((err: unknown) => {
     log.error("Failed to open", { error: err instanceof Error ? err : undefined });
     showToast(err instanceof Error ? err.message : "Failed to open");
-    return undefined;
+    return false;
   });
-  openChain = run.then(() => {});
-  return run;
-}
-
-/** Resolves once the opens sent from outside the window so far have finished. */
-export function opensFinished(): Promise<void> {
-  return openChain;
 }
 
 /**
@@ -86,73 +80,38 @@ function activeWorktreeOn(server: ServerId): WorktreeRef | null {
   return activeWorktree?.server === server ? activeWorktree : null;
 }
 
-/**
- * The open inbox requests this window has had, by id (a server-made UUID): the server whose inbox
- * holds each, which is told when the window is done with it, whether it is, and, while its panel is
- * queued, how to give that up.
- */
-const inboxOpens = new Map<string, { server: ServerId; done: boolean; unqueue?: () => void }>();
-
-function inboxOpenDone(inboxId: string): void {
-  const open = inboxOpens.get(inboxId);
-  // Placed, here or in another window.
-  if (!open || open.done) return;
-  open.done = true;
-  api.sendTo(open.server, { type: "inbox_open_done", inboxId });
-}
+/** The open inbox requests this window received, by id, and whether each one opened. */
+const inboxOpens = new Map<string, boolean>();
 
 /**
- * A window placed the panel of `server`'s inbox request `inboxId`: unless this one did, the panel
- * queued for it here is not placed. Sent to every window, this one included.
- */
-export function dropInboxOpen(server: ServerId, inboxId: string): void {
-  const open = inboxOpens.get(inboxId);
-  if (open?.server !== server) return;
-  open.done = true;
-  open.unqueue?.();
-}
-
-/**
- * Open a request the server keeps in its open inbox: one without focus, or one no window was
- * connected for. The server keeps it until a window is done with it: once its panel is placed,
- * which for a panel queued in a worktree not shown is when the user goes there. An open that fails
- * here is left to the other windows.
- * A request this window already had (the server sends them again after a reconnect) is not opened
- * twice, but done with again, in case the server missed that. `server` sent it.
+ * Open a request from `server`'s open inbox and tell the server once the tab is added. If it can't
+ * be opened here, the server keeps it for another window.
+ *
+ * The server resends requests after a reconnect. Those are not opened twice, only confirmed again.
  */
 export async function openFromInbox(
   server: ServerId,
   inboxId: string,
   message: InboxOpenMessage,
 ): Promise<void> {
-  const known = inboxOpens.get(inboxId);
-  if (known !== undefined) {
-    if (known.done) api.sendTo(known.server, { type: "inbox_open_done", inboxId });
-    return;
+  if (!inboxOpens.has(inboxId)) {
+    inboxOpens.set(inboxId, false);
+    inboxOpens.set(inboxId, await openRequest(server, message));
   }
-  inboxOpens.set(inboxId, { server, done: false });
-  // Open here: done. A failed open leaves it to the other windows, or to its expiry.
-  if ((await openRequest(server, message, inboxId)) === false) inboxOpenDone(inboxId);
+  if (inboxOpens.get(inboxId)) api.sendTo(server, { type: "inbox_open_done", inboxId });
 }
 
-/**
- * Open what `POST /api/open` on `server` sent; resolves to true when its panel is queued for
- * later, false when it is open, and undefined when it could not be opened.
- */
-export function openRequest(
-  server: ServerId,
-  message: OpenRequestMessage,
-  inboxId?: string,
-): Promise<boolean | undefined> {
+/** Open what `POST /api/open` on `server` sent. Resolves to false if it could not be opened. */
+export function openRequest(server: ServerId, message: OpenRequestMessage): Promise<boolean> {
   switch (message.type) {
     case "open_file":
-      return openFile(server, message.data, inboxId);
+      return openFile(server, message.data);
     case "open_folder":
       return openFolder(server, message.data.path);
     case "open_terminal":
-      return openTerminal(server, message.data, inboxId);
+      return openTerminal(server, message.data);
     case "open_url":
-      return openUrl(server, message.wtPath, message.data, inboxId);
+      return openUrl(server, message.wtPath, message.data);
     default: {
       const _exhaustive: never = message;
       throw new Error(`Unknown open request: ${String(_exhaustive)}`);
@@ -165,9 +124,11 @@ export function openRequest(
  * that worktree, switching to it if needed; any other folder is opened in the active worktree's
  * Others section, if that worktree is on `server`.
  */
-export async function openFolder(server: ServerId, rawPath: string): Promise<false> {
-  await inOrder(() => revealFolder(server, rawPath));
-  return false;
+export function openFolder(server: ServerId, rawPath: string): Promise<boolean> {
+  return openInOrder(async () => {
+    await revealFolder(server, rawPath);
+    return true;
+  });
 }
 
 async function revealFolder(server: ServerId, rawPath: string): Promise<void> {
@@ -218,14 +179,13 @@ async function revealFolder(server: ServerId, rawPath: string): Promise<void> {
  * Open a file of `server` sent from outside the window (`loxel <file>`, Finder), in the worktree
  * named by `worktreePath` if any. Otherwise a file inside a worktree of `server` opens in that
  * worktree, switching to it if needed, and any other file in the active worktree's Others section
- * if that is on `server`. `placement` is resolved in that worktree's layout once it is mounted.
+ * if that is on `server`. `placement` is resolved in that worktree's layout.
  */
 export function openFile(
   server: ServerId,
   { filePath: path, worktreePath, ...options }: OpenFilePanel,
-  inboxId?: string,
-): Promise<boolean | undefined> {
-  return inOrder(async () => {
+): Promise<boolean> {
+  return openInOrder(async () => {
     await whenProjectsLoaded();
     if (worktreePath) await refreshIfUnlisted(server, worktreePath);
 
@@ -235,10 +195,10 @@ export function openFile(
       activeWorktreeOn(server);
     if (!target) {
       showToast("Open a project before opening other files");
-      return undefined;
+      return false;
     }
-
-    return openInWorktree(target, { kind: "file", path, ...options, inboxId });
+    await openFileIn(target, path, options);
+    return true;
   });
 }
 
@@ -247,17 +207,14 @@ export function openFile(
  * `server` has already started its shell and picked its worktree, or Home (null); the panel goes
  * there, switching to the worktree if the open has focus.
  */
-export function openTerminal(
-  server: ServerId,
-  terminal: OpenTerminalPanel,
-  inboxId?: string,
-): Promise<boolean | undefined> {
-  return inOrder(async () => {
+export function openTerminal(server: ServerId, terminal: OpenTerminalPanel): Promise<boolean> {
+  return openInOrder(async () => {
     await whenProjectsLoaded();
     const { worktreePath } = terminal;
     if (worktreePath) await refreshIfUnlisted(server, worktreePath);
     const target = worktreePath ? worktreeRef(server, worktreePath) : null;
-    return openInWorktree(target, { kind: "terminal", terminal, inboxId });
+    await openInWorktree(target, terminal.focus, (layout) => createTerminal(terminal, layout));
+    return true;
   });
 }
 
@@ -265,21 +222,21 @@ export function openTerminal(
  * Open a page sent from outside the window in a browser panel: of `server`'s `worktreePath`
  * (`loxel <url>`), switching to it if the open has focus, or, for a link opened with Loxel as the
  * browser (no worktree), of the active worktree, else of Home. `incognito` opens an incognito tab.
- * With `control`, the tab's page loads at once, even when the open is queued (see `PendingOpen`).
+ * With `control`, the tab's page loads at once, shown or not.
  */
 export function openUrl(
   server: ServerId,
   worktreePath: string | null,
-  { url, ...options }: Omit<Extract<PendingOpen, { kind: "url" }>, "kind" | "inboxId">,
-  inboxId?: string,
-): Promise<boolean | undefined> {
-  return inOrder(async () => {
+  { url, ...options }: { url: string } & CreateBrowserOptions,
+): Promise<boolean> {
+  return openInOrder(async () => {
     await whenProjectsLoaded();
     if (worktreePath) await refreshIfUnlisted(server, worktreePath);
     const target = worktreePath
       ? worktreeRef(server, worktreePath)
       : useWorktreeStore.getState().activeWorktree;
-    return openInWorktree(target, { kind: "url", url, ...options, inboxId });
+    await openInWorktree(target, options.focus, (layout) => createBrowser(url, options, layout));
+    return true;
   });
 }
 
@@ -309,90 +266,34 @@ export async function showWorktree(target: WorktreeRef): Promise<void> {
   if (!sameOptionalWorktreeRef(target, activeWorktree)) await switchWorktree(target);
 }
 
-/** Give up an open waiting for its worktree to be shown, in this window and the open inbox. */
-export function cancelPendingOpen(target: WorktreeRef, open: PendingOpen): void {
-  getWorktreeUI(target).getState().dropPendingOpen(open);
-  if (open.inboxId) inboxOpenDone(open.inboxId);
-}
-
 /**
- * Open now if the target's editor area is mounted; otherwise — while a worktree switch swaps it
- * in, or before it first mounts — queue the panel for it, behind anything already waiting there.
- * An open with focus switches to the target worktree; one without waits for the user to go there.
- * A null target is Home, which is only targeted while it is the layout shown. Resolves to true when
- * the panel was queued.
+ * Add a tab to `target`'s layout with `open`. A null target is Home. The window switches to the
+ * worktree unless `focus` is false.
  */
-async function openInWorktree(target: WorktreeRef | null, open: PendingOpen): Promise<boolean> {
-  if (open.kind === "url" && open.control) {
-    const { panelId, intent } = open.control;
-    setBrowserControlIntent(panelId, intent);
-    loadBrowserPage(panelId, {
-      layoutKey: layoutKeyOf(target),
-      url: open.url,
-      incognito: open.incognito === true,
-    });
-  }
-  const focus = (open.kind === "terminal" ? open.terminal.focus : open.focus) !== false;
-  // Opened for the user to type in, whatever was shown without focus before.
-  if (focus) releasePanelFocus();
-  const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
-  const isActive = sameOptionalWorktreeRef(target, activeWorktree);
-  const inboxOpen = open.inboxId ? inboxOpens.get(open.inboxId) : undefined;
-  // Placed in another window while this one looked up its worktree.
-  if (inboxOpen?.done) return false;
-  const ui = getWorktreeUI(target).getState();
-  const centerReady = isActive && getCenterApiLayoutKey() === layoutKeyOf(target);
-  if (centerReady && ui.pendingOpens.length === 0) {
-    dispatchPendingOpen(open);
-    return false;
-  }
-  // The page's tab is listed (`loxel tabs`) before its panel exists, with the id it will have: the
-  // same one in every window the open inbox hands it to, so a reload does not change it.
-  const queued: PendingOpen =
-    open.kind === "url"
-      ? { ...open, panelId: open.control?.panelId ?? newBrowserPanelId(open.inboxId) }
-      : open;
-  ui.queueOpen(queued);
-  if (inboxOpen) inboxOpen.unqueue = () => ui.dropPendingOpen(queued);
-  if (focus && target !== null && !isActive) await switchWorktree(target);
-  return true;
-}
-
-/**
- * Create the panel a {@link PendingOpen} describes in the mounted center layout. Creation goes
- * through the typed window events, like every other panel, so this module does not depend on the
- * panel creators. The open inbox request it came from, if any, is done with; one another window
- * placed meanwhile is not placed again.
- */
-export function dispatchPendingOpen(open: PendingOpen): void {
-  if (open.inboxId) {
-    // Placed already: in another window, or here from an earlier copy of the request.
-    if (inboxOpens.get(open.inboxId)?.done !== false) return;
-    inboxOpenDone(open.inboxId);
-  }
-  switch (open.kind) {
-    case "file":
-      dispatchOpenFile(open.path, open.location, open);
-      break;
-    case "url": {
-      const panelId = open.panelId ?? open.control?.panelId;
-      dispatchLoxelEvent("loxel-create-browser", {
-        url: open.url,
-        placement: open.placement,
-        focus: open.focus,
-        ...(open.incognito ? { incognito: true } : {}),
-        ...(panelId ? { panelId } : {}),
-      });
-      break;
-    }
-    case "terminal":
-      dispatchLoxelEvent("loxel-create-terminal", open.terminal);
-      break;
-    default: {
-      const _exhaustive: never = open;
-      throw new Error(`Unknown pending open: ${String(_exhaustive)}`);
+async function openInWorktree(
+  target: WorktreeRef | null,
+  focus: boolean | undefined,
+  open: (layout: CenterLayout) => void,
+): Promise<void> {
+  if (focus !== false) {
+    // Opened for the user to type in, whatever was shown without focus before.
+    releasePanelFocus();
+    const { activeWorktree, switchWorktree } = useWorktreeStore.getState();
+    if (target !== null && !sameOptionalWorktreeRef(target, activeWorktree)) {
+      await switchWorktree(target);
     }
   }
+  await openInLayout(layoutKeyOf(target), open);
+}
+
+function openFileIn(
+  target: WorktreeRef,
+  path: string,
+  { location, ...options }: PanelOpenOptions & { location?: FileLocation },
+): Promise<void> {
+  return openInWorktree(target, options.focus, (layout) => {
+    openFileBacked(filePanelType(path), path, { ...options, params: location }, layout);
+  });
 }
 
 /**
@@ -428,8 +329,8 @@ function openFileInItsWorktree(
   server: ServerId,
   path: string,
   location: FileLocation | undefined,
-): Promise<void> {
-  return inOrder(async () => {
+): Promise<boolean> {
+  return openInOrder(async () => {
     await whenProjectsLoaded();
     // Home's drafts are kept on the window's server.
     const { homeDraftsDir } = useProjectStore.getState();
@@ -441,17 +342,18 @@ function openFileInItsWorktree(
       path.startsWith(homeDraftsDir + "/")
     ) {
       dispatchOpenFile(path, location);
-      return;
+      return true;
     }
     const projects = projectsOf(server);
     const owner = owningWorktree(server, path);
     if (owner) {
-      await openInWorktree(owner, { kind: "file", path, ...(location ? { location } : {}) });
-      return;
+      await openFileIn(owner, path, { location });
+      return true;
     }
     const project = deriveProject(path, projects);
     if (project) showToast(`${path} is inside ${project.name} but not in any of its worktrees`);
     else if (projects.length > 0) showToast(`${path} is in none of your projects`);
     else showToast("Open a project before opening other files");
+    return false;
   });
 }
