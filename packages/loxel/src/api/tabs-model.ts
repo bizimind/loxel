@@ -4,6 +4,19 @@
  */
 import { z } from "zod";
 
+/** A group, or parts of the editor area sitting side by side or stacked, in that order. */
+export type LayoutNode =
+  | { group: string }
+  | { arrange: "left-to-right" | "top-to-bottom"; children: LayoutNode[] };
+const LayoutNodeSchema: z.ZodType<LayoutNode> = z.union([
+  z.object({ group: z.string() }),
+  z.object({
+    arrange: z.enum(["left-to-right", "top-to-bottom"]),
+    /** At least two, none arranged the same way as this. */
+    children: z.array(z.lazy(() => LayoutNodeSchema)),
+  }),
+]);
+
 export const WorktreeTabSchema = z.object({
   /**
    * Names the tab in its worktree's layout: the tab's dockview panel id, the same after a worktree
@@ -11,8 +24,13 @@ export const WorktreeTabSchema = z.object({
    * credential for controlling the page.
    */
   id: z.string(),
-  /** The kind of panel: `terminal`, `browser`, `codeEditor`, `editor` (Markdown), ... */
+  /** The kind of panel: `terminal`, `browser`, `code-editor`, `diff`, ... */
   type: z.string(),
+  /**
+   * What a panel that shows several kinds of content shows: a `diff`'s `git`, `patch` or `files`, a
+   * `code-editor`'s `file` or `virtual` (text with no file, from a language server).
+   */
+  source: z.string().optional(),
   title: z.string(),
   /** The layout's active tab: at most one is. */
   active: z.boolean(),
@@ -44,17 +62,9 @@ export const WorktreeTabsSchema = z.object({
   shown: z.boolean(),
   /** The group filling the editor area while it is maximized, which hides the others. */
   maximized: z.string().nullable(),
-  /**
-   * How the groups are arranged: one string per row of the editor area, naming the group in each
-   * column. A group that spans rows or columns is named in each (`["g1 g2", "g1 g3"]`). One that
-   * holds no listed tab, being empty or only incognito, is named too.
-   */
-  layout: z.array(z.string()),
-  /** The width of each column of `layout`, as a percentage. */
-  columns: z.array(z.string()),
-  /** The height of each row of `layout`, as a percentage. */
-  rows: z.array(z.string()),
-  /** The groups that float over the others, in no row or column; left out when there are none. */
+  /** How the groups are arranged in the editor area; null when it has none. */
+  layout: LayoutNodeSchema.nullable(),
+  /** The groups that float over the others, not in `layout`; left out when there are none. */
   floating: z.array(z.string()).optional(),
   tabs: z.array(WorktreeTabSchema),
 });

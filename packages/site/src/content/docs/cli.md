@@ -169,9 +169,13 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
   "windowId": "0b6e8c1e-41a3-4f0c-9d6c-1b0c6b4a2f10",
   "shown": true,
   "maximized": null,
-  "layout": ["g1 g2", "g1 g3"],
-  "columns": ["60%", "40%"],
-  "rows": ["50%", "50%"],
+  "layout": {
+    "arrange": "left-to-right",
+    "children": [
+      { "group": "g1" },
+      { "arrange": "top-to-bottom", "children": [{ "group": "g2" }, { "group": "g3" }] }
+    ]
+  },
   "tabs": [
     {
       "id": "terminal-5f0c…",
@@ -189,7 +193,9 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 
 ### How the tabs are arranged
 
-`layout` is a map of the editor area. Each string is a row, from top to bottom, and names the group in each column, from left to right. A group named more than once spans that space: above, `g1` fills the left side, with `g2` over `g3` on the right. `columns` and `rows` give the widths and heights. Floating groups aren't on the map: they are listed in `floating` when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
+`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g1` is on the left, with `g2` over `g3` to its right. It is `null` when there are no groups. Floating groups are listed in `floating` instead, when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
+
+Group ids say where tabs are now. Read them again before you use them rather than storing them: a closed group's id can come back as another group's.
 
 `shown` is `true` while the window shows this worktree. `maximized` is the group filling the editor area while it is [maximized](/docs/panel-layout#center), or `null`; the other groups are hidden behind it.
 
@@ -197,18 +203,19 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 
 Tabs are listed group by group, in the order of the tab bar.
 
-| Field      | On                     | Meaning                                                                                                                             |
-| ---------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `id`       | Every tab              | Identifies the tab in its worktree. It stays the same when you move the tab, switch worktrees or reload. Don't rely on what's in it |
-| `type`     | Every tab              | `terminal`, `browser`, `codeEditor`, `editor` (Markdown), `excalidraw`, `media`, `diff` and so on; new types may appear             |
-| `title`    | Every tab              | The title on the tab                                                                                                                |
-| `active`   | Every tab              | `true` for the worktree's active tab                                                                                                |
-| `visible`  | Every tab              | `true` for the tab in front in its group                                                                                            |
-| `group`    | Every tab              | The group (split) the tab is in now, as `layout` names it, or `null` for a terminal whose tab isn't placed yet (see below)          |
-| `filePath` | Tabs showing a file    | The file's absolute path                                                                                                            |
-| `url`      | Browser tabs           | The page's address                                                                                                                  |
-| `running`  | Terminals              | Whether the terminal's shell is running. The shell stays open after a command exits, so this isn't the command's status             |
-| `unread`   | Terminals and browsers | Whether the tab has a [notification](/docs/coding-agents#notifications) you haven't seen                                            |
+| Field      | On                     | Meaning                                                                                                                                                                                                                 |
+| ---------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`       | Every tab              | Identifies the tab in its worktree. It stays the same when you move the tab, switch worktrees or reload. Don't rely on what's in it                                                                                     |
+| `type`     | Every tab              | `terminal`, `browser`, `code-editor`, `markdown-editor`, `drawing`, `media`, `diff` or `database`; new types may appear                                                                                                 |
+| `source`   | Diffs and code editors | What the tab shows. A `diff`: `git` changes, a `patch` from a Markdown file, or two `files` compared. A `code-editor`: a `file`, or `virtual` text that isn't a file, such as a library's source from a language server |
+| `title`    | Every tab              | The title on the tab                                                                                                                                                                                                    |
+| `active`   | Every tab              | `true` for the worktree's active tab                                                                                                                                                                                    |
+| `visible`  | Every tab              | `true` for the tab in front in its group                                                                                                                                                                                |
+| `group`    | Every tab              | The group (split) the tab is in now, as `layout` names it, or `null` for a terminal whose tab isn't placed yet (see below)                                                                                              |
+| `filePath` | Tabs showing a file    | The file's absolute path                                                                                                                                                                                                |
+| `url`      | Browser tabs           | The page's address                                                                                                                                                                                                      |
+| `running`  | Terminals              | Whether the terminal's shell is running. The shell stays open after a command exits, so this isn't the command's status                                                                                                 |
+| `unread`   | Terminals and browsers | Whether the tab has a [notification](/docs/coding-agents#notifications) you haven't seen                                                                                                                                |
 
 Each window keeps its own tabs for a worktree. The command lists those of the window of the Loxel terminal it runs in; if that window has none saved for the worktree, or you run it outside Loxel, those of the most recently focused window, then of the window that saved the worktree's tabs last, then those of the last window you closed. `windowId` says which window they are from, or is `null` when they aren't an open window's. A worktree you never opened has an empty list.
 

@@ -146,14 +146,13 @@ describe("GET /api/tabs", () => {
       windowId: CALLER,
       shown: false,
       maximized: null,
-      layout: ["g2 g5"],
-      columns: ["50%", "50%"],
-      rows: ["100%"],
+      layout: { arrange: "left-to-right", children: [{ group: "g2" }, { group: "g5" }] },
       floating: ["g7"],
       tabs: [
         {
           id: `codeeditor-${file}`,
-          type: "codeEditor",
+          type: "code-editor",
+          source: "file",
           title: "a.ts",
           active: false,
           visible: false,
@@ -192,6 +191,57 @@ describe("GET /api/tabs", () => {
         },
       ],
     });
+  });
+
+  test("shows how nested splits are arranged, without splits of one part", async () => {
+    const layoutOf = async (root: object, orientation: string) => {
+      const saved = { ...JSON.parse(row({})), maximizedGroup: undefined };
+      save(CALLER, JSON.stringify({ ...saved, data: { grid: { root, orientation }, panels: {} } }));
+      return (await tabs()).layout;
+    };
+    const branch = (...data: object[]) => ({ type: "branch", data });
+    const [a, b, c] = [leaf("1", []), leaf("2", []), leaf("3", [])];
+
+    expect(await layoutOf(branch(a, branch(b, c)), "HORIZONTAL")).toEqual({
+      arrange: "left-to-right",
+      children: [
+        { group: "g1" },
+        { arrange: "top-to-bottom", children: [{ group: "g2" }, { group: "g3" }] },
+      ],
+    });
+    expect(await layoutOf(branch(branch(a, b), c), "VERTICAL")).toEqual({
+      arrange: "top-to-bottom",
+      children: [
+        { arrange: "left-to-right", children: [{ group: "g1" }, { group: "g2" }] },
+        { group: "g3" },
+      ],
+    });
+    // The middle split has one part, so its parts are side by side with `a`.
+    expect(await layoutOf(branch(a, branch(branch(b, c))), "HORIZONTAL")).toEqual({
+      arrange: "left-to-right",
+      children: [{ group: "g1" }, { group: "g2" }, { group: "g3" }],
+    });
+    expect(await layoutOf(branch(a), "HORIZONTAL")).toEqual({ group: "g1" });
+    expect(await layoutOf(branch(), "HORIZONTAL")).toBeNull();
+  }, 30_000);
+
+  test("names each kind of panel, and drops one Loxel no longer has", async () => {
+    const components = ["editor", "excalidraw", "virtualDocument", "diff", "patchDiff", "compare"];
+    const panels = [...components, "localDb", "codingAgent"].map((contentComponent) => [
+      contentComponent,
+      { contentComponent },
+    ]);
+    save(CALLER, row(Object.fromEntries(panels)));
+    const named = (await tabs()).tabs.map(({ type, source }) => (source ? [type, source] : [type]));
+    expect(named).toEqual([
+      ["markdown-editor"],
+      ["drawing"],
+      ["code-editor", "virtual"],
+      ["diff", "git"],
+      ["diff", "patch"],
+      ["diff", "files"],
+      ["database"],
+    ]);
   });
 
   test("says whether the window shows the worktree, and the group maximized there", async () => {

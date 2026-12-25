@@ -6,10 +6,10 @@ import { z } from "zod";
 
 import { type ServerNotification, isPanelSource } from "@/api/notification-model";
 import { type RunningTerminal, terminalPanelId } from "@/api/running-terminals-model";
-import type { WorktreeTab, WorktreeTabs } from "@/api/tabs-model";
+import type { LayoutNode, WorktreeTab, WorktreeTabs } from "@/api/tabs-model";
 import { CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
+import type { CenterPanelType } from "@/store/panel-config";
 
-import { layoutMap } from "./layout-map";
 import type { SavedLayout } from "./store-db";
 
 const GroupSchema = z.object({
@@ -21,11 +21,9 @@ type Group = z.infer<typeof GroupSchema>;
 
 /** A dockview grid node: a branch of nodes, or a leaf holding a group. */
 interface GridNode {
-  size?: number;
   data: GridNode[] | Group;
 }
 const GridNodeSchema: z.ZodType<GridNode> = z.object({
-  size: z.number().optional(),
   data: z.union([z.array(z.lazy(() => GridNodeSchema)), GroupSchema]),
 });
 const GridSchema = z.object({
@@ -90,8 +88,49 @@ function detachedGroups({ floatingGroups = [], popoutGroups = [] }: Layout): Gro
   ]);
 }
 
+/**
+ * What callers see of each panel type (its dockview component): the kind of panel, and apart from it
+ * what the panel shows. Scripts depend on these names, so renaming a component must not change them.
+ */
+const PUBLIC_TYPES: Record<
+  CenterPanelType | "virtualDocument",
+  Pick<WorktreeTab, "type" | "source">
+> = {
+  terminal: { type: "terminal" },
+  browser: { type: "browser" },
+  codeEditor: { type: "code-editor", source: "file" },
+  virtualDocument: { type: "code-editor", source: "virtual" },
+  editor: { type: "markdown-editor" },
+  excalidraw: { type: "drawing" },
+  media: { type: "media" },
+  diff: { type: "diff", source: "git" },
+  patchDiff: { type: "diff", source: "patch" },
+  compare: { type: "diff", source: "files" },
+  localDb: { type: "database" },
+};
+
+function isPanelType(component: string): component is keyof typeof PUBLIC_TYPES {
+  return Object.hasOwn(PUBLIC_TYPES, component);
+}
+
 /** A group's id outside dockview, whose bare numbers would pass for anything. */
 const groupId = (id: string) => `g${id}`;
+
+/**
+ * How the groups under a grid node are arranged, or null for a node with none. Splits alternate:
+ * the parts of a side by side split are stacked in turn. Dockview keeps a split with a single part
+ * where a neighbour closed; that part takes its place.
+ */
+function arrangement({ data }: GridNode, sideBySide: boolean): LayoutNode | null {
+  if (!Array.isArray(data)) return { group: groupId(data.id) };
+  const arrange = sideBySide ? "left-to-right" : "top-to-bottom";
+  const children = data.flatMap((part) => {
+    const node = arrangement(part, !sideBySide);
+    if (node === null) return [];
+    return "arrange" in node && node.arrange === arrange ? node.children : [node];
+  });
+  return children.length > 1 ? { arrange, children } : (children[0] ?? null);
+}
 
 interface WorktreeTabsInput {
   worktree: string;
@@ -142,18 +181,22 @@ export function worktreeTabs({
       group.views.flatMap((id): WorktreeTab[] => {
         const panel = layout.panels[id];
         if (!panel || panel.params?.incognito) return [];
-        const { contentComponent: type, title = "", params } = panel;
+        const { contentComponent: component, title = "", params } = panel;
+        // Saved by a version that had it: a window drops it when it restores the layout.
+        if (!isPanelType(component)) return [];
         const visible = group.activeView === id;
         return [
           {
             id,
-            type,
+            ...PUBLIC_TYPES[component],
             title,
             active: visible && group.id === layout.activeGroup,
             visible,
             group: groupId(group.id),
             ...(params?.filePath === undefined ? {} : { filePath: params.filePath }),
-            ...(type === "browser" ? { url: params?.url ?? "", unread: notified.has(id) } : {}),
+            ...(component === "browser"
+              ? { url: params?.url ?? "", unread: notified.has(id) }
+              : {}),
             ...(params?.terminalId === undefined ? {} : terminalStatus(params.terminalId)),
           },
         ];
@@ -182,7 +225,7 @@ export function worktreeTabs({
 
   if (!chosen) {
     const nothing = { windowId: null, shown: false, maximized: null };
-    return { worktree, ...nothing, layout: [], columns: [], rows: [], tabs: waiting };
+    return { worktree, ...nothing, layout: null, tabs: waiting };
   }
   const { windowId, layout, maximizedGroup } = chosen;
   const shown = windowId !== null && isShownIn(windowId);
@@ -193,7 +236,7 @@ export function worktreeTabs({
     shown,
     // The state ends when the window leaves the worktree.
     maximized: shown && maximizedGroup !== undefined ? groupId(maximizedGroup) : null,
-    ...layoutMap(layout.grid.root, layout.grid.orientation !== "VERTICAL", groupId),
+    layout: arrangement(layout.grid.root, layout.grid.orientation !== "VERTICAL"),
     ...(floating.length > 0 ? { floating } : {}),
     tabs: [...tabsOf(layout), ...waiting],
   };
