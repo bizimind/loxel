@@ -183,8 +183,7 @@ interface ManagedSession {
   syncing: Promise<void> | null;
   /**
    * Set once its program ended while no server was connected, and the host kept it: the next
-   * attach shows what its client missed, then its exit. It no longer counts as running, nor as an
-   * orphan to end, so a panel that mounts later still gets what it missed.
+   * attach shows what its client missed, then its exit. It no longer counts as running.
    */
   ended: TerminalSessionEnd | null;
 }
