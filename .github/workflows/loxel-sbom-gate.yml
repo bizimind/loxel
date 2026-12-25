@@ -5,6 +5,10 @@ name: Loxel SBOM gate
 # Linux, so the platform packages differ from the macOS app's: each macOS build scans its own SBOM.
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: "The ref to scan (the caller's commit by default)"
+        type: string
 
 permissions:
   contents: read
@@ -15,6 +19,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

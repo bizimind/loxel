@@ -26,6 +26,7 @@ on:
       - "packages/loxel/scripts/build-server.ts"
       - "packages/loxel/scripts/check-binary-arch.ts"
       - "packages/loxel/scripts/language-server-binaries.ts"
+      - "packages/loxel/scripts/language-server-manifest.ts"
       - "packages/loxel/scripts/language-servers/**"
       - "packages/loxel/scripts/build-*-lsp.ts"
       - "packages/loxel/scripts/build-astro-ls.ts"
@@ -36,6 +37,7 @@ on:
       - "packages/loxel/scripts/copy-typescript.ts"
       - "packages/loxel/scripts/go-toolchain.ts"
       - "packages/loxel/scripts/go-toolchain.json"
+      - "packages/loxel/scripts/pinned-download.ts"
       - "packages/loxel/scripts/resolve-package.ts"
       - "packages/loxel/scripts/*-module/**"
 

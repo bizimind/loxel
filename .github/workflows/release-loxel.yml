@@ -25,6 +25,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/loxel-sbom-gate.yml
+    with:
+      # What check-and-bump releases, which may be newer than this run's commit.
+      ref: main
 
   check-and-bump:
     needs: sbom-gate
