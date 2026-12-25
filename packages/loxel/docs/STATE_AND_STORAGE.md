@@ -106,9 +106,19 @@ Two details matter when changing this:
 
 - `stores.db` has no schema migrations; its schema is one key/value table.
 - Persisted store shapes are versioned by zustand: `settings-store.ts` is at `version: 18` with a stepwise `migrate` (each `version <= n` block upgrades one step), and `keybinding-store.ts` is at `version: 1`. Stores without `version` rely on `merge` or default spreading to tolerate missing fields.
-- Layouts carry their own `layoutVersion`; a mismatch discards the saved layout instead of migrating it (see below). A change that must keep saved layouts converts them as they are read, without a new version, as [group ids](PANELS_AND_LAYOUT.md#group-ids) are.
+- Layouts carry their own `layoutVersion`; a mismatch discards the saved layout instead of migrating it (see below). A change that must keep saved layouts adds a [migration](#migrations) instead of a new version.
 - `projects.db` creates its table if missing and imports a legacy `projects.json` once, renaming it to `projects.json.bak`.
 - Review databases use `PRAGMA user_version` (currently 2).
+
+### Migrations
+
+Code that converts data saved in an older format lives in [src/server/migrations/](../src/server/migrations/), one file per migration, and nowhere else. [run-migrations.ts](../src/server/migrations/run-migrations.ts) runs them at every server start, before [index.ts](../src/server/index.ts) loads any module that reads the state and so before a window is served. All other code knows only the current format.
+
+- **Adding one.** Create `<date added>-<what it converts>.ts`, whose header says what it converts, why, and when it was added, and append its `Migration` to `MIGRATIONS`. Convert every row at once, and recognise old data by its shape: there is no record of applied migrations, so a second run must change nothing. That also covers branches of different ages sharing the dev state directory. A row that cannot be read is left alone. Keep a row's `updated_at`, which [crash recovery](#layout-persistence) compares.
+- **Not a migration.** A new field with a default is filled in when the data is loaded (see [Adding a persisted field](#adding-a-persisted-field)). Terminal hosts of another version are handled by the [terminal host protocol](TERMINAL_HOST.md). Storage only the browser has (IndexedDB) is out of the server's reach.
+- **Failure.** Each migration runs in a transaction of its own. One that throws changes nothing, is logged, and runs again at the next start; startup goes on.
+- **Backup.** Before the first change of a start, the whole database is copied to `<database>.backup` beside it, over the previous backup. A start that converts nothing leaves the backup alone. To restore one, quit Loxel, delete the database with its `-wal` and `-shm` files, and rename the backup.
+- **Removing one.** A migration stays for 30 days (`GRACE_DAYS` in [expired-migrations.ts](../scripts/expired-migrations.ts)) from the first published GitHub release that has it. A merge does not start the period, since a release can fail or come later. The `expired-migrations.yml` workflow checks weekly and keeps one issue listing those that can go: delete the file, its entry in `MIGRATIONS` and its tests. Data older than that is read like any other unreadable data.
 
 ## Layout persistence
 
@@ -145,7 +155,7 @@ A worktree's rows, in every window's session and in canonical, are deleted when 
 | `run/session-token`                              | [session-token.ts](../src/server/session-token.ts)                                                                                      | The session secret of a server started without the app, or of a demo's (0600); see [ARCHITECTURE.md](ARCHITECTURE.md#request-admission)                               |
 | `server-id`                                      | [server-identity.ts](../src/server/server-identity.ts)                                                                                  | The server's `serverId`, generated on first start; see [ARCHITECTURE.md](ARCHITECTURE.md#websocket)                                                                   |
 
-All SQLite files are opened with `PRAGMA journal_mode = WAL` and `busy_timeout = 5000`. `notifications.db` and `open-inbox.db` each hold one `items(seq, id, data)` table of JSON documents in insertion order: the server keeps the list in memory, writes every change through (with `synchronous = NORMAL`, since terminals can notify as fast as they print), and reads it back, parsed with the list's schema, only at startup. They have no migrations; a row that no longer parses is dropped, an unreadable file is moved aside, and a failed write removes the file, leaving the list in memory for that server.
+A `<database>.backup` is a copy from before the last [migration](#migrations) that changed that database. All SQLite files are opened with `PRAGMA journal_mode = WAL` and `busy_timeout = 5000`. `notifications.db` and `open-inbox.db` each hold one `items(seq, id, data)` table of JSON documents in insertion order: the server keeps the list in memory, writes every change through (with `synchronous = NORMAL`, since terminals can notify as fast as they print), and reads it back, parsed with the list's schema, only at startup. They have no migrations; a row that no longer parses is dropped, an unreadable file is moved aside, and a failed write removes the file, leaving the list in memory for that server.
 
 ## Settings
 
@@ -188,7 +198,7 @@ The renderer uses browser storage only where state is per window or must exist w
 
 1. Add the field and its default to the store, and add it to `partialize`.
 2. Add it to the store's `SyncTarget.getState` in [store-sync.ts](../src/store/store-sync.ts) with the same shape, plus `deserialize` if it is not plain JSON. Settings needs no step here: its `partialize` and sync target share `persistedSettings`.
-3. If older persisted data lacks the field and the default spread is not enough, bump `version` and add a `migrate` step (settings) or handle it in `merge`. If the change moves a field the server reads (`terminal.notificationSequences`, `autoCheckForUpdates`), update its reader ([terminal-settings.ts](../src/server/terminal-settings.ts), `isAutoCheckEnabled` in [persisted-settings.ts](../src/server/persisted-settings.ts)) with it.
+3. If older persisted data needs converting, not only the default, add a [migration](#migrations) of its row. If the change moves a field the server reads (`terminal.notificationSequences`, `autoCheckForUpdates`), update its reader ([terminal-settings.ts](../src/server/terminal-settings.ts), `isAutoCheckEnabled` in [persisted-settings.ts](../src/server/persisted-settings.ts)) with it.
 4. For a new persisted store, add a `createServerStorage("<key>")` instance in [server-storage.ts](../src/store/server-storage.ts) and a `SyncTarget` for the key.
 5. If the field contains a secret, make sure the server encrypts it with [secret storage](#secrets) before it reaches `stores.db`.
 

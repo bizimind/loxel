@@ -1,0 +1,48 @@
+name: Expired Migrations
+
+# Keeps one issue listing the state migrations Loxel can drop, once their grace period since their
+# first published release is over. See packages/loxel/docs/STATE_AND_STORAGE.md.
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: expired-migrations
+
+jobs:
+  report:
+    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    timeout-minutes: 5
+    steps:
+      # Every commit and tag, without old file contents.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Remove expired state migrations
+        run: |
+          bun packages/loxel/scripts/expired-migrations.ts > "$RUNNER_TEMP/body.md"
+          if [ ! -s "$RUNNER_TEMP/body.md" ]; then
+            echo "No expired migrations"
+            exit 0
+          fi
+          # Its own issue only: anyone can open one with this title.
+          ISSUE=$(gh issue list --state open --author "app/github-actions" --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$ISSUE" ]; then
+            gh issue edit "$ISSUE" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$TITLE" --label chore,package:loxel --body-file "$RUNNER_TEMP/body.md"
+          fi

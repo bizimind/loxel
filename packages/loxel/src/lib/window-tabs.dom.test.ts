@@ -119,15 +119,6 @@ describe("windowTabs", () => {
     });
   });
 
-  test("names the groups of a layout saved with numeric ids the same every time", async () => {
-    store(branch(leaf("1", ["x"]), leaf("2")), { x: { id: "x", contentComponent: "media" } });
-    const answer = await windowTabs(WT);
-    const group = answer.tabs[0]?.group;
-    expect(group).toMatch(/^g[0-9a-f]{4}$/);
-    expect(answer.layout).toMatchObject({ children: [{ group }, {}] });
-    expect(await windowTabs(WT)).toEqual(answer);
-  });
-
   test("adds what waits there to open, with the id its tab will have", async () => {
     store(leaf("g0001", ["codeeditor-/open.ts"]), {
       "codeeditor-/open.ts": { id: "codeeditor-/open.ts", contentComponent: "codeEditor" },

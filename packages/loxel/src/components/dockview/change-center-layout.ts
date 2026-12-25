@@ -10,6 +10,7 @@ import { type LayoutKey, activeLayoutKey } from "@/store/active-worktree";
 import { getCenterApi, getCenterApiLayoutKey, subscribeCenterApi } from "@/store/tools-bar";
 
 import { releaseClosedPanels } from "./closed-panels";
+import { newGroupId } from "./group-ids";
 import { layoutSnapshot } from "./layout-snapshot";
 import { isOuterSwapping, replaceSavedLayout, savedLayout } from "./PersistedLayout";
 
@@ -60,6 +61,7 @@ export async function changeCenterLayout<T>(
 
   const api = createDockview(document.createElement("div"), {
     createComponent: () => ({ element: document.createElement("div"), init: () => {} }),
+    groupIdGenerator: newGroupId,
   });
   try {
     if (layout) {
