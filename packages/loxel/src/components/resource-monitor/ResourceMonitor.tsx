@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { MachineUsage } from "@/api/resource-usage-model";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { formatBytes, formatCpu } from "@/lib/format-usage";
 import {
   MAX_GROUP_ROWS,
   type MonitorTab,
@@ -15,12 +13,14 @@ import {
   filterTree,
   flattenProcesses,
   matchesQuery,
+  sumUsage,
 } from "@/lib/resource-tree";
 import { cn } from "@/lib/utils";
 import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
 
 import { type StopKind, showMonitorTab, stopNode } from "./resource-actions";
 import { type ResourceRowData, ResourceTable } from "./ResourceTable";
+import { UsageSummary } from "./UsageSummary";
 import { useResourceNames } from "./use-resource-names";
 
 type View = "tree" | "processes";
@@ -35,28 +35,6 @@ const MAX_FLAT_ROWS = 300;
 
 /** The kinds of row that start expanded. */
 const OPEN_KINDS: ReadonlySet<ResourceNode["kind"]> = new Set(["project", "worktree", "detached"]);
-
-function machineSummary({
-  cpuPercent,
-  cores,
-  memoryUsedBytes,
-  memoryTotalBytes,
-  swapUsedBytes,
-}: MachineUsage): string {
-  const cpu = cpuPercent === null ? "…" : `${Math.round(cpuPercent)}%`;
-  const memory = memoryUsedBytes === null ? "" : `${formatBytes(memoryUsedBytes)} of `;
-  return [
-    `CPU ${cpu} of ${cores} cores`,
-    `Memory ${memory}${formatBytes(memoryTotalBytes)}`,
-    ...(swapUsedBytes ? [`Swap ${formatBytes(swapUsedBytes)}`] : []),
-  ].join(" · ");
-}
-
-function totalSummary(tree: readonly ResourceNode[]): string {
-  const cpu = tree.reduce((sum, { total }) => sum + (total.cpu ?? 0), 0);
-  const memory = tree.reduce((sum, { total }) => sum + total.memory, 0);
-  return `CPU ${formatCpu(cpu)} of a core · Memory ${formatBytes(memory)}`;
-}
 
 interface ResourceMonitorProps {
   /** Called when the user goes to a tab. */
@@ -88,6 +66,8 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     () => (usage ? buildResourceTree(usage, { names, tabs, showAllTabs }) : []),
     [usage, names, tabs, showAllTabs],
   );
+
+  const loxel = useMemo(() => sumUsage(tree.map(({ total }) => total)), [tree]);
 
   const rows = useMemo(() => {
     const held = isHeld ? places.current : null;
@@ -182,6 +162,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   return (
     <>
+      {usage && <UsageSummary loxel={loxel} machine={usage.machine} />}
       <div className="border-border flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-5 py-2.5 text-xs">
         <div role="group" aria-label="View" className="bg-foreground/6 flex rounded-md p-0.5">
           {VIEWS.map(({ id, label }) => (
@@ -211,7 +192,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           className="h-7 w-56 px-2 text-xs"
         />
         {view === "tree" && (
-          <label className="text-muted-foreground flex items-center gap-2">
+          <label className="text-muted-foreground ml-auto flex items-center gap-2">
             <Switch
               checked={showAllTabs}
               onCheckedChange={setShowAllTabs}
@@ -219,14 +200,6 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
             />
             Show all tabs
           </label>
-        )}
-        {usage && (
-          <dl className="text-muted-foreground ml-auto grid grid-cols-[auto_auto] gap-x-2 tabular-nums">
-            <dt>In Loxel</dt>
-            <dd className="text-foreground">{totalSummary(tree)}</dd>
-            <dt>This computer</dt>
-            <dd>{machineSummary(usage.machine)}</dd>
-          </dl>
         )}
       </div>
       {(failure ?? error) && (

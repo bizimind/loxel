@@ -145,6 +145,13 @@ describe("ResourceMonitor", () => {
     expect(cells(rowOf("Task"))).toEqual(["157%", "–", "4 MB", "–"]);
   });
 
+  test("shows Loxel's share of the whole computer", () => {
+    // 157% of one core is 15.7% of ten.
+    expect(screen.getByTitle("157% of one core, as in the table").textContent).toBe("Loxel 16%");
+    expect(screen.getByText("40%").parentElement?.textContent).toBe("40% of 10 cores");
+    expect(screen.getByText("1 GB").parentElement?.textContent).toBe("1 GB of 2 GB");
+  });
+
   test("resizes a column by its left edge, and resets it on a double click", () => {
     const header = screen.getByRole("columnheader", { name: "Memory" });
     const handle = header.querySelector(".cursor-col-resize")!;

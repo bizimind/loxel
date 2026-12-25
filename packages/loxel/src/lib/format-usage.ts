@@ -11,7 +11,7 @@ export function formatBytes(bytes: number): string {
     unit++;
   }
   const digits = unit >= 2 && value < 100 ? 1 : 0;
-  return `${value.toFixed(digits)} ${UNITS[unit]}`;
+  return `${value.toFixed(digits).replace(/\.0$/, "")} ${UNITS[unit]}`;
 }
 
 /** For example `0%`, `3.2%` or `238%`. */

@@ -112,7 +112,7 @@ function add(a: Usage, b: Usage): Usage {
   };
 }
 
-function sum(usages: readonly Usage[]): Usage {
+export function sumUsage(usages: readonly Usage[]): Usage {
   return usages.reduce(add, NOTHING);
 }
 
@@ -132,7 +132,7 @@ function container(
     own: null,
     ...node,
     children,
-    total: sum(children.map(({ total }) => total)),
+    total: sumUsage(children.map(({ total }) => total)),
     size: sizeOf(children),
   };
 }
@@ -156,7 +156,7 @@ function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceN
     label: name,
     ...(command && command !== name ? { detail: command } : {}),
     own,
-    total: add(own, sum(children.map(({ total }) => total))),
+    total: add(own, sumUsage(children.map(({ total }) => total))),
     children,
     size: 1 + sizeOf(children),
     ...(canEnd(process) ? { processes: [{ pid, started }] } : {}),
@@ -236,8 +236,8 @@ function groupNode(
     label: name,
     count: members.length,
     ...(members.length > MAX_GROUP_ROWS ? { detail: `first ${MAX_GROUP_ROWS} listed` } : {}),
-    own: sum(members.map(({ own }) => own ?? NOTHING)),
-    total: sum(members.map(({ total }) => total)),
+    own: sumUsage(members.map(({ own }) => own ?? NOTHING)),
+    total: sumUsage(members.map(({ total }) => total)),
     children: members,
     size: sizeOf(members),
     ...(first && canEnd(first)
@@ -321,7 +321,7 @@ function terminalNode(
     label: tab?.title || "Terminal",
     ...(shell ? { detail: shell.name } : {}),
     own,
-    total: add(own, sum(children.map(({ total }) => total))),
+    total: add(own, sumUsage(children.map(({ total }) => total))),
     children,
     size: sizeOf(children) + (shell ? 1 : 0),
     terminalId: id,

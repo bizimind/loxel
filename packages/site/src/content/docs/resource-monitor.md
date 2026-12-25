@@ -7,7 +7,7 @@ order: 3
 
 With many agents at work, each starting builds, tests and dev servers of its own, a slow computer doesn't tell you which of them is to blame. The Resource Monitor does. Press `Cmd+Alt+U`, or run **Open Resource Monitor** from the command palette (`Cmd+Shift+P`).
 
-It covers everything Loxel runs, in every project and window. Other apps aren't listed, but the line at the top right shows your computer's total use beside Loxel's.
+It covers everything Loxel runs, in every project and window. Other apps aren't listed, but the bars at the top show your computer's total use and Loxel's share of it.
 
 ## Find what's heavy
 
