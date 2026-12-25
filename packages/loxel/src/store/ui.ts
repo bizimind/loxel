@@ -21,14 +21,6 @@ interface UIState {
   diffViewMode: DiffViewMode;
   setDiffViewMode: (mode: DiffViewMode) => void;
 
-  // Graph settings
-  showAllBranches: boolean;
-  setShowAllBranches: (show: boolean) => void;
-
-  // Diff file tree expansion toggle (global preference)
-  diffFileTreeExpanded: boolean;
-  setDiffFileTreeExpanded: (expanded: boolean) => void;
-
   // Branch favorites
   favoriteBranches: Set<string>;
   toggleFavoriteBranch: (name: string) => void;
@@ -56,12 +48,6 @@ export const useUIStore = create<UIState>()(
       diffViewMode: "split",
       setDiffViewMode: (mode) => set({ diffViewMode: mode }),
 
-      showAllBranches: true,
-      setShowAllBranches: (show) => set({ showAllBranches: show }),
-
-      diffFileTreeExpanded: true,
-      setDiffFileTreeExpanded: (expanded) => set({ diffFileTreeExpanded: expanded }),
-
       favoriteBranches: new Set<string>(),
       toggleFavoriteBranch: (name) =>
         set((s) => ({ favoriteBranches: toggleSet(s.favoriteBranches, name) })),
@@ -83,8 +69,6 @@ export const useUIStore = create<UIState>()(
       storage: createJSONStorage(() => serverUiStorage),
       partialize: (state) => ({
         diffViewMode: state.diffViewMode,
-        showAllBranches: state.showAllBranches,
-        diffFileTreeExpanded: state.diffFileTreeExpanded,
         favoriteBranches: Array.from(state.favoriteBranches),
         logExcludedLevels: Array.from(state.logExcludedLevels),
         logExcludedCategories: Array.from(state.logExcludedCategories),

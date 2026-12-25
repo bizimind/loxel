@@ -113,7 +113,7 @@ describe("a server with no window connected", () => {
       const res = await overSocket({ filePath: file, focus: false, queue: true });
       expect(res.status).toBe(202);
       expect(await res.json()).toEqual({ ok: true, queued: true });
-      // Without `queue`, as from an older CLI or the app itself, it still waits for a window.
+      // Without `queue`, as from the app itself, it still waits for a window.
       expect((await overSocket({ filePath: file })).status).toBe(503);
       // A terminal starts at once, and its shell ends with this server (SIGTERM ends terminals): the
       // next server drops its panel rather than show a new shell in it.

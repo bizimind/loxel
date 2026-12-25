@@ -208,11 +208,6 @@ export class SocketTerminalHost implements TerminalHost {
     return this.capabilities.has(capability);
   }
 
-  /** Sessions known to run in this host, spawns still unanswered included. */
-  get sessionCount(): number {
-    return this.sessions.size;
-  }
-
   get isGone(): boolean {
     return this.state === "gone";
   }
@@ -364,11 +359,6 @@ export class SocketTerminalHost implements TerminalHost {
    */
   disconnect(sessions: DisconnectMode): Promise<void> {
     return this.leave({ type: "disconnect", sessions }, sessions === "end");
-  }
-
-  /** End every session and the host, which may speak a protocol this server does not. */
-  terminate(): Promise<void> {
-    return this.leave({ type: "terminate" }, true);
   }
 
   /** Close the connection without a `disconnect`, as a crash would: the host's grace period runs. */

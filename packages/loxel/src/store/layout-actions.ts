@@ -12,7 +12,7 @@
  */
 import type { DockviewApi, DockviewGroupPanel } from "dockview-react";
 
-import { isCenterPanel, ZONE_MIN_SIZES } from "./panel-config";
+import { ZONE_MIN_SIZES } from "./panel-config";
 import type { SidebarZone } from "./settings-store";
 import { getCurrentWorktreeToolsBar } from "./worktree-tools-bar";
 
@@ -85,11 +85,9 @@ export function findAdjacentCenterGroup(
  * actual DOM layout, not from any store.
  */
 export function getGroupZone(api: DockviewApi, group: DockviewGroupPanel): SidebarZone | "center" {
-  if (group.panels.some((p) => p.id === "centerHost" || isCenterPanel(p.id))) return "center";
+  if (group.panels.some((p) => p.id === "centerHost")) return "center";
 
-  const centerGroup = api.groups.find((g) =>
-    g.panels.some((p) => p.id === "centerHost" || isCenterPanel(p.id)),
-  );
+  const centerGroup = api.groups.find((g) => g.panels.some((p) => p.id === "centerHost"));
   if (!centerGroup) return "left";
 
   const groupRect = group.element.getBoundingClientRect();

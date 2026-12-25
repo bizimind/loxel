@@ -8,17 +8,9 @@ import type { BranchInfo } from "@/api/git-models";
 
 import { parseBranchOutput } from "../parsers/refs";
 import { readOnlyGitEnv } from "./git-env";
-import { getBranches, getRecentBranchNames, getRefs, getStashes } from "./refs";
+import { getBranches, getRecentBranchNames, getRefs } from "./refs";
 import type { TempRepo } from "./test-utils";
-import {
-  branch,
-  checkoutBranch,
-  commit,
-  createBareRepo,
-  createRepo,
-  tag,
-  writeFile,
-} from "./test-utils";
+import { branch, checkoutBranch, commit, createBareRepo, createRepo, tag } from "./test-utils";
 
 let template: TempRepo;
 
@@ -427,31 +419,6 @@ describe("branch reflog times", () => {
       await expectSameAsPerBranch(bare.path, worktree);
     } finally {
       await rm(worktree, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("getStashes", () => {
-  test("returns stash entries", async () => {
-    const repo = await template.copy();
-    try {
-      await writeFile(repo.path, "a.txt", "stashed change");
-      await $`git -C ${repo.path} stash push -m "test stash"`.quiet();
-      const stashes = await getStashes(repo.path);
-      expect(stashes).toHaveLength(1);
-      expect(stashes[0]!.message).toContain("test stash");
-    } finally {
-      await repo.cleanup();
-    }
-  });
-
-  test("returns empty for no stashes", async () => {
-    const repo = await template.copy();
-    try {
-      const stashes = await getStashes(repo.path);
-      expect(stashes).toHaveLength(0);
-    } finally {
-      await repo.cleanup();
     }
   });
 });

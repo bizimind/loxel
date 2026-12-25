@@ -28,82 +28,79 @@ interface ReviewState {
   setActiveReview: (id: string | null) => void;
 }
 
-export const {
-  useStore: useReviewStore,
-  getCurrent: getCurrentReviewStore,
-  purge: purgeReviewWorktree,
-} = createWorktreeStore<ReviewState>((set) => ({
-  reviews: [],
-  selectedReviewIds: [],
-  activeReviewId: null,
-  loading: false,
+export const { useStore: useReviewStore, getCurrent: getCurrentReviewStore } =
+  createWorktreeStore<ReviewState>((set) => ({
+    reviews: [],
+    selectedReviewIds: [],
+    activeReviewId: null,
+    loading: false,
 
-  fetchReviews: async () => {
-    const wt = getQueryScope().activeWorktree;
-    if (!wt) return;
-    set({ loading: true });
-    try {
-      const reviews = await api.getReviews(wt);
-      set({ reviews, loading: false });
-    } catch (err) {
-      log.error("Failed to fetch reviews", { error: err instanceof Error ? err : undefined });
-      set({ loading: false });
-    }
-  },
+    fetchReviews: async () => {
+      const wt = getQueryScope().activeWorktree;
+      if (!wt) return;
+      set({ loading: true });
+      try {
+        const reviews = await api.getReviews(wt);
+        set({ reviews, loading: false });
+      } catch (err) {
+        log.error("Failed to fetch reviews", { error: err instanceof Error ? err : undefined });
+        set({ loading: false });
+      }
+    },
 
-  createReview: async (name, context) => {
-    const wt = requireActiveWorktree();
-    try {
-      const review = await api.createReview(wt, { name, context });
+    createReview: async (name, context) => {
+      const wt = requireActiveWorktree();
+      try {
+        const review = await api.createReview(wt, { name, context });
+        set((s) => ({
+          reviews: [review, ...s.reviews],
+          selectedReviewIds: [...s.selectedReviewIds, review.id],
+          activeReviewId: review.id,
+        }));
+        return review;
+      } catch (err) {
+        log.error("Failed to create review", { error: err instanceof Error ? err : undefined });
+        throw err;
+      }
+    },
+
+    deleteReview: async (id) => {
+      const wt = requireActiveWorktree();
+      await api.deleteReview(wt, id);
       set((s) => ({
-        reviews: [review, ...s.reviews],
-        selectedReviewIds: [...s.selectedReviewIds, review.id],
-        activeReviewId: review.id,
+        reviews: s.reviews.filter((r) => r.id !== id),
+        selectedReviewIds: s.selectedReviewIds.filter((rid) => rid !== id),
+        activeReviewId: s.activeReviewId === id ? null : s.activeReviewId,
       }));
-      return review;
-    } catch (err) {
-      log.error("Failed to create review", { error: err instanceof Error ? err : undefined });
-      throw err;
-    }
-  },
+    },
 
-  deleteReview: async (id) => {
-    const wt = requireActiveWorktree();
-    await api.deleteReview(wt, id);
-    set((s) => ({
-      reviews: s.reviews.filter((r) => r.id !== id),
-      selectedReviewIds: s.selectedReviewIds.filter((rid) => rid !== id),
-      activeReviewId: s.activeReviewId === id ? null : s.activeReviewId,
-    }));
-  },
+    renameReview: async (id, name) => {
+      const wt = requireActiveWorktree();
+      const updated = await api.updateReview(wt, id, { name });
+      set((s) => ({ reviews: s.reviews.map((r) => (r.id === id ? updated : r)) }));
+    },
 
-  renameReview: async (id, name) => {
-    const wt = requireActiveWorktree();
-    const updated = await api.updateReview(wt, id, { name });
-    set((s) => ({ reviews: s.reviews.map((r) => (r.id === id ? updated : r)) }));
-  },
-
-  toggleReviewSelection: (id) => {
-    set((s) => {
-      if (s.selectedReviewIds.includes(id)) {
+    toggleReviewSelection: (id) => {
+      set((s) => {
+        if (s.selectedReviewIds.includes(id)) {
+          return {
+            selectedReviewIds: s.selectedReviewIds.filter((rid) => rid !== id),
+            activeReviewId: s.activeReviewId === id ? null : s.activeReviewId,
+          };
+        }
         return {
-          selectedReviewIds: s.selectedReviewIds.filter((rid) => rid !== id),
-          activeReviewId: s.activeReviewId === id ? null : s.activeReviewId,
+          selectedReviewIds: [...s.selectedReviewIds, id],
+          activeReviewId: s.activeReviewId ?? id,
         };
-      }
-      return {
-        selectedReviewIds: [...s.selectedReviewIds, id],
-        activeReviewId: s.activeReviewId ?? id,
-      };
-    });
-  },
+      });
+    },
 
-  setActiveReview: (id) => {
-    set((s) => {
-      if (id && !s.selectedReviewIds.includes(id)) {
-        return { activeReviewId: id, selectedReviewIds: [...s.selectedReviewIds, id] };
-      }
-      return { activeReviewId: id };
-    });
-  },
-}));
+    setActiveReview: (id) => {
+      set((s) => {
+        if (id && !s.selectedReviewIds.includes(id)) {
+          return { activeReviewId: id, selectedReviewIds: [...s.selectedReviewIds, id] };
+        }
+        return { activeReviewId: id };
+      });
+    },
+  }));

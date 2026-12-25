@@ -100,24 +100,18 @@ function matchedByPredicates(keys: ReadonlyArray<readonly unknown[]>) {
   );
 }
 
-const STAGED_DIFF = queryKeys.diff(PROJECT, { type: "staged", worktree: WT_PATH });
-const UNSTAGED_DIFF = queryKeys.diff(PROJECT, { type: "unstaged", worktree: WT_PATH });
 const UNCOMMITTED_DIFF = queryKeys.diff(PROJECT, { type: "uncommitted", worktree: WT_PATH });
 const COMMIT_DIFF = queryKeys.diff(PROJECT, { type: "commit", commit: "abc" });
 const OTHER_PROJECT_DIFF = queryKeys.diff(localRef("/other"), {
-  type: "staged",
+  type: "uncommitted",
   worktree: WT_PATH,
 });
-const OTHER_SERVER_DIFF = queryKeys.diff(PROJECT_ELSEWHERE, { type: "staged", worktree: WT_PATH });
-const DIFF_KEYS = [
-  STAGED_DIFF,
-  UNSTAGED_DIFF,
-  UNCOMMITTED_DIFF,
-  COMMIT_DIFF,
-  OTHER_PROJECT_DIFF,
-  OTHER_SERVER_DIFF,
-];
-const WORKING_TREE_DIFFS = [STAGED_DIFF, UNSTAGED_DIFF, UNCOMMITTED_DIFF];
+const OTHER_SERVER_DIFF = queryKeys.diff(PROJECT_ELSEWHERE, {
+  type: "uncommitted",
+  worktree: WT_PATH,
+});
+const DIFF_KEYS = [UNCOMMITTED_DIFF, COMMIT_DIFF, OTHER_PROJECT_DIFF, OTHER_SERVER_DIFF];
+const WORKING_TREE_DIFFS = [UNCOMMITTED_DIFF];
 
 describe("useWsBridge connections", () => {
   test("a message names the paths of the server whose socket delivered it", () => {
@@ -232,7 +226,7 @@ describe("useWsBridge file messages", () => {
       queryKeys.externalFiles(PROJECT, WT),
     ]);
     // Only this worktree's working-tree diffs and directory listings.
-    const otherWtDiff = queryKeys.diff(PROJECT, { type: "staged", worktree: `${WT_PATH}2` });
+    const otherWtDiff = queryKeys.diff(PROJECT, { type: "uncommitted", worktree: `${WT_PATH}2` });
     const ownDirs = [
       queryKeys.dirContents(PROJECT, WT_PATH),
       queryKeys.dirContents(PROJECT, `${WT_PATH}/src`),

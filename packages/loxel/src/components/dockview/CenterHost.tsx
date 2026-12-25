@@ -25,7 +25,6 @@ import { getWorktreeUI } from "@/store/worktree-ui";
 
 import { CenterWatermark } from "./center-watermark";
 import { releaseClosedPanels } from "./closed-panels";
-import { syncTerminalsFromLayout } from "./default-layout";
 import { newGroupId } from "./group-ids";
 import { MaximizedGroupActions } from "./maximized-group-actions";
 import { centerComponents, centerTabComponents, homeComponents, homeTabComponents } from "./panels";
@@ -86,9 +85,6 @@ function CenterLayout({
   const handleApiReady = useCallback((api: DockviewApi) => {
     setCenterApi(api, layoutKeyRef.current);
 
-    // Populate terminal instances from restored layout
-    syncTerminals(api, layoutKeyRef.current);
-
     restoreLayoutWhenAnotherGroupActivates(api);
 
     // Not during layout swaps — both the center's own swap (worktree switch
@@ -108,10 +104,6 @@ function CenterLayout({
     });
   }, []);
 
-  const handleLayoutRestored = useCallback((api: DockviewApi) => {
-    syncTerminals(api, layoutKeyRef.current);
-  }, []);
-
   const handleClear = useCallback((api: DockviewApi) => {
     withDrawingCachePreserved(() => api.clear());
   }, []);
@@ -126,7 +118,6 @@ function CenterLayout({
         groupIdGenerator={newGroupId}
         createDefaultLayout={() => {}}
         onApiReady={handleApiReady}
-        onLayoutRestored={handleLayoutRestored}
         performClear={handleClear}
         components={components}
         tabComponents={tabComponents}
@@ -138,9 +129,4 @@ function CenterLayout({
       />
     </div>
   );
-}
-
-/** Rebuild the worktree's terminal bookkeeping from its layout. Home's terminals are in no tools bar. */
-function syncTerminals(api: DockviewApi, layoutKey: LayoutKey): void {
-  if (layoutKey !== HOME_LAYOUT_KEY) syncTerminalsFromLayout(api);
 }

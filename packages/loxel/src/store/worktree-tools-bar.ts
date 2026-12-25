@@ -1,5 +1,5 @@
 /**
- * Per-worktree tools bar state (entries, active panels, terminals, sidebar sizes).
+ * Per-worktree tools bar state (entries, active panels, sidebar sizes).
  * Each worktree gets its own store instance via the worktree store factory.
  */
 import type { PanelId } from "./panel-config";
@@ -22,12 +22,6 @@ export interface ToolsBarEntry {
   panelId: PanelId;
 }
 
-export interface TerminalInstance {
-  id: string;
-  title: string;
-  terminalId: string;
-}
-
 interface WorktreeToolsBarState {
   leftEntries: ToolsBarEntry[];
   bottomEntries: ToolsBarEntry[];
@@ -37,37 +31,17 @@ interface WorktreeToolsBarState {
   activeBottomPanel: PanelId | null;
   activeRightPanel: PanelId | null;
 
-  /** Terminal instances tracked for PTY lifecycle (create/destroy). */
-  terminals: TerminalInstance[];
-
   /** Last-known expanded size for each sidebar zone (for collapse/expand restoration). */
   sidebarSizes: SidebarSizes;
-
-  addTerminal: (instance: TerminalInstance) => void;
-  removeTerminal: (id: string) => void;
 }
 
-export const {
-  useStore: useWorktreeToolsBar,
-  getStore: getWorktreeToolsBar,
-  getCurrent: getCurrentWorktreeToolsBar,
-  purge: purgeToolsBarWorktree,
-} = createWorktreeStore<WorktreeToolsBarState>((set) => ({
-  ...DEFAULT_TOOLBAR_ENTRIES,
+export const { useStore: useWorktreeToolsBar, getCurrent: getCurrentWorktreeToolsBar } =
+  createWorktreeStore<WorktreeToolsBarState>(() => ({
+    ...DEFAULT_TOOLBAR_ENTRIES,
 
-  activeLeftPanel: DEFAULT_ACTIVE_LEFT,
-  activeBottomPanel: DEFAULT_ACTIVE_BOTTOM,
-  activeRightPanel: DEFAULT_ACTIVE_RIGHT,
+    activeLeftPanel: DEFAULT_ACTIVE_LEFT,
+    activeBottomPanel: DEFAULT_ACTIVE_BOTTOM,
+    activeRightPanel: DEFAULT_ACTIVE_RIGHT,
 
-  terminals: [],
-
-  sidebarSizes: { ...ZONE_INITIAL_SIZES },
-
-  addTerminal: (instance) => {
-    set((s) => ({ terminals: [...s.terminals, instance] }));
-  },
-
-  removeTerminal: (id) => {
-    set((s) => ({ terminals: s.terminals.filter((t) => t.id !== id) }));
-  },
-}));
+    sidebarSizes: { ...ZONE_INITIAL_SIZES },
+  }));

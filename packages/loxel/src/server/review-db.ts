@@ -7,7 +7,13 @@ import { z } from "zod";
 
 import type { ContentAnchor } from "@/api/comment-model";
 import { ContentAnchorSchema } from "@/api/comment-model";
-import type { Comment, CommentThread, Review, ReviewContext } from "@/api/review-model";
+import type {
+  Comment,
+  CommentThread,
+  Review,
+  ReviewContext,
+  UpdateReviewRequest,
+} from "@/api/review-model";
 import { ReviewContextSchema } from "@/api/review-model";
 
 import { config } from "./config";
@@ -232,24 +238,19 @@ export class ReviewDb {
     return { id, name, context, createdAt: now, updatedAt: now, threadCount: 0 };
   }
 
-  updateReview(id: string, updates: { name?: string; context?: ReviewContext }): Review | null {
+  updateReview(id: string, { name }: UpdateReviewRequest): Review | null {
     const now = new Date().toISOString();
     const raw = this.db.prepare("SELECT * FROM reviews WHERE id = ?").get(id);
     if (!raw) return null;
     const row = ReviewRowSchema.parse(raw);
 
-    const name = updates.name ?? row.name;
-    const context = updates.context ? JSON.stringify(updates.context) : row.context;
-
-    this.db
-      .prepare("UPDATE reviews SET name = ?, context = ?, updated_at = ? WHERE id = ?")
-      .run(name, context, now, id);
+    this.db.prepare("UPDATE reviews SET name = ?, updated_at = ? WHERE id = ?").run(name, now, id);
 
     const { cnt: count } = CountSchema.parse(
       this.db.prepare("SELECT COUNT(*) as cnt FROM comment_threads WHERE review_id = ?").get(id),
     );
 
-    return reviewRowToModel({ ...row, name, context, updated_at: now }, count);
+    return reviewRowToModel({ ...row, name, updated_at: now }, count);
   }
 
   deleteReview(id: string): boolean {

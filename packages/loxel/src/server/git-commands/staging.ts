@@ -6,46 +6,6 @@ import { validatePath } from "./validation";
 
 const log = logger.child("git");
 
-export async function stageFiles(cwd: string, files: string[]): Promise<void> {
-  if (files.length === 0) return;
-  log.debug(`Staging ${files.length} file(s)`);
-  for (const file of files) {
-    validatePath(file);
-  }
-  await runGit(["--literal-pathspecs", "add", "--", ...files], { cwd });
-}
-
-export async function unstageFiles(cwd: string, files: string[]): Promise<void> {
-  if (files.length === 0) return;
-  log.debug(`Unstaging ${files.length} file(s)`);
-  for (const file of files) {
-    validatePath(file);
-  }
-  await runGit(["--literal-pathspecs", "restore", "--staged", "--", ...files], { cwd });
-}
-
-export async function stageHunk(cwd: string, patch: string): Promise<void> {
-  const { exitCode, stderr } = await runGit(["apply", "--cached", "-"], {
-    cwd,
-    stdin: patch,
-    nothrow: true,
-  });
-  if (exitCode !== 0) {
-    throw new Error(`Failed to stage hunk: ${stderr || `exit code ${exitCode}`}`);
-  }
-}
-
-export async function unstageHunk(cwd: string, patch: string): Promise<void> {
-  const { exitCode, stderr } = await runGit(["apply", "--cached", "--reverse", "-"], {
-    cwd,
-    stdin: patch,
-    nothrow: true,
-  });
-  if (exitCode !== 0) {
-    throw new Error(`Failed to unstage hunk: ${stderr || `exit code ${exitCode}`}`);
-  }
-}
-
 export async function discardChanges(cwd: string, files: string[]): Promise<void> {
   if (files.length === 0) return;
   log.debug(`Discarding changes in ${files.length} file(s)`);

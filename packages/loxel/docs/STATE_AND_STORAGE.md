@@ -38,7 +38,7 @@ Stores built on the factory, all in memory only:
 | Store                                                            | Holds                                                                                                                                           |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | [worktree-ui.ts](../src/store/worktree-ui.ts)                    | Graph search and filters, selected diff/project file, diff file kept open while edited, expanded folders, pending reveal and pending file opens |
-| [worktree-tools-bar.ts](../src/store/worktree-tools-bar.ts)      | Tool bar entries per zone, active sidebar panels, terminal instances, last sidebar sizes                                                        |
+| [worktree-tools-bar.ts](../src/store/worktree-tools-bar.ts)      | Tool bar entries per zone, active sidebar panels, last sidebar sizes                                                                            |
 | [worktree-repository.ts](../src/store/worktree-repository.ts)    | Selected commits and diff source                                                                                                                |
 | [worktree-reviews.ts](../src/store/worktree-reviews.ts)          | Review list and selection for the review overlay (see [CODE_REVIEW.md](CODE_REVIEW.md))                                                         |
 | [file-search.ts](../src/store/file-search.ts) (`useRecentFiles`) | Quick Open's recently opened files; the file index itself is a query (`queryKeys.fileIndex`)                                                    |

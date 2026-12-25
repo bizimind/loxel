@@ -106,7 +106,6 @@ interface WorktreeUIState {
   selectedProjectFile: string | null;
   setSelectedProjectFile: (file: string | null) => void;
   expandedProjectFolders: Set<string>;
-  toggleProjectFolder: (folder: string) => void;
   setExpandedProjectFolders: (folders: Set<string>) => void;
   /** Update selected file when a path is renamed or moved. */
   renameProjectPaths: (oldPrefix: string, newPrefix: string) => void;
@@ -132,7 +131,6 @@ export const {
   useStore: useWorktreeUI,
   getStore: getWorktreeUI,
   getCurrent: getCurrentWorktreeUI,
-  purge: purgeUIWorktree,
 } = createWorktreeStore<WorktreeUIState>((set, get) => ({
   branchesPanelCollapsed: false,
   toggleBranchesPanel: () => set((s) => ({ branchesPanelCollapsed: !s.branchesPanelCollapsed })),
@@ -167,13 +165,6 @@ export const {
   selectedProjectFile: null,
   setSelectedProjectFile: (file) => set({ selectedProjectFile: file }),
   expandedProjectFolders: new Set(),
-  toggleProjectFolder: (folder) =>
-    set((s) => {
-      const next = new Set(s.expandedProjectFolders);
-      if (next.has(folder)) next.delete(folder);
-      else next.add(folder);
-      return { expandedProjectFolders: next };
-    }),
   setExpandedProjectFolders: (folders) => set({ expandedProjectFolders: new Set(folders) }),
   pendingReveal: null,
   setPendingReveal: (reveal) => set({ pendingReveal: reveal }),

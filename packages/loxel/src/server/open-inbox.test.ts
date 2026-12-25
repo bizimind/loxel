@@ -4,20 +4,22 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type InboxMessage, OpenInbox, deliveredNotices, sweepOrphans } from "./open-inbox";
+import type { InboxOpenMessage } from "@/api/ws-protocol";
+
+import { OpenInbox, deliveredNotices, sweepOrphans } from "./open-inbox";
 
 const HOUR = 60 * 60_000;
 
-const terminal = (terminalId: string, title?: string): InboxMessage => ({
+const terminal = (terminalId: string, title?: string): InboxOpenMessage => ({
   type: "open_terminal",
   data: { terminalId, cwd: "/wt", worktreePath: "/wt", ...(title ? { title } : {}), focus: false },
 });
 // As the inbox keeps them: without focus.
-const file = (filePath: string): InboxMessage => ({
+const file = (filePath: string): InboxOpenMessage => ({
   type: "open_file",
   data: { filePath, focus: false },
 });
-const page = (url: string): InboxMessage => ({
+const page = (url: string): InboxOpenMessage => ({
   type: "open_url",
   wtPath: "/wt",
   data: { url, focus: false },
@@ -140,7 +142,7 @@ describe("OpenInbox", () => {
 });
 
 describe("deliveredNotices", () => {
-  const entry = (message: InboxMessage, worktreePath: string | null) => ({
+  const entry = (message: InboxOpenMessage, worktreePath: string | null) => ({
     id: crypto.randomUUID(),
     queuedAt: 0,
     message,

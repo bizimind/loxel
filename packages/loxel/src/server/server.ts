@@ -1605,7 +1605,6 @@ const requestPolicy = {
 
 /** What the REST routes may do to server state; see routes.ts. */
 const routeContext: RouteContext = {
-  broadcastToSubscribers,
   broadcastToProject,
   broadcastAll,
   sendToActiveWindow,

@@ -294,7 +294,6 @@ function AddProjectDialog({ open, onClose }: { open: boolean; onClose: () => voi
               else if (locationPickerTarget === "clone") setCloneDestination(path);
               setShowLocationPicker(false);
             }}
-            allowNonGitFolders
           />
         </div>
       </DialogShell>
@@ -611,7 +610,7 @@ function ImportFlow({
         </div>
 
         {/* Inline folder picker */}
-        <FolderPickerContent onSelect={onBrowseSelect} allowNonGitFolders />
+        <FolderPickerContent onSelect={onBrowseSelect} />
       </div>
     );
   }

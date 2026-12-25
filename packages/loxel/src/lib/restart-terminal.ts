@@ -10,7 +10,6 @@ import type { ServerId } from "@/api/worktree-ref";
 import { requestConfirmation } from "@/components/ui/confirm-dialog-host";
 import { frontendLog } from "@/lib/frontend-logger";
 import { usePanelNotificationStore } from "@/store/panel-notifications";
-import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
 
 const uiLog = frontendLog.child("ui");
 
@@ -54,9 +53,6 @@ export function restartTerminal(
   const nextId = crypto.randomUUID();
   api.sendTo(server, { type: "terminal_destroy", id: terminalId });
   usePanelNotificationStore.getState().unregisterPanel(server, terminalId);
-  const toolsBar = getCurrentWorktreeToolsBar().getState();
-  toolsBar.removeTerminal(panel.id);
-  toolsBar.addTerminal({ id: panel.id, title: panel.title ?? "Terminal", terminalId: nextId });
   // The panel's Terminal sees the new ID, detaches its xterm from the old session and attaches a
   // fresh one, which spawns the new shell.
   panel.updateParameters({ terminalId: nextId });

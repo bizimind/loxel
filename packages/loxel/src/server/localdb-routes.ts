@@ -318,11 +318,7 @@ export function handleLocalDbRequest(
 
   // /tables/:name
   const tableMatch = path.match(/^\/tables\/([^/]+)$/);
-  if (tableMatch?.[1]) {
-    const name = tableMatch[1];
-    if (method === "GET") return handleGetSchema(req, ctx, name);
-    if (method === "DELETE") return handleDropTable(req, ctx, name);
-  }
+  if (tableMatch?.[1] && method === "DELETE") return handleDropTable(req, ctx, tableMatch[1]);
 
   // /tables/:name/schema
   const schemaMatch = path.match(/^\/tables\/([^/]+)\/schema$/);

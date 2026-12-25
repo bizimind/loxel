@@ -105,19 +105,11 @@
     <script src="/d3.min.js"></script>
     <script type="module">
       // Data pipeline:
-      //   records (from stdin or /data.json) → apply config.filter
+      //   records (from /data.json) → apply config.filter
       //     → group by record.path → sum config.valueField (default 1) → tree
       async function loadJson(url) {
         const res = await fetch(url).catch(() => null);
         return res?.ok ? res.json() : null;
-      }
-      async function loadData() {
-        return (
-          window.__TREEMAP_DATA__ ??
-          window.__LOC_DATA__ ??
-          (await loadJson("/data.json")) ??
-          (await loadJson("/loc-data.json"))
-        );
       }
 
       function renderFatal(message, detail) {
@@ -139,10 +131,13 @@
         document.body.append(box);
       }
 
-      const [rawData, configFile] = await Promise.all([loadData(), loadJson("/config.json")]);
+      const [rawData, configFile] = await Promise.all([
+        loadJson("/data.json"),
+        loadJson("/config.json"),
+      ]);
       if (!Array.isArray(rawData) || rawData.length === 0) {
         renderFatal(
-          "Pipe a JSON array of records into vite on stdin, or place `data.json` next to index.html.",
+          "The server returned no records from /data.json: the plugin found nothing to show.",
           "Each record needs a `path` field and optional numeric/categorical fields.\n" +
             'Example: [{"path":"src/a.ts","lines":142}]',
         );
@@ -157,13 +152,6 @@
         valueField: urlParams.get("valueField") ?? configFile?.valueField ?? "value",
         filter: configFile?.filter ?? {},
       };
-      // Legacy {path, lines} shape: auto-detect if valueField is default & records carry `lines`.
-      if (
-        config.valueField === "value" &&
-        rawData.some((d) => d.lines != null && d.value == null)
-      ) {
-        config.valueField = "lines";
-      }
 
       // Apply filter: each key in filter must match record[key]. Array values mean "one of".
       function matchesFilter(record) {

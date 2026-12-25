@@ -58,13 +58,13 @@ describe("server connections", () => {
   });
 
   test("bodies carry the bare path, and server-wide calls take the server", async () => {
-    await api.stageFiles(worktreeRef(OTHER, "/repo"), ["a.ts"]);
+    await api.discardChanges(worktreeRef(OTHER, "/repo"), ["a.ts"]);
     await api.getProjects(OTHER);
     await setGoToolchainChoice(worktreeRef(OTHER, "/repo"), { goPath: null });
     await getGoEnv(worktreeRef(OTHER, "/repo"));
     await listRepoTrust(OTHER);
     expect(requests).toEqual([
-      { url: "/peers/other-server/api/stage", body: { worktreePath: "/repo", files: ["a.ts"] } },
+      { url: "/peers/other-server/api/discard", body: { worktreePath: "/repo", files: ["a.ts"] } },
       { url: "/peers/other-server/api/projects", body: undefined },
       {
         url: "/peers/other-server/api/go-env/choice",
@@ -110,7 +110,7 @@ describe("server connections", () => {
     expect(hasConnection(UNKNOWN)).toBe(false);
     const calls = [
       api.getStatus(wt),
-      api.getDiff(wt, { staged: true }),
+      api.getDiff(wt, { worktree: "/repo" }),
       api.getDirContents(wt, ""),
       api.getFileIndex(wt),
       api.getGraph(wt),

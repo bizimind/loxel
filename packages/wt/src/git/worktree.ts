@@ -166,19 +166,15 @@ export function findWorktree(
 export async function addWorktree(
   root: string,
   path: string,
-  options: { newBranch?: string; branch?: string; startPoint?: string },
+  options: { newBranch: string; startPoint?: string } | { branch: string },
 ): Promise<void> {
-  if (options.newBranch) {
+  if ("newBranch" in options) {
     // `--` keeps a start point that begins with `-` from being read as an option.
     const start = options.startPoint ? ["--", options.startPoint] : [];
     await git(["worktree", "add", "--no-track", "-b", options.newBranch, path, ...start], root);
     return;
   }
-  if (options.branch) {
-    await git(["worktree", "add", path, options.branch], root);
-    return;
-  }
-  await git(["worktree", "add", "--detach", path], root);
+  await git(["worktree", "add", path, options.branch], root);
 }
 
 /**

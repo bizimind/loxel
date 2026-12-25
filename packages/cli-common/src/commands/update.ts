@@ -75,22 +75,6 @@ export function formatUpdateResult(result: UpdateResult): string {
 }
 
 /**
- * Print update result in human-readable format.
- * @deprecated Use createUpdateCommand with runAction pattern instead.
- */
-export function printUpdateHuman(result: UpdateResult): void {
-  process.stdout.write(formatUpdateResult(result) + "\n");
-}
-
-/**
- * Print update result as JSON.
- * @deprecated Use createUpdateCommand with runAction pattern instead.
- */
-export function printUpdateJson(result: UpdateResult): void {
-  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
-}
-
-/**
  * Create an update command for Commander.
  */
 export function createUpdateCommand(config: UpdateConfig): Command {

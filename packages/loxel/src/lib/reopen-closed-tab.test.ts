@@ -20,7 +20,6 @@ const { closeCenterTab, forgetClosedTabGroup, registerClosedTabParams } =
   await import("@/store/closed-tabs");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 const { setCenterApi } = await import("@/store/tools-bar");
-const { getCurrentWorktreeToolsBar } = await import("@/store/worktree-tools-bar");
 const { purgeWorktreeStores } = await import("@/store/worktree-store");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
 
@@ -289,9 +288,6 @@ describe("reopenClosedTab", () => {
     expect(params.terminalId).not.toBe("old");
     expect(reopened.id).toBe(`terminal-${params.terminalId}`);
     expect(params.cwd).toBe("/elsewhere");
-    expect(getCurrentWorktreeToolsBar().getState().terminals).toEqual([
-      { id: reopened.id, title: "build", terminalId: params.terminalId },
-    ]);
   });
 
   test("restores live params and drops a past jump and move notice", () => {

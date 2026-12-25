@@ -49,8 +49,8 @@ export function hash12(input: string): string {
  * Detached files directory for a project+worktree scope.
  * Returns `<stateDir>/detached/<projectHash>/<wtHash>/`.
  */
-export function getDetachedDir(projectPath: string, worktreePath: string | null): string {
-  return join(stateDir, "detached", hash12(projectPath), hash12(worktreePath ?? projectPath));
+export function getDetachedDir(projectPath: string, worktreePath: string): string {
+  return join(stateDir, "detached", hash12(projectPath), hash12(worktreePath));
 }
 
 /** Drafts made in Home, which belong to no project: `<stateDir>/detached/home/`. */

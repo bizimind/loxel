@@ -229,9 +229,7 @@ export function Sidebar() {
   /** Click a project row: regular repos switch to their root; bare repos toggle expansion. */
   const handleProjectClick = useCallback(
     (project: ListedProject) => {
-      const projectIsBare = project.isBare ?? false;
-
-      if (projectIsBare) {
+      if (project.isBare) {
         // For bare repos: just toggle expand/collapse — user picks a worktree explicitly
         toggleProjectExpanded(project.id);
       } else if (!activeWorktree || !sameWorktreeRef(activeWorktree, projectRef(project))) {
