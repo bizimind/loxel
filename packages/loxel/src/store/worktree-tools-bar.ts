@@ -49,6 +49,7 @@ interface WorktreeToolsBarState {
 
 export const {
   useStore: useWorktreeToolsBar,
+  getStore: getWorktreeToolsBar,
   getCurrent: getCurrentWorktreeToolsBar,
   purge: purgeToolsBarWorktree,
 } = createWorktreeStore<WorktreeToolsBarState>((set) => ({

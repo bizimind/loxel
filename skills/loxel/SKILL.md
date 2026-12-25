@@ -3,7 +3,8 @@ name: loxel
 description: >-
   Drives the Loxel IDE with the `loxel` CLI: show the user a file, folder, page or PR in Loxel,
   drive a Loxel browser tab (click, fill, screenshot, console) with `loxel browser-use`, start a
-  dev server, watcher or another agent in a new Loxel terminal, or list the tabs open in a worktree.
+  dev server, watcher or another agent in a new Loxel terminal, or list, move, focus and close
+  the tabs open in a worktree.
   Use when the user mentions Loxel or wants something opened, tested in a browser, or run where they
   can see it.
 ---
@@ -23,7 +24,7 @@ loxel --focus docs/                 # reveal a folder in the file tree (folders 
 loxel http://localhost:5173         # open a page in a browser panel
 page=$(loxel --browser-use http://localhost:5173)  # a page to drive: loxel browser-use "$page" snapshot
 loxel terminal --title dev -- pnpm dev # start a command in a new terminal tab
-loxel tabs --json                   # list the tabs open in your worktree
+loxel tabs --json                   # list the tabs open in your worktree, to move, focus or close them
 loxel --version
 ```
 
@@ -36,7 +37,7 @@ Relative paths resolve against your current directory and take no `:line` suffix
 - [browser.md](browser.md): opening pages and PRs, incognito tabs, and testing a page yourself: `--browser-use` and `loxel browser-use` to click, fill, read the console and take screenshots, or another CDP tool.
 - [terminals.md](terminals.md): starting dev servers, watchers and other agents in new terminals, and the user's setting that may ask first.
 - [layout.md](layout.md): which worktree a panel opens in, where in the layout (`--split`, `--group`, `--replace`), and focus.
-- [tabs.md](tabs.md): listing the tabs open in your worktree or another one, and whether their terminals still run.
+- [tabs.md](tabs.md): listing the tabs open in your worktree or another one, and whether their terminals still run; moving, focusing and closing them, and merging or maximizing groups.
 
 ## Keep the user oriented
 

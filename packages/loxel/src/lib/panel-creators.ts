@@ -150,7 +150,7 @@ function placementReference(
  * change dropped it: a split can re-parent the focused group's element, which blurs it. A change
  * that closed the active tab (a replace of it) leaves its replacement showing.
  */
-function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
+export function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
   if (focus) return change();
   const active = dv.activePanel;
   const focused = document.activeElement;

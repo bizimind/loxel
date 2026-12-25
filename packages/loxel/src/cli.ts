@@ -12,6 +12,7 @@ import {
   type ControlArgs,
   type TabsArgs,
   parseBrowserUseArgs,
+  parseGroupArgs,
   parseOpenArgs,
   parseTabsArgs,
   parseTerminalArgs,
@@ -21,7 +22,7 @@ import { codingAgentName, isCodingAgent } from "./coding-agent-env";
 import { SOCKET_URL, findServer, givenServerGone, waitForServer } from "./find-server";
 import { WINDOW_WAIT_MS, requestOpenAll } from "./open-request";
 import { getCurrentVersion } from "./server/version";
-import { requestTabs } from "./tabs-request";
+import { requestTabs, requestTabsCommand } from "./tabs-request";
 import { isHttpUrl } from "./url-utils";
 
 /**
@@ -161,10 +162,11 @@ async function browserCommand({ page, request, file }: BrowserCommandArgs): Prom
 }
 
 /**
- * `loxel tabs --json`: print the tabs open in `--worktree`'s worktree, else the current directory's,
- * else, outside a git repository, the Loxel terminal's. Only a question, so it never launches Loxel.
+ * `loxel tabs` and `loxel group`: print or change the tabs open in `--worktree`'s worktree, else the
+ * current directory's, else, outside a git repository, the Loxel terminal's. They are about tabs
+ * already open, so they never launch Loxel. What the window refused goes to stderr, and exits 1.
  */
-async function listTabs(parsed: TabsArgs): Promise<void> {
+async function manageTabs(parsed: TabsArgs): Promise<void> {
   const isInsideLoxel = process.env.LOXEL === "1";
   const envWorktree = isInsideLoxel ? process.env.LOXEL_WORKTREE : undefined;
   const windowId = isInsideLoxel ? process.env.LOXEL_WINDOW_ID : undefined;
@@ -177,8 +179,19 @@ async function listTabs(parsed: TabsArgs): Promise<void> {
   }
   const server = await findServer(process.env);
   if (!server) throw new Error("Loxel is not running");
-  const tabs = await requestTabs(SOCKET_URL, { worktree, windowId }, { unix: server.socket });
-  console.log(JSON.stringify(tabs, null, 2));
+  const options = { unix: server.socket };
+  const { command } = parsed;
+  if (!command) {
+    const tabs = await requestTabs(SOCKET_URL, { worktree, windowId }, options);
+    console.log(JSON.stringify(tabs, null, 2));
+    return;
+  }
+  const body = { worktree, ...(windowId ? { windowId } : {}), command };
+  const { failures } = await requestTabsCommand(SOCKET_URL, body, options);
+  for (const message of failures) process.stderr.write(`loxel: ${message}\n`);
+  if (failures.length > 0) process.exitCode = 1;
+  // As for an open with focus: typed outside Loxel, it also brings Loxel to the front.
+  else if (command.action === "focus" && !server.given) launchLoxel();
 }
 
 async function main(): Promise<void> {
@@ -203,7 +216,12 @@ async function main(): Promise<void> {
   }
 
   if (args[0] === "tabs") {
-    await listTabs(parseTabsArgs(args.slice(1), process.cwd()));
+    await manageTabs(parseTabsArgs(args.slice(1), process.cwd()));
+    return;
+  }
+
+  if (args[0] === "group") {
+    await manageTabs(parseGroupArgs(args.slice(1), process.cwd()));
     return;
   }
 

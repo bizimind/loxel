@@ -1,4 +1,4 @@
-# Listing tabs
+# Listing and arranging tabs
 
 ```sh
 loxel tabs --json                           # the worktree of your current directory
@@ -49,3 +49,22 @@ Things to know:
 - What you open in the background in a worktree the user isn't looking at is listed with `"group": null` until they go there.
 - Incognito tabs are never listed.
 - It never launches Loxel or opens a window: with none open it fails.
+
+## Changing tabs
+
+When the user asks you to rearrange or clean up their tabs, list them first, then name tabs by `id` and groups by `group`. Each command takes `--worktree <path>`, like the list.
+
+```sh
+loxel tabs move <tab> --group <group>        # last in the group; add --first to put it first
+loxel tabs move <tab> --before <tab>         # or --after <tab>: beside that tab, in its group
+loxel tabs focus <tab>                       # show it to the user, switching worktree if needed
+loxel tabs close <tab>...
+loxel group merge <group> --into <group>     # move all its tabs to the end of the other group
+loxel group maximize <tab|group>
+loxel group restore                          # undo maximize
+```
+
+- They print nothing on success. Otherwise each problem is a line on stderr, and the exit code is 1; `close` still closes the other tabs.
+- `close` leaves a tab with unsaved edits open, always. It leaves a terminal running a program open unless you pass `--force`, which ends the program: another agent, a dev server, or your own terminal. Use it only when the user asked for that terminal to go.
+- Only `focus` moves the user: use it when they asked to see the tab. The others keep their tab and cursor, though closing the tab they are on, or maximizing another group, takes the keyboard from them.
+- They work in a worktree the user isn't looking at, except `maximize`. A tab with `"group": null` can't be moved yet.

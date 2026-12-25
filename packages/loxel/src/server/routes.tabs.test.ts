@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ServerNotification } from "@/api/notification-model";
-import type { WindowTab, WindowTabs } from "@/api/tabs-model";
+import type { TabsCommand, TabsCommandResult } from "@/api/tabs-command-model";
+import { type WindowTab, type WindowTabs, WindowTabsSchema } from "@/api/tabs-model";
 
 import { type RouteContext, handleRequest } from "./routes";
 import { WindowTabsRequests } from "./window-tabs-requests";
@@ -25,27 +26,32 @@ const answerOf = (...tabs: WindowTab[]): WindowTabs => ({
   tabs,
 });
 
+/** An empty repository, for the worktree a request names. */
+let root: string;
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "loxel-tabs-")));
+  const init = Bun.spawnSync(["git", "init", "-q"], { cwd: root });
+  if (init.exitCode !== 0) throw new Error("git init failed");
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+const findProjectForPath = (path: string) =>
+  path.startsWith(root) ? { cwd: root, isBare: false } : undefined;
+
 describe("GET /api/tabs", () => {
-  let root: string;
   let asked: Array<{ wtPath: string; windowId: string | null }>;
   let answer: () => Promise<{ windowId: string; answer: WindowTabs } | null>;
   let notifications: ServerNotification[];
 
   beforeEach(() => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), "loxel-tabs-")));
-    const init = Bun.spawnSync(["git", "init", "-q"], { cwd: root });
-    if (init.exitCode !== 0) throw new Error("git init failed");
     asked = [];
     answer = async () => null;
     notifications = [];
   });
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   function get(params: Record<string, string>): Promise<Response> {
     const running = { id: "t1", worktreePath: root, cwd: root, otherHostBuild: false };
     const ctx = {
-      findProjectForPath: (path: string) =>
-        path.startsWith(root) ? { cwd: root, isBare: false } : undefined,
+      findProjectForPath,
       askWindowTabs: (wtPath: string, windowId: string | null) => {
         asked.push({ wtPath, windowId });
         return answer();
@@ -104,9 +110,65 @@ describe("GET /api/tabs", () => {
   });
 });
 
+describe("POST /api/tabs", () => {
+  let asked: Array<[string, string | null, TabsCommand]>;
+  let result: () => Promise<TabsCommandResult | null>;
+  const focus: TabsCommand = { action: "focus", tab: "diff" };
+
+  beforeEach(() => {
+    asked = [];
+    result = async () => ({ failures: [] });
+  });
+
+  function post(body: unknown): Promise<Response> {
+    const ctx = {
+      findProjectForPath,
+      runTabsCommand: (...args: [string, string | null, TabsCommand]) => {
+        asked.push(args);
+        return result();
+      },
+    } as unknown as RouteContext;
+    const init = { method: "POST", body: JSON.stringify(body) };
+    return handleRequest(new Request("http://x/api/tabs", init), ctx);
+  }
+
+  test("has the caller's window run the command, and passes on what it refused", async () => {
+    result = async () => ({ failures: ["no open tab diff in this worktree"] });
+    const res = await post({ worktree: root, windowId: "w1", command: focus });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ failures: ["no open tab diff in this worktree"] });
+    expect(asked).toEqual([[root, "w1", focus]]);
+  });
+
+  test("fails with no window open, or one that does not answer", async () => {
+    result = async () => null;
+    expect((await post({ worktree: root, command: focus })).status).toBe(503);
+    result = () => Promise.reject(new Error("The Loxel window did not answer in time"));
+    expect((await post({ worktree: root, command: focus })).status).toBe(504);
+  });
+
+  test("refuses a malformed command, and a path in no project, without asking a window", async () => {
+    const worktree = realpathSync(tmpdir());
+    const both = { group: "g1", before: "diff" };
+    for (const command of [
+      undefined,
+      { action: "explode" },
+      { action: "close", tabs: [], force: false },
+      { action: "move", tab: "diff", target: both },
+    ]) {
+      expect((await post({ worktree, command })).status).toBe(400);
+    }
+    expect((await post({ worktree, command: focus })).status).toBe(404);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe("WindowTabsRequests", () => {
-  function ask(timeoutMs?: number) {
-    const requests = new WindowTabsRequests<string>(timeoutMs);
+  function ask(timeoutMs = 60_000) {
+    const requests = new WindowTabsRequests<string, WindowTabs>(WindowTabsSchema, {
+      timeoutMs,
+      unreadable: "could not read its layout",
+    });
     const sent: string[] = [];
     const answer = requests.ask("w1", (id) => sent.push(id));
     return { requests, answer, requestId: sent[0]! };

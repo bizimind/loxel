@@ -88,7 +88,7 @@ function panelTab(layout: SerializedDockview, group: SavedGroup, id: string): Wi
 }
 
 /** The tab an open waiting for its worktree to be shown will get, with the id it will have. */
-function waitingTab(open: PendingOpen): WindowTab[] {
+export function waitingTab(open: PendingOpen): WindowTab[] {
   const place = { active: false, visible: false, group: null };
   switch (open.kind) {
     case "terminal": {

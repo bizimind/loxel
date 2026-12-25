@@ -221,6 +221,23 @@ export async function savedLayout(
   return sharedLayoutCache(prefix).get(key) ?? (await fetchLayout(prefix, key, version));
 }
 
+/**
+ * Replace the layout {@link savedLayout} gives for `key`, which must not be shown: a mounted layout
+ * saves over it.
+ */
+export function replaceSavedLayout(
+  prefix: string,
+  key: LayoutKey,
+  version: number,
+  data: SerializedDockview,
+): void {
+  sharedLayoutCache(prefix).set(key, data);
+  if (!storedOnWindowServer(key)) return;
+  api.putStore(sessionKey(prefix, key), JSON.stringify({ version, data })).catch(() => {
+    // Server unreachable: the cache has it, and the layout is saved again when it is next changed.
+  });
+}
+
 /** Where a restored layout came from: the server, the window's cache, or the default. */
 type LayoutSource = "server" | "cache" | "default";
 
