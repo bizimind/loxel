@@ -51,8 +51,6 @@ importers:
         specifier: npm:@typescript/typescript6@6.0.2
         version: '@typescript/typescript6@6.0.2'
 
-  packages/cc-git-editor: {}
-
   packages/cli-common:
     dependencies:
       commander:
