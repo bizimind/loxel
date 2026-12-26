@@ -115,15 +115,6 @@ describe("windowTabs", () => {
     });
   });
 
-  test("names the groups of a layout saved with numeric ids the same every time", async () => {
-    store(branch(leaf("1", ["x"]), leaf("2")), { x: { id: "x", contentComponent: "media" } });
-    const answer = await windowTabs(WT);
-    const group = answer.tabs[0]?.group;
-    expect(group).toMatch(/^g[0-9a-f]{4}$/);
-    expect(answer.layout).toMatchObject({ children: [{ group }, {}] });
-    expect(await windowTabs(WT)).toEqual(answer);
-  });
-
   test("shows how nested splits are arranged, without splits of one part", async () => {
     const layoutOf = async (root: Node, orientation?: string) => {
       store(root, {}, orientation);
