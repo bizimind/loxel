@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,6 +8,7 @@ import type { ServerWebSocket, Subprocess } from "bun";
 import type { PythonEnv } from "@/api/python-env-model";
 import { isRecord } from "@/lib/is-record";
 
+import { readConfigFile } from "./config-file-read";
 import { pathOutsideWorktree } from "./path-containment";
 import {
   environmentImportPaths,
@@ -24,7 +26,8 @@ import {
   type WtLspSession,
   WorktreeSessionLspManager,
 } from "./stdio-lsp-manager";
-import { readToml, recordAt } from "./toml-file";
+import { parseToml, readToml, recordAt } from "./toml-file";
+import { isShim } from "./version-manager-link";
 
 /** Another type checker that owns type checking for some files (mypy, see `mypy-lsp-manager.ts`). */
 export interface ExternalTypeChecker {
@@ -54,6 +57,22 @@ interface PythonLspSession extends WtLspSession {
 }
 
 /**
+ * `PATH` for basedpyright in an untrusted repository: only absolute directories (a relative one
+ * resolves against the worktree it runs in), and none whose `python3` or `python` is a version
+ * manager's shim, which would run what the worktree's files select.
+ */
+export function pathWithoutPythonShims(PATH: string): string {
+  const hasShim = (dir: string) =>
+    ["python3", "python"].some((name) => {
+      const found = Bun.which(name, { PATH: dir });
+      return found !== null && isShim(found);
+    });
+  return PATH.split(path.delimiter)
+    .filter((dir) => path.isAbsolute(dir) && !hasShim(dir))
+    .join(path.delimiter);
+}
+
+/**
  * Settings answered for the `basedpyright` section. Loxel defaults to the
  * `standard` ruleset because basedpyright's own `recommended` flags ordinary
  * code (unused call results, unknown types); a project config file
@@ -66,12 +85,50 @@ const BASEDPYRIGHT_SETTINGS = { analysis: { typeCheckingMode: "standard", autoSe
 /** Exported for tests. */
 export const PYTHON_REPO_TRUST_RESTRICTION =
   "basedpyright reads the Python environment's packages without running the environment.";
+/**
+ * Reported when a version manager's shim is the interpreter and the project selects a version for
+ * it ({@link selectsPythonVersion}): the shim is asked from the filesystem root, where that choice
+ * does not apply. Exported for tests.
+ */
+export const PYTHON_SHIM_REPO_TRUST_RESTRICTION =
+  "basedpyright doesn't use the Python version this project selects through a version manager.";
+
+const miseSelectsPython = (text: string) =>
+  recordAt(parseToml(text), "tools")?.python !== undefined;
+
+/** Files pyenv, asdf and mise read a Python version from, and whether a file's text names one. */
+const PYTHON_VERSION_FILES: ReadonlyArray<[string, (text: string) => boolean]> = [
+  [".python-version", (text) => text.trim() !== ""],
+  [".tool-versions", (text) => /^python[ \t]/m.test(text)],
+  ["mise.toml", miseSelectsPython],
+  [".mise.toml", miseSelectsPython],
+  [path.join(".config", "mise", "config.toml"), miseSelectsPython],
+];
+
+/**
+ * Whether the worktree, or a folder above it short of the home directory, selects a Python version
+ * for a version manager. The home directory and above hold the user's own global choice, which a
+ * shim also follows from the filesystem root. Reads files only.
+ */
+function selectsPythonVersion(wtPath: string): boolean {
+  const home = homedir();
+  for (let dir = path.resolve(wtPath); dir !== home; dir = path.dirname(dir)) {
+    if (dir === path.dirname(dir)) return false;
+    const selects = PYTHON_VERSION_FILES.some(([file, names]) => {
+      const text = readConfigFile(path.join(dir, file));
+      return text !== undefined && names(text);
+    });
+    if (selects) return true;
+  }
+  return false;
+}
 
 /**
  * Settings answered for the `python` section: the resolved interpreter. Without one,
  * basedpyright would run a root `.venv/bin/python` it finds itself, even one the repository
  * commits, which the resolver refuses. A `venvPath` with no `venv` turns that detection off
- * without selecting an environment, so it falls back to `python3` on its (worktree-free) PATH.
+ * without selecting an environment, so it falls back to `python3` on its PATH, which holds no
+ * worktree directory and, in an untrusted repository, no version manager's shims.
  *
  * basedpyright runs `pythonPath` to ask it for its search paths, which starts the environment and
  * so its packages' startup hooks. In an untrusted repository `pythonPath` is only the interpreter
@@ -122,7 +179,7 @@ export function basedpyrightSettings(env: PythonEnv | null, repoTrusted: boolean
 export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession> {
   protected override readonly forwardWatchedFiles = true;
   protected override readonly repoTrustRestriction = PYTHON_REPO_TRUST_RESTRICTION;
-  // Held back only once an environment resolved; see workspaceConfiguration.
+  // Held back only once an environment or a version manager's shim resolved; see workspaceConfiguration.
   protected override readonly reportsRestrictionAtStart = false;
   // basedpyright's snippets are method overrides, at most a selected `pass` as a tab stop, and hold
   // default values unescaped: inserted as snippets, `x="$HOME"` would become `x=""`.
@@ -140,9 +197,13 @@ export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession
 
   protected override spawnOptions(context: WtLspContext): SpawnOptions {
     // Without a resolved interpreter basedpyright runs `python3` / `python` from its PATH; keep the
-    // worktree's own directories out of it, matching the resolver's refusal of committed ones.
+    // worktree's own directories out of it, matching the resolver's refusal of committed ones, and
+    // in an untrusted repository version managers' shims too, which run what the worktree selects.
     const PATH = pathOutsideWorktree(buildSpawnEnv().PATH ?? "", context.wtPath);
-    return { cwd: context.wtPath, env: { PATH } };
+    return {
+      cwd: context.wtPath,
+      env: { PATH: context.repoTrusted ? PATH : pathWithoutPythonShims(PATH) },
+    };
   }
 
   protected buildSession(
@@ -320,8 +381,11 @@ export class PythonLspManager extends WorktreeSessionLspManager<PythonLspSession
     const env = await getPythonEnvNow(session.wtPath);
     if (section === "basedpyright") return basedpyrightSettings(env, session.repoTrusted);
     session.answeredEnv = env;
-    if (env?.envPath && !session.repoTrusted) {
-      reportRepoRestriction(session.wtPath, PYTHON_REPO_TRUST_RESTRICTION);
+    if (env && !session.repoTrusted) {
+      if (env.envPath) reportRepoRestriction(session.wtPath, PYTHON_REPO_TRUST_RESTRICTION);
+      if (isShim(env.pythonPath) && selectsPythonVersion(session.wtPath)) {
+        reportRepoRestriction(session.wtPath, PYTHON_SHIM_REPO_TRUST_RESTRICTION);
+      }
     }
     return pythonSettings(env, session.wtPath, session.repoTrusted);
   }
