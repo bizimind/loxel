@@ -118,7 +118,8 @@ Code that converts data saved in an older format lives in [src/server/migrations
 - **Not a migration.** A new field with a default is filled in when the data is loaded (see [Adding a persisted field](#adding-a-persisted-field)). Terminal hosts of another version are handled by the [terminal host protocol](TERMINAL_HOST.md). Storage only the browser has (IndexedDB) is out of the server's reach.
 - **Failure.** Each migration runs in a transaction of its own. One that throws changes nothing, is logged, and runs again at the next start; startup goes on.
 - **Backup.** Before the first change of a start, the whole database is copied to `<database>.backup` beside it, over the previous backup. A start that converts nothing leaves the backup alone. To restore one, quit Loxel, delete the database with its `-wal` and `-shm` files, and rename the backup.
-- **Removing one.** Delete the file, its entry in `MIGRATIONS` and its tests. Data still in the old format is then read like any other unreadable data.
+- **When to remove one.** A migration stays for 30 days (`GRACE_DAYS` in [expired-migrations.ts](../scripts/expired-migrations.ts)) after the first published GitHub release that has it. A merge does not start the period, since a release can fail or come later. The `expired-migrations.yml` workflow checks weekly and lists the expired ones in one issue.
+- **Removing one.** Delete the file, its entry in `MIGRATIONS` and its tests. Close the issue when none is left. Data still in the old format is then read like any other unreadable data.
 
 ## Layout persistence
 
