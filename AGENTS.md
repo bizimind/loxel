@@ -4,7 +4,7 @@ This file provides guidance to coding agents working in this repository (`CLAUDE
 
 ## Project Overview
 
-loxel is a monorepo (pnpm for package management, Bun for runtime) built around **Loxel**, an IDE for agentic coding (`packages/loxel`, Electron app plus Bun server), its docs site (`packages/site`), and a set of CLI tools and libraries that support agent-driven development workflows: a configless worktree manager (`wt`), a wrapper that makes interactive git commands non-blocking for agents while preserving normal UX for humans (`cc-git-editor`), and shared libraries for CLI output, self-update, and local databases.
+loxel is a monorepo (pnpm for package management, Bun for runtime) built around **Loxel**, an IDE for agentic coding (`packages/loxel`, Electron app plus Bun server), its docs site (`packages/site`), and a set of CLI tools and libraries that support agent-driven development workflows: a configless worktree manager (`wt`) and shared libraries for CLI output, self-update, and local databases.
 
 ## Environment Setup
 
@@ -24,7 +24,7 @@ The `.env` file is copied to the worktree root by the repo-root `init.wt.sh` hoo
 pnpm install                                   # Install all dependencies
 
 # Build a package (root `build` is intentionally disabled; packages with a build script:
-# cc-git-editor, code-analysis, excalidraw, loxel, site, whisper-cpp, wt)
+# code-analysis, excalidraw, loxel, site, whisper-cpp, wt)
 pnpm -C packages/<package> run build
 
 # Lint and format (root-level, or from any package via aliases)
@@ -68,8 +68,6 @@ Each package README is the authoritative doc for that package; this list only or
 
 - **wt**: Configless git worktree manager CLI (`add`/`list`/`view`/`mv`/`remove`, repo-root `init.wt.sh`/`clean.wt.sh`/`rename.wt.sh` hooks). Read `packages/wt/README.md` or the `wt` skill before working on it.
 
-- **cc-git-editor**: Intercepts `git rebase -i` and `git add -p` to provide non-blocking execution for agents. Detects agent mode via `CLAUDECODE=1`. See `packages/cc-git-editor/README.md`.
-
 - **excalidraw**: CLI for agents to create, edit, query, and render Excalidraw diagrams, with JSON-over-stdin batch operations. See `packages/excalidraw/README.md` and the `excalidraw` skill.
 
 - **code-analysis**: Code analysis CLI with built-in plugins (loc, languages, git-churn, lint/type issues, import graph) that prints results or serves a live treemap or graph visualization. See `packages/code-analysis/README.md`.
@@ -91,8 +89,6 @@ Each package README is the authoritative doc for that package; this list only or
 `.agents/skills/` holds the skills for agents working on this repo (`.claude/skills` symlinks to it). `skills/` holds user-facing skills that Loxel users install in their own agents (see `skills/README.md`). Write those self-contained, with no references to this repo's layout, and update them when the behavior they describe changes.
 
 ### Key Patterns
-
-**Agent Detection**: Check `CLAUDECODE=1` environment variable to branch between agent (non-blocking) and human (standard) behavior.
 
 **Privacy and Licensing**: Loxel never collects data about users without consent and does not require an account today. Load the `legal` skill before adding a network request, telemetry, a login, or a third-party dependency, binary or asset, or before any privacy, licensing or legal decision.
 
@@ -243,7 +239,7 @@ Type checking uses the official TypeScript 7 native compiler (`@typescript/nativ
 
 ## CI & Releases
 
-**CI**: Every push runs change detection to find affected packages (direct changes + transitive dependents via workspace dependency graph). Only affected packages run `test`, `build`, and `typecheck` in parallel matrix jobs. Root config changes trigger targeted checks: `tsconfig*.json` → typecheck all, `.oxlintrc.jsonc`/`.oxfmtrc.jsonc` → lint all, root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.bun-version` or `.github/workflows/ci.yml` → everything. Lint/format runs only when code or lint config changed. Installs run pnpm 12, which rejects a lockfile holding any version (transitive ones included) published inside the 7-day `minimumReleaseAge` window set in `pnpm-workspace.yaml`; wait for it to age out rather than adding a `minimumReleaseAgeExclude` entry, which is only for urgent security fixes. Automated code review runs Claude Code's CLI (`claude -p`, version pinned in `claude-code-review.yml`) with the `ci-code-review` skill, only on PRs whose branch is in this repo (never forks or Dependabot), using the PR's own `CLAUDE.md`, `.claude` and skills, and posts as `github-actions[bot]`. One review runs per PR at a time: pushes during a review are taken in by the running review or queue the next run, which resumes the same review session (kept in a private R2 bucket) when the previous run posted its summary. A run that finishes without posting its summary fails so it gets rerun, and Claude's output goes to a file on the runner, never to the public log.
+**CI**: Every push runs change detection to find affected packages (direct changes + transitive dependents via workspace dependency graph). Only affected packages run `test`, `build`, and `typecheck` in parallel matrix jobs. Root config changes trigger targeted checks: `tsconfig*.json` → typecheck all, `.oxlintrc.jsonc`/`.oxfmtrc.jsonc` → lint all, root `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.bun-version` or `.github/workflows/ci.yml` → everything. Lint/format runs only when code or lint config changed. Pull requests that change what Loxel's SBOM is made of (the lockfile, Bun, the language servers and their Go toolchain, `.trivyignore`) also run the release's vulnerability gate; see `packages/loxel/docs/ELECTRON.md`. Installs run pnpm 12, which rejects a lockfile holding any version (transitive ones included) published inside the 7-day `minimumReleaseAge` window set in `pnpm-workspace.yaml`; wait for it to age out rather than adding a `minimumReleaseAgeExclude` entry, which is only for urgent security fixes. Automated code review runs Claude Code's CLI (`claude -p`, version pinned in `claude-code-review.yml`) with the `ci-code-review` skill, only on PRs whose branch is in this repo (never forks or Dependabot), using the PR's own `CLAUDE.md`, `.claude` and skills, and posts as `github-actions[bot]`. One review runs per PR at a time: pushes during a review are taken in by the running review or queue the next run, which resumes the same review session (kept in a private R2 bucket) when the previous run posted its summary. A run that finishes without posting its summary fails so it gets rerun, and Claude's output goes to a file on the runner, never to the public log.
 
 **Dependency updates**: Dependabot (`.github/dependabot.yml`) bumps npm packages and GitHub Actions. Workflows reference every external action by full commit SHA with its version in a trailing comment (`uses: owner/action@<sha> # vX.Y.Z`), so a moved tag cannot change what runs; Dependabot updates both. Renovate, self-hosted in `renovate.yml` and limited to custom managers (`renovate.json`), bumps what Dependabot cannot read (the language-server manifests, the Go toolchain and Bun) and pins each new version's SHA256s with `pin-hashes.ts`; see `packages/loxel/docs/LANGUAGE_SERVERS.md`.
 

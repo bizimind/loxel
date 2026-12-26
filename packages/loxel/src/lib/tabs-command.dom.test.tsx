@@ -51,7 +51,6 @@ const { layoutKeyOf } = await import("@/store/active-worktree");
 const { takeLastClosedTab } = await import("@/store/closed-tabs");
 const { fileEditorKey, useEditorStateStore } = await import("@/store/editor-state");
 const { setCenterApi } = await import("@/store/tools-bar");
-const { getWorktreeUI } = await import("@/store/worktree-ui");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
 const { restoreLayoutWhenAnotherGroupActivates } = await import("./center-maximize");
 const { focusAreaProps } = await import("./focus-targets");
@@ -174,7 +173,6 @@ afterEach(() => {
   center.remove();
   releasePanelFocus();
   useEditorStateStore.setState({ files: new Map() });
-  getWorktreeUI(HIDDEN).getState().takePendingOpens();
   for (const worktree of [SHOWN, HIDDEN]) {
     while (takeLastClosedTab(worktree, () => false));
   }
@@ -272,46 +270,21 @@ describe("a worktree that is not shown", () => {
     expect(await tabsOf(FETCHED)).toEqual(["b c* t1", "t2* a"]);
   });
 
-  test("a closed tab does not come back from opens of its file still waiting", async () => {
-    const { queueOpen } = getWorktreeUI(HIDDEN).getState();
-    for (const path of ["/a", "/new", "/new"]) queueOpen({ kind: "file", path });
-    expect(await close([file("a"), file("new")], { worktree: HIDDEN })).toEqual([]);
-    expect(getWorktreeUI(HIDDEN).getState().pendingOpens).toEqual([]);
-  });
-
   test("has no maximized group", async () => {
     const [failure] = await run({ action: "maximize", target: left() }, HIDDEN);
     expect(failure).toContain("only the worktree the window shows");
     expect(await run({ action: "restore" }, HIDDEN)).toEqual([]);
   });
 
-  test("a tab still waiting to open can be closed, but not moved", async () => {
-    getWorktreeUI(HIDDEN)
-      .getState()
-      .queueOpen({
-        kind: "terminal",
-        terminal: { terminalId: "w", cwd: "/", worktreePath: HIDDEN.path },
-      });
-    const move: TabsCommand = { action: "move", tab: "terminal-w", target: { group: left() } };
-    expect((await run(move, HIDDEN))[0]).toContain("terminal-w is in no group yet");
-
-    expect(await close(["terminal-w"], { worktree: HIDDEN })).toEqual([]);
-    expect(endedTerminals()).toEqual(["w"]);
-    expect(getWorktreeUI(HIDDEN).getState().pendingOpens).toEqual([]);
-  });
-
-  test("is switched to by focus, which waits for its layout and what opens with it", async () => {
-    getWorktreeUI(HIDDEN).getState().queueOpen({ kind: "file", path: "/late" });
-    const focused = run({ action: "focus", tab: file("late") }, HIDDEN);
-    // The switch: the outgoing layout unmounts, then the new one mounts and opens what waited.
+  test("is switched to by focus, which waits for its layout", async () => {
+    const focused = run({ action: "focus", tab: file("a") }, HIDDEN);
+    // The switch: the outgoing layout unmounts, then the new one mounts.
     while (useWorktreeStore.getState().activeWorktree !== HIDDEN) await Promise.resolve();
     setCenterApi(null);
     const other = layoutOf(document.createElement("div"));
     setCenterApi(other, layoutKeyOf(HIDDEN));
-    getWorktreeUI(HIDDEN).getState().takePendingOpens();
-    other.addPanel({ id: file("late"), component: "codeEditor", inactive: true });
     expect(await focused).toEqual([]);
-    expect(other.activePanel?.id).toBe(file("late"));
+    expect(other.activePanel?.id).toBe(file("a"));
     other.dispose();
   });
 

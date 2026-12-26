@@ -6,6 +6,7 @@
 import { type DockviewApi, createDockview } from "dockview-react";
 
 import { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
+import type { CenterLayout } from "@/lib/panel-creators";
 import { type LayoutKey, activeLayoutKey } from "@/store/active-worktree";
 import { getCenterApi, getCenterApiLayoutKey, subscribeCenterApi } from "@/store/tools-bar";
 
@@ -14,7 +15,21 @@ import { newGroupId } from "./group-ids";
 import { layoutSnapshot } from "./layout-snapshot";
 import { isOuterSwapping, replaceSavedLayout, savedLayout } from "./PersistedLayout";
 
-/** How long a worktree switch has to mount its layout. */
+/** The last queued change. Each change starts when the one before it finishes. */
+let changes: Promise<unknown> = Promise.resolve();
+
+/**
+ * Queue a layout change that comes from outside the window, such as `loxel <file>` or `loxel tabs`.
+ * Running them one at a time keeps their order and stops two of them from overwriting each other's
+ * saved layout. `run` must not call `inOrder` itself, or it would wait forever.
+ */
+export function inOrder<T>(run: () => Promise<T>): Promise<T> {
+  const result = changes.then(run);
+  changes = result.catch(() => {});
+  return result;
+}
+
+/** How long a command waits for a worktree's layout to mount. */
 const MOUNT_TIMEOUT_MS = 10_000;
 
 /** `key`'s mounted layout, null when it is neither shown nor mounted, undefined in between. */
@@ -24,25 +39,34 @@ function centerOf(key: LayoutKey): DockviewApi | null | undefined {
   return isActive && !isOuterSwapping() ? getCenterApi() : undefined;
 }
 
-/** {@link centerOf}, once a worktree switch to or from `key` has settled. */
-export async function settledCenter(key: LayoutKey): Promise<DockviewApi | null> {
+/**
+ * Like {@link centerOf}, but waits for a worktree switch to finish. Throws after `timeoutMs`; null
+ * means no limit.
+ */
+export async function settledCenter(
+  key: LayoutKey,
+  timeoutMs: number | null = MOUNT_TIMEOUT_MS,
+): Promise<DockviewApi | null> {
   const now = centerOf(key);
   if (now !== undefined) return now;
-  const settled = Promise.withResolvers<DockviewApi | null>();
+  const settled = Promise.withResolvers<void>();
   const unsubscribe = subscribeCenterApi(() => {
-    const center = centerOf(key);
-    if (center !== undefined) settled.resolve(center);
+    if (centerOf(key) !== undefined) settled.resolve();
   });
-  const timer = setTimeout(
-    () => settled.reject(new Error("the worktree's layout did not load in time")),
-    MOUNT_TIMEOUT_MS,
-  );
+  const timer =
+    timeoutMs !== null &&
+    setTimeout(
+      () => settled.reject(new Error("the worktree's layout did not load in time")),
+      timeoutMs,
+    );
   try {
-    return await settled.promise;
+    await settled.promise;
   } finally {
-    clearTimeout(timer);
+    if (timer !== false) clearTimeout(timer);
     unsubscribe();
   }
+  // Check again, because React StrictMode mounts the layout twice in dev.
+  return settledCenter(key, timeoutMs);
 }
 
 /**
@@ -52,23 +76,24 @@ export async function settledCenter(key: LayoutKey): Promise<DockviewApi | null>
 export async function changeCenterLayout<T>(
   key: LayoutKey,
   change: (api: DockviewApi, shown: boolean) => T,
+  { isOpen = false }: { isOpen?: boolean } = {},
 ): Promise<T> {
-  const center = await settledCenter(key);
+  const center = await settledCenter(key, isOpen ? null : MOUNT_TIMEOUT_MS);
   if (center) return change(center, true);
-  const layout = await savedLayout(CENTER_LAYOUT_SCOPE, key, CENTER_LAYOUT_VERSION);
+  const useCanonical = isOpen || undefined;
+  const layout = await savedLayout(CENTER_LAYOUT_SCOPE, key, CENTER_LAYOUT_VERSION, useCanonical);
   // Shown while its layout was being read: that one is mounted, or about to be.
-  if (centerOf(key) !== null) return changeCenterLayout(key, change);
+  if (centerOf(key) !== null) return changeCenterLayout(key, change, { isOpen });
 
   const api = createDockview(document.createElement("div"), {
-    createComponent: () => ({ element: document.createElement("div"), init: () => {} }),
     groupIdGenerator: newGroupId,
+    createComponent: () => ({ element: document.createElement("div"), init: () => {} }),
+    createTabComponent: () => ({ element: document.createElement("div"), init: () => {} }),
   });
   try {
-    if (layout) {
-      // At the size it was saved with, or the splits would lose their proportions.
-      api.layout(layout.grid.width, layout.grid.height);
-      api.fromJSON(layout);
-    }
+    // Splits need a size to keep their proportions. A new layout has none, so use the window's.
+    api.layout(layout?.grid.width || window.innerWidth, layout?.grid.height || window.innerHeight);
+    if (layout) api.fromJSON(layout);
     const before = JSON.stringify(layoutSnapshot(api));
     const stopReleasing = releaseClosedPanels(api, key);
     try {
@@ -83,4 +108,14 @@ export async function changeCenterLayout<T>(
   } finally {
     api.dispose();
   }
+}
+
+/**
+ * Add a tab to `key`'s layout with `open` and save it, whether or not the layout is on screen.
+ *
+ * A window with no layout for the worktree starts from the one a closed window left. Starting empty
+ * would lose those tabs, because this window's layout replaces them when it closes.
+ */
+export function openInLayout<T>(key: LayoutKey, open: (layout: CenterLayout) => T): Promise<T> {
+  return changeCenterLayout(key, (dv) => open({ dv, layoutKey: key }), { isOpen: true });
 }

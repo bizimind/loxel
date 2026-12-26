@@ -4,10 +4,11 @@ import path from "node:path";
 
 import { findFileAbove, isDirectory } from "@/fs-utils";
 
-import { readOnlyGitEnv } from "./git-commands";
+import { gitSubcommand, readOnlyGitEnv } from "./git-commands";
 import { logger } from "./logger";
 import { isInside } from "./path-containment";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("server");
 
@@ -263,16 +264,19 @@ export async function runGit(
   args: string[],
 ): Promise<{ exitCode: number; stdout: string }> {
   try {
-    const proc = measureSpawn("git", () =>
-      Bun.spawn(["git", "-C", cwd, ...args], {
-        env: readOnlyGitEnv(),
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        // A stalled git would otherwise hold up its caller, a save among them. A killed one exits
-        // non-zero, which callers take as no answer.
-        timeout: GIT_TIMEOUT_MS,
-      }),
+    const proc = trackTool(
+      { name: "git", command: gitSubcommand(args), dir: cwd },
+      measureSpawn("git", () =>
+        Bun.spawn(["git", "-C", cwd, ...args], {
+          env: readOnlyGitEnv(),
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+          // A stalled git would otherwise hold up its caller, a save among them. A killed one exits
+          // non-zero, which callers take as no answer.
+          timeout: GIT_TIMEOUT_MS,
+        }),
+      ),
     );
     const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     return { exitCode, stdout };

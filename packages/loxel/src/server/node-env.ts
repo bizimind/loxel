@@ -21,6 +21,7 @@ import { buildSpawnEnv } from "./shell-env";
 import { isShippedByRepo } from "./shipped-by-repo";
 import { measureSpawn } from "./spawn-metrics";
 import { parseToml, recordAt } from "./toml-file";
+import { trackTool } from "./tool-runs";
 import type { SpawnEnv } from "./toolchain-env-contributor";
 
 const log = logger.child("server");
@@ -243,15 +244,18 @@ async function isExecutable(filePath: string): Promise<boolean> {
  */
 async function readNodeVersion(nodePath: string, env: SpawnEnv): Promise<string | null> {
   try {
-    const proc = measureSpawn("node-version", () =>
-      Bun.spawn([nodePath, "--version"], {
-        cwd: path.parse(env.HOME || homedir()).root,
-        env: { ...env, MISE_NOT_FOUND_AUTO_INSTALL: "0" },
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout: VERSION_TIMEOUT_MS,
-      }),
+    const proc = trackTool(
+      { name: "node" },
+      measureSpawn("node-version", () =>
+        Bun.spawn([nodePath, "--version"], {
+          cwd: path.parse(env.HOME || homedir()).root,
+          env: { ...env, MISE_NOT_FOUND_AUTO_INSTALL: "0" },
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+          timeout: VERSION_TIMEOUT_MS,
+        }),
+      ),
     );
     const [stdout] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     return NODE_OUTPUT_RE.exec(stdout)?.[1] ?? null;

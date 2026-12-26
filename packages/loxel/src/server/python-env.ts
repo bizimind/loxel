@@ -13,6 +13,7 @@ import { isRepoTrusted, onRepoTrustChange, reportRepoRestriction } from "./repo-
 import { buildSpawnEnv } from "./shell-env";
 import { isEnvShippedByRepo, isShippedByRepo, runGit } from "./shipped-by-repo";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("server");
 
@@ -708,15 +709,18 @@ async function toolEnv(wtPath: string, env: SpawnEnv, tool: EnvTool): Promise<Py
   // launched with.
   const { VIRTUAL_ENV: _venv, CONDA_PREFIX: _conda, PIPENV_ACTIVE: _pipenv, ...toolEnvVars } = env;
   try {
-    const proc = measureSpawn("python-env", () =>
-      Bun.spawn([executable, ...tool.args], {
-        cwd: wtPath,
-        env: toolEnvVars,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout: ENV_TOOL_TIMEOUT_MS,
-      }),
+    const proc = trackTool(
+      { name: tool.command, dir: wtPath },
+      measureSpawn("python-env", () =>
+        Bun.spawn([executable, ...tool.args], {
+          cwd: wtPath,
+          env: toolEnvVars,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+          timeout: ENV_TOOL_TIMEOUT_MS,
+        }),
+      ),
     );
     const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     // Exits non-zero when the project has no environment yet.

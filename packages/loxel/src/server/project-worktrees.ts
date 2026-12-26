@@ -9,6 +9,8 @@ import { basename } from "node:path";
 
 import {
   ensureWorktreeId,
+  findWorktreeById,
+  getWorktreeMeta,
   isWorktreeMetadataEnabled,
   listManagedWorktrees,
   setWorktreeMeta,
@@ -70,6 +72,23 @@ export async function listProjectWorktrees(projectPath: string): Promise<Project
       .filter(isListedWorktree)
       .map(async (wt) => toWorktreeEntry(wt, await statCreatedAt(wt.path))),
   );
+}
+
+/** The `wt-id` of the worktree at `path`, or undefined when it has none or it can't be read. */
+export async function worktreeIdOf(path: string): Promise<string | undefined> {
+  const { meta } = await getWorktreeMeta({ repoPath: path, path }).catch(() => ({ meta: {} }));
+  return new Map(Object.entries(meta)).get(WORKTREE_ID_KEY) || undefined;
+}
+
+/**
+ * The path of the project's worktree with `wt-id` `id`, or null: a listed one, or the root checkout
+ * of a regular repo.
+ */
+export async function findProjectWorktree(projectPath: string, id: string): Promise<string | null> {
+  const path = (await findWorktreeById(id, projectPath))?.path;
+  if (path === undefined || path === projectPath) return path ?? null;
+  const listed = await listManagedWorktrees(projectPath);
+  return listed.some((wt) => wt.path === path && isListedWorktree(wt)) ? path : null;
 }
 
 /** The worktree list plus whether worktrees can nest (GET /api/projects/:id/worktrees). */

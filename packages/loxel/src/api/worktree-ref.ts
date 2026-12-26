@@ -14,9 +14,10 @@ const SERVER_ID_PATTERN = /^[a-z0-9._~-]+$/;
 
 /**
  * Authorities model URIs use for something other than a server, which no server ID may take: the
- * servers' own `loxel://head/` URIs, and compare panels' `loxel://compare/` ones.
+ * servers' own `loxel://head/` URIs, compare panels' `loxel://compare/` ones, and the
+ * `loxel://open/` links to worktrees and tabs (`loxel-link.ts`), so no model's URI reads as one.
  */
-const RESERVED_AUTHORITIES: ReadonlySet<string> = new Set(["head", "compare"]);
+const RESERVED_AUTHORITIES: ReadonlySet<string> = new Set(["head", "compare", "open"]);
 
 /** Whether `id` is a usable server ID (see `SERVER_ID_PATTERN` and `RESERVED_AUTHORITIES`). */
 export function isServerId(id: string): boolean {

@@ -772,6 +772,20 @@ describe("StdioLspManager stopping a server", () => {
     return procManager as ProcLspManager & { proc: Subprocess };
   }
 
+  test("restarting a worktree's servers leaves those of other worktrees running", async () => {
+    const running = await startServer("");
+    const [server] = running.runningServers();
+    expect(server?.pid).toBe(running.proc.pid);
+    const { worktreePath } = server!;
+
+    running.restartSessions("restart", `${worktreePath}-other`);
+    expect(running.runningServers()).toEqual([server!]);
+
+    running.restartSessions("restart", worktreePath ?? undefined);
+    expect(running.runningServers()).toEqual([]);
+    await running.proc.exited;
+  });
+
   test("a server that ignores SIGTERM gets SIGKILL after the grace period", async () => {
     const stubborn = await startServer('process.on("SIGTERM", () => {});\n');
     const kill = spyOn(stubborn.proc, "kill");

@@ -17,9 +17,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check-and-bump:
+  # Before anything is bumped, committed or tagged, so a release a vulnerability blocks takes no
+  # version and starts no macOS build. When it is skipped, every job after it is too.
+  sbom-gate:
     # Skip release commits; manual runs only from main (the bump commit is pushed to main)
     if: "github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(loxel): release')"
+    permissions:
+      contents: read
+    uses: ./.github/workflows/loxel-sbom-gate.yml
+
+  check-and-bump:
+    needs: sbom-gate
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
     timeout-minutes: 1
     outputs:
@@ -29,6 +37,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # main's tip, not the commit that triggered this run: another release may have bumped the
+          # version since, and bumping from the older one would pick a tag that already exists.
+          ref: main
           fetch-depth: 0
           token: ${{ secrets.GH_PAT_CONTENT_WRITE }}
 
@@ -158,23 +169,11 @@ jobs:
       - name: Generate SBOM
         run: bun packages/loxel/scripts/sbom.ts "packages/loxel/build/Loxel-${{ needs.check-and-bump.outputs.version }}-mac-${{ matrix.arch }}.cdx.json"
 
-      # Before anything is uploaded: fail on a vulnerability scoring above the gate's CVSS threshold,
-      # with `.trivyignore` applied (Trivy reads it from the working directory). The same scan as
-      # vuln-check.yml's scheduled `loxel-sbom` job; see packages/loxel/docs/ELECTRON.md.
-      - name: Scan SBOM for vulnerabilities
-        # Pinned to a commit: this job later imports the signing certificate and notarization key.
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      # Before anything is uploaded. The sbom-gate job scanned the Linux packages; this scans exactly
+      # what this architecture ships.
+      - uses: ./.github/actions/scan-sbom
         with:
-          scan-type: sbom
-          scan-ref: packages/loxel/build/Loxel-${{ needs.check-and-bump.outputs.version }}-mac-${{ matrix.arch }}.cdx.json
-          scanners: vuln
-          format: json
-          output: ${{ runner.temp }}/sbom-vulns.json
-          # The action's default Trivy (v0.70.0) cannot decode sbom.ts's CycloneDX 1.7.
-          version: v0.76.1
-
-      - name: Gate on SBOM vulnerabilities
-        run: bun packages/loxel/scripts/sbom-vuln-gate.ts "$RUNNER_TEMP/sbom-vulns.json"
+          sbom: packages/loxel/build/Loxel-${{ needs.check-and-bump.outputs.version }}-mac-${{ matrix.arch }}.cdx.json
 
       - name: Import signing certificate
         uses: ./.github/actions/import-signing-certificate

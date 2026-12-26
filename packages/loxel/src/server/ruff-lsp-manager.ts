@@ -17,6 +17,7 @@ import {
   type WtLspSession,
   WorktreeSessionLspManager,
 } from "./stdio-lsp-manager";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("ruff-lsp");
 
@@ -252,15 +253,18 @@ async function isTrustedRuff(
  */
 async function ruffVersion(wtPath: string, ruff: string): Promise<string | null> {
   try {
-    const proc = measureSpawn("ruff", () =>
-      Bun.spawn([ruff, "--version"], {
-        cwd: wtPath,
-        env: buildSpawnEnv(),
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout: VERSION_TIMEOUT_MS,
-      }),
+    const proc = trackTool(
+      { name: "ruff", dir: wtPath },
+      measureSpawn("ruff", () =>
+        Bun.spawn([ruff, "--version"], {
+          cwd: wtPath,
+          env: buildSpawnEnv(),
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+          timeout: VERSION_TIMEOUT_MS,
+        }),
+      ),
     );
     const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     const match = /^ruff (\d+\.\d+\.\d+)/.exec(stdout.trim());

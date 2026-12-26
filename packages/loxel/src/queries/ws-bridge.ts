@@ -8,10 +8,11 @@ import { isToolchainChangedMessage } from "@/api/toolchain-status-model";
 import { toolchainStatuses } from "@/api/toolchain-statuses";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import type { WsMessage } from "@/api/ws-protocol";
+import { inOrder } from "@/components/dockview/change-center-layout";
 import { requestBrowserControl, syncBrowserControlTerminals } from "@/lib/browser-control";
 import { frontendLog } from "@/lib/frontend-logger";
 import { dispatchLoxelEvent } from "@/lib/loxel-events";
-import { dropInboxOpen, openFromInbox, openRequest } from "@/lib/open-path";
+import { openFromInbox, openRequest } from "@/lib/open-path";
 import { handleFileMoved } from "@/lib/panel-creators";
 import { consumeSavedContent } from "@/lib/save-editor-content";
 import { runTabsCommand } from "@/lib/tabs-command";
@@ -373,7 +374,8 @@ function bridgeConnection({ server: connectionServer, ws }: ServerConnection): (
         break;
 
       case "tabs_request":
-        void windowTabs(worktreeRef(server, message.wtPath))
+        // Queued, so that a tab opened just before is listed.
+        void inOrder(() => windowTabs(worktreeRef(server, message.wtPath)))
           .catch((err: unknown) => {
             serverLog.error("Could not list a worktree's tabs", {
               error: err instanceof Error ? err : undefined,
@@ -402,10 +404,6 @@ function bridgeConnection({ server: connectionServer, ws }: ServerConnection): (
 
       case "open_from_inbox":
         void openFromInbox(server, message.inboxId, message.message);
-        break;
-
-      case "inbox_open_placed":
-        dropInboxOpen(server, message.inboxId);
         break;
 
       // --- Project-scoped events (carry projectPath) ---

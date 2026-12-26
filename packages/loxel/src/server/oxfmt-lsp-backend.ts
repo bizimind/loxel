@@ -7,6 +7,7 @@ import { fileUri } from "./lsp-file-uri";
 import { isRepoTrusted } from "./repo-trust";
 import { buildSpawnEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("format");
 
@@ -122,17 +123,20 @@ export class OxfmtLspBackend implements FormatterBackend {
     }
 
     try {
-      this.proc = measureSpawn("oxfmt", () =>
-        Bun.spawn([binary, "--lsp"], {
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "pipe",
-          // It takes its config from `rootUri`. A version manager's shim for `node` would act on
-          // the pin files of a directory in the project.
-          cwd: "/",
-          env: { ...buildSpawnEnv(), PATH, MISE_NOT_FOUND_AUTO_INSTALL: "0" },
-          detached: true,
-        }),
+      this.proc = trackTool(
+        { name: "oxfmt", dir: this.worktreePath },
+        measureSpawn("oxfmt", () =>
+          Bun.spawn([binary, "--lsp"], {
+            stdin: "pipe",
+            stdout: "pipe",
+            stderr: "pipe",
+            // It takes its config from `rootUri`. A version manager's shim for `node` would act on
+            // the pin files of a directory in the project.
+            cwd: "/",
+            env: { ...buildSpawnEnv(), PATH, MISE_NOT_FOUND_AUTO_INSTALL: "0" },
+            detached: true,
+          }),
+        ),
       );
 
       // Start reading stdout for responses
