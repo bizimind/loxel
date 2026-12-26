@@ -127,16 +127,12 @@ function isRefPart(part: unknown, ref: WorktreeRef | null): boolean {
   return isWorktreeRef(part) && sameWorktreeRef(part, ref);
 }
 
-const WORKING_TREE_DIFF_TYPES: ReadonlySet<unknown> = new Set<DiffSource["type"]>([
-  "staged",
-  "unstaged",
-  "uncommitted",
-]);
+const WORKING_TREE_DIFF_TYPE: DiffSource["type"] = "uncommitted";
 
 /**
- * Whether a query key is a diff of `project` whose content follows the working tree or the
- * index, of the worktree `wt` when given. Commit and range diffs are keyed by full SHAs, so
- * their content never changes and a status or ref change has no reason to refetch them.
+ * Whether a query key is a diff of `project` whose content follows the working tree, of the
+ * worktree `wt` when given. Commit and range diffs are keyed by full SHAs, so their content never
+ * changes and a status or ref change has no reason to refetch them.
  */
 export function isWorkingTreeDiffKey(
   queryKey: readonly unknown[],
@@ -149,7 +145,7 @@ export function isWorkingTreeDiffKey(
     typeof source === "object" &&
     source !== null &&
     "type" in source &&
-    WORKING_TREE_DIFF_TYPES.has(source.type) &&
+    source.type === WORKING_TREE_DIFF_TYPE &&
     // A diff source names its worktree by path; the project ref above pins the server.
     (wt === undefined || ("worktree" in source && source.worktree === wt.path))
   );

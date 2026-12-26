@@ -196,11 +196,10 @@ export async function getStatus(wt: WorktreeRef) {
 
 export async function getDiff(
   wt: WorktreeRef,
-  options?: { staged?: boolean; commit?: string; range?: string; worktree?: string; base?: string },
+  options?: { commit?: string; range?: string; worktree?: string; base?: string },
 ) {
   const params = new URLSearchParams();
   params.set("wt", wt.path);
-  if (options?.staged) params.set("staged", "true");
   if (options?.commit) params.set("commit", options.commit);
   if (options?.range) params.set("range", options.range);
   if (options?.worktree) params.set("worktree", options.worktree);
@@ -539,20 +538,6 @@ export async function getDiagnostics(wt: WorktreeRef, ref?: string, worktree?: s
 }
 
 // POST endpoints — all accept worktreePath to identify scope
-export async function stageFiles(wt: WorktreeRef, files: string[]) {
-  return on(wt).fetchJson<{ success: boolean }>("/stage", {
-    method: "POST",
-    body: JSON.stringify({ worktreePath: wt.path, files }),
-  });
-}
-
-export async function unstageFiles(wt: WorktreeRef, files: string[]) {
-  return on(wt).fetchJson<{ success: boolean }>("/unstage", {
-    method: "POST",
-    body: JSON.stringify({ worktreePath: wt.path, files }),
-  });
-}
-
 export async function createCommit(wt: WorktreeRef, message: string) {
   return on(wt).fetchJson<{ commit: string }>("/commit", {
     method: "POST",
@@ -621,20 +606,6 @@ export async function revertToHead(wt: WorktreeRef, files: string[]) {
   return on(wt).fetchJson<{ success: boolean }>("/revert-to-head", {
     method: "POST",
     body: JSON.stringify({ worktreePath: wt.path, files }),
-  });
-}
-
-export async function stageHunk(wt: WorktreeRef, patch: string) {
-  return on(wt).fetchJson<{ success: boolean }>("/stage-hunk", {
-    method: "POST",
-    body: JSON.stringify({ worktreePath: wt.path, patch }),
-  });
-}
-
-export async function unstageHunk(wt: WorktreeRef, patch: string) {
-  return on(wt).fetchJson<{ success: boolean }>("/unstage-hunk", {
-    method: "POST",
-    body: JSON.stringify({ worktreePath: wt.path, patch }),
   });
 }
 

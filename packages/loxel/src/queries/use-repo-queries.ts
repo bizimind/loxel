@@ -62,12 +62,6 @@ async function fetchDiff(wt: WorktreeRef, source: DiffSource | null): Promise<Di
   if (source.type === "uncommitted" && source.worktree) {
     return api.getDiff(wt, { worktree: source.worktree, base: source.base });
   }
-  if (source.type === "staged") {
-    return api.getDiff(wt, { staged: true });
-  }
-  if (source.type === "unstaged") {
-    return api.getDiff(wt, { staged: false });
-  }
   if (source.type === "commit" && source.commit) {
     return api.getDiff(wt, { commit: source.commit });
   }

@@ -5,13 +5,7 @@ import path from "node:path";
 import { $ } from "bun";
 
 import { parseDiffOutput } from "../parsers/diff";
-import {
-  getCommitDiff,
-  getRangeDiff,
-  getStagedDiff,
-  getUnstagedDiff,
-  getWorkingTreeDiff,
-} from "./diff";
+import { getCommitDiff, getRangeDiff, getWorkingTreeDiff } from "./diff";
 import type { TempRepo } from "./test-utils";
 import { commit, createRepo, deleteFile, renameFile, stageFile, writeFile } from "./test-utils";
 
@@ -28,86 +22,6 @@ beforeAll(async () => {
 });
 
 afterAll(() => template.cleanup());
-
-describe("getStagedDiff", () => {
-  test("returns staged changes", async () => {
-    const repo = await template.copy();
-    try {
-      await writeFile(repo.path, "hello.txt", "hello\nworld\n");
-      await stageFile(repo.path, "hello.txt");
-      const diff = await getStagedDiff(repo.path);
-      expect(diff.files).toHaveLength(1);
-      expect(diff.files[0]!.newPath).toBe("hello.txt");
-      expect(diff.files[0]!.additions).toBeGreaterThan(0);
-    } finally {
-      await repo.cleanup();
-    }
-  });
-
-  test("staged deletion", async () => {
-    const repo = await template.copy();
-    try {
-      await deleteFile(repo.path, "hello.txt");
-      await stageFile(repo.path, "hello.txt");
-      const diff = await getStagedDiff(repo.path);
-      expect(diff.files).toHaveLength(1);
-      expect(diff.files[0]!.status).toBe("deleted");
-      expect(diff.files[0]!.oldPath).toBe("hello.txt");
-    } finally {
-      await repo.cleanup();
-    }
-  });
-
-  test("staged rename", async () => {
-    const repo = await template.copy();
-    try {
-      await renameFile(repo.path, "hello.txt", "moved.txt");
-      const diff = await getStagedDiff(repo.path);
-      expect(diff.files).toHaveLength(1);
-      expect(diff.files[0]!.status).toBe("renamed");
-      expect(diff.files[0]!.oldPath).toBe("hello.txt");
-      expect(diff.files[0]!.newPath).toBe("moved.txt");
-    } finally {
-      await repo.cleanup();
-    }
-  });
-
-  test("returns empty for no staged changes", async () => {
-    const repo = await template.copy();
-    try {
-      const diff = await getStagedDiff(repo.path);
-      expect(diff.files).toHaveLength(0);
-    } finally {
-      await repo.cleanup();
-    }
-  });
-});
-
-describe("getUnstagedDiff", () => {
-  test("returns unstaged changes", async () => {
-    const repo = await template.copy();
-    try {
-      await writeFile(repo.path, "hello.txt", "modified\n");
-      const diff = await getUnstagedDiff(repo.path);
-      expect(diff.files).toHaveLength(1);
-      expect(diff.files[0]!.newPath).toBe("hello.txt");
-    } finally {
-      await repo.cleanup();
-    }
-  });
-
-  test("does not include untracked files", async () => {
-    const repo = await template.copy();
-    try {
-      await writeFile(repo.path, "new-file.txt", "new");
-      const diff = await getUnstagedDiff(repo.path);
-      const paths = diff.files.map((f) => f.newPath);
-      expect(paths).not.toContain("new-file.txt");
-    } finally {
-      await repo.cleanup();
-    }
-  });
-});
 
 describe("getCommitDiff", () => {
   test("added file", async () => {
@@ -545,18 +459,6 @@ describe("resolved diff bases", () => {
       await repo.cleanup();
     }
   });
-
-  test("reports HEAD for staged changes and no commit base for unstaged changes", async () => {
-    const repo = await template.copy();
-    try {
-      await writeFile(repo.path, "hello.txt", "hello\nstaged\n");
-      await stageFile(repo.path, "hello.txt");
-      expect((await getStagedDiff(repo.path)).baseRef).toBe(initialHash);
-      expect((await getUnstagedDiff(repo.path)).baseRef).toBeNull();
-    } finally {
-      await repo.cleanup();
-    }
-  });
 });
 
 describe("submodule changes", () => {
@@ -571,7 +473,7 @@ describe("submodule changes", () => {
       await commit(path.join(repo.path, "sub"), "move", { "s.txt": "moved\n" });
       await $`git -C ${repo.path} config diff.submodule diff`.quiet();
 
-      const diff = await getUnstagedDiff(repo.path);
+      const diff = await getWorkingTreeDiff(repo.path, repo.path);
 
       expect(diff.files.map((file) => file.newPath)).toEqual(["sub"]);
       const lines = diff.files[0]?.hunks.flatMap((hunk) => hunk.lines.map((line) => line.content));
