@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { z } from "zod";
@@ -8,8 +8,12 @@ import type { Project, ProjectsData } from "@/api/project-model";
 
 import { config } from "./config";
 import { getGitRoot, isBareRepo } from "./git-commands";
+import { logger } from "./logger";
+
+const log = logger.child("server");
 
 const DB_PATH = join(config.stateDir, "projects.db");
+const LEGACY_JSON_PATH = join(config.stateDir, "projects.json");
 
 const ProjectRowSchema = z.object({
   id: z.string(),
@@ -39,7 +43,54 @@ function getDb(): Database {
   return db;
 }
 
+/** Migrate from legacy projects.json to SQLite (one-time, idempotent). */
+async function migrateFromJson(): Promise<void> {
+  if (!existsSync(LEGACY_JSON_PATH)) return;
+
+  const d = getDb();
+  const { cnt } = z
+    .object({ cnt: z.number() })
+    .parse(d.prepare("SELECT COUNT(*) as cnt FROM projects").get());
+  if (cnt > 0) return;
+
+  let projects: { id: string; path: string; name: string; addedAt: string }[];
+  try {
+    const text = await Bun.file(LEGACY_JSON_PATH).text();
+    const raw: unknown = JSON.parse(text);
+    const data = z
+      .object({
+        projects: z.array(
+          z.object({ id: z.string(), path: z.string(), name: z.string(), addedAt: z.string() }),
+        ),
+      })
+      .parse(raw);
+    projects = data.projects;
+  } catch (err) {
+    log.warn("Failed to parse projects.json for migration, skipping", { error: err });
+    return;
+  }
+
+  const insert = d.prepare(
+    "INSERT OR IGNORE INTO projects (id, path, name, added_at) VALUES (?, ?, ?, ?)",
+  );
+  d.transaction(() => {
+    for (const p of projects) {
+      insert.run(p.id, p.path, p.name, p.addedAt);
+    }
+  })();
+
+  try {
+    renameSync(LEGACY_JSON_PATH, `${LEGACY_JSON_PATH}.bak`);
+  } catch {
+    // Another process may have renamed it
+  }
+
+  log.info(`Migrated ${projects.length} project(s) from projects.json to SQLite`);
+}
+
 export async function loadProjects(): Promise<ProjectsData> {
+  await migrateFromJson();
+
   const rows = getDb()
     .prepare("SELECT id, path, name, added_at FROM projects")
     .all()

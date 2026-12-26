@@ -76,6 +76,29 @@ export function isMarkdownOutputChoice<K extends MarkdownOutputChoiceKey>(
   return typeof value === "string" && choices.includes(value);
 }
 
+/** Narrow untrusted (persisted) data to `MarkdownOutputSettings`, falling back to defaults per key. */
+export function parseMarkdownOutputSettings(input: unknown): MarkdownOutputSettings {
+  const raw: Record<string, unknown> =
+    typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  const d = DEFAULT_MARKDOWN_OUTPUT_SETTINGS;
+  return {
+    bullet: isMarkdownOutputChoice("bullet", raw.bullet) ? raw.bullet : d.bullet,
+    bulletOrdered: isMarkdownOutputChoice("bulletOrdered", raw.bulletOrdered)
+      ? raw.bulletOrdered
+      : d.bulletOrdered,
+    incrementListMarker:
+      typeof raw.incrementListMarker === "boolean"
+        ? raw.incrementListMarker
+        : d.incrementListMarker,
+    fence: isMarkdownOutputChoice("fence", raw.fence) ? raw.fence : d.fence,
+    rule: isMarkdownOutputChoice("rule", raw.rule) ? raw.rule : d.rule,
+    listItemIndent: isMarkdownOutputChoice("listItemIndent", raw.listItemIndent)
+      ? raw.listItemIndent
+      : d.listItemIndent,
+    setext: typeof raw.setext === "boolean" ? raw.setext : d.setext,
+  };
+}
+
 export const DEFAULT_FORMATTING_SETTINGS: FormattingSettings = {
   enabled: true,
   formatOnAutoSave: false,

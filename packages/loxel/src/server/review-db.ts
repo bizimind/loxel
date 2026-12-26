@@ -144,7 +144,7 @@ export class ReviewDb {
     return instance;
   }
 
-  /** Create the schema in a new file; `user_version` 2 marks one that has it. */
+  /** Create the schema in a new file. A file that has it is marked with `user_version` 2. */
   private createSchema(): void {
     const { user_version: version } = UserVersionSchema.parse(
       this.db.prepare("PRAGMA user_version").get(),

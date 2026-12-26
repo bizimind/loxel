@@ -2575,7 +2575,7 @@ async function handleAddProject(req: Request, ctx: RouteContext): Promise<Respon
     try {
       await ctx.initializeProject(project.path);
     } catch (err) {
-      // Rollback: remove the project again since init failed
+      // Rollback: remove from projects.json since init failed
       await projectStore.removeProject(project.id);
       const message = err instanceof Error ? err.message : "Failed to initialize project";
       return error(message, 500);
