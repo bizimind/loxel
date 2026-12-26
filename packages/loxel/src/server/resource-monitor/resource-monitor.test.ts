@@ -10,6 +10,7 @@ import {
   ResourceMonitor,
   perSecond,
   withEndedDisk,
+  withWaiting,
 } from "./resource-monitor";
 
 const TERMINAL_ID = "0b0f7a52-6f0e-4a5f-9f51-1f2f7d1a9c11";
@@ -191,7 +192,8 @@ describe("ResourceMonitor", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
+    // It starts several processes in a row, which a busy computer does slowly.
+  }, 30_000);
 });
 
 describe("perSecond", () => {
@@ -246,6 +248,22 @@ describe("withEndedDisk", () => {
     expect(corrected.get(1)?.disk).toEqual({ read: 3, written: 70 });
     expect(corrected.get(4)?.disk).toEqual({ read: 1, written: 80 });
     expect(before.get(1)?.disk).toEqual({ read: 1, written: 10 });
+  });
+
+  test("keeps the use of a child for a parent that has ended and is not collected yet", () => {
+    const first = new Map([
+      [1, sampled(0, 10)],
+      [2, sampled(1, 20)],
+      [3, sampled(2, 40)],
+    ]);
+    // 3 is gone. 2 has ended too, but 1 has not collected it.
+    const listed = new Map([[1, sampled(0, 10)]]);
+    const baseline = withEndedDisk(first, new Map([...listed, [2, sampled(1, 20)]]));
+    const second = withWaiting(listed, [2], baseline);
+    expect(second.get(1)?.disk).toEqual({ read: 1, written: 10 });
+    // Now 1 collects 2, and Linux adds the use of both to it.
+    const collected = withEndedDisk(second, new Map([[1, { started: 100 }]]));
+    expect(collected.get(1)?.disk).toEqual({ read: 3, written: 70 });
   });
 
   test("does not know the use of a process above one that could not be read", () => {

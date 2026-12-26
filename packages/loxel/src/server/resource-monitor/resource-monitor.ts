@@ -138,7 +138,7 @@ export class ResourceMonitor {
     const cpuTimes = readCpuTimes();
     const at = performance.now();
     const details = await readProcessDetails(owned);
-    const sampled = new Map<number, SampledProcess>(
+    let sampled: ReadonlyMap<number, SampledProcess> = new Map(
       owned.flatMap(({ pid, started, parent }) => {
         const detail = details.get(pid);
         if (!detail) return [];
@@ -147,10 +147,10 @@ export class ResourceMonitor {
     );
     let before = previous;
     if (previous && process.platform === "linux") {
-      for (const [pid, kept] of await unreaped(previous.processes, sampled, listed)) {
-        sampled.set(pid, kept);
-      }
-      before = { ...previous, processes: withEndedDisk(previous.processes, sampled) };
+      const waiting = await unreaped(previous.processes, sampled, listed);
+      const baseline = withEndedDisk(previous.processes, new Map([...sampled, ...waiting]));
+      before = { ...previous, processes: baseline };
+      sampled = withWaiting(sampled, waiting.keys(), baseline);
     }
     const processes = owned.flatMap((process): ProcessUsage[] => {
       const detail = details.get(process.pid);
@@ -305,7 +305,7 @@ async function unreaped(
   before: ReadonlyMap<number, SampledProcess>,
   sampled: ReadonlyMap<number, SampledProcess>,
   listed: ReadonlyMap<number, ListedProcess>,
-): Promise<[number, SampledProcess][]> {
+): Promise<Map<number, SampledProcess>> {
   const missing = [...before].filter(([pid, { started }]) => {
     const process = listed.get(pid);
     return !sampled.has(pid) && (!process || sameStart(process.started, started));
@@ -319,7 +319,23 @@ async function unreaped(
       return exists ? [entry] : [];
     }),
   );
-  return kept.flat();
+  return new Map(kept.flat());
+}
+
+/**
+ * Keeps the processes in `waiting` for the next sample. Their counters come from `baseline`, which
+ * has the disk use of their own ended children. They pass it on when they are collected.
+ */
+export function withWaiting(
+  sampled: ReadonlyMap<number, SampledProcess>,
+  waiting: Iterable<number>,
+  baseline: ReadonlyMap<number, SampledProcess>,
+): ReadonlyMap<number, SampledProcess> {
+  const kept = [...waiting].flatMap((pid) => {
+    const process = baseline.get(pid);
+    return process ? [[pid, process] as const] : [];
+  });
+  return new Map([...sampled, ...kept]);
 }
 
 /**
