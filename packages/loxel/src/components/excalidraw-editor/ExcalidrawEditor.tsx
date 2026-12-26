@@ -85,11 +85,6 @@ interface ExcalidrawData {
  */
 const drawingContentCache = new Map<EditorKey, ExcalidrawData>();
 
-/** Pre-seed the content cache so a new drawing of the file `key` opens with the given data. */
-export function setDrawingContent(key: EditorKey, data: ExcalidrawData): void {
-  drawingContentCache.set(key, data);
-}
-
 /** Migrate a cache entry when a file is moved (e.g., draft → project), by tab key. */
 export function renameDrawingCacheKey(oldKey: EditorKey, newKey: EditorKey): void {
   const content = drawingContentCache.get(oldKey);

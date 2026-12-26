@@ -267,8 +267,5 @@ export const stress = createStressDetector({
   "status-event": { rate: 10 },
   "pty-output": { rate: 250 },
   "api-request": { rate: 50 },
-  "ts-completions": { rate: 20 },
-  "ts-references": { rate: 10 },
-  "ts-diagnostics": { rate: 20 },
   diagnostics: { rate: 10 },
 });
