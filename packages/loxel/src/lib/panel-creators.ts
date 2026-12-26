@@ -73,7 +73,6 @@ import {
 } from "@/store/panel-config";
 import { useProjectStore } from "@/store/projects";
 import { getCenterApi, getCenterApiLayoutKey } from "@/store/tools-bar";
-import { getCurrentWorktreeToolsBar, getWorktreeToolsBar } from "@/store/worktree-tools-bar";
 import { useWorktreeStore } from "@/store/worktrees";
 
 const uiLog = frontendLog.child("ui");
@@ -331,9 +330,6 @@ export function createTerminal(
   // The open inbox can send a terminal again if the window reloaded before confirming it.
   if (cApi.getPanel(panelId)) return;
 
-  if (worktree) {
-    getWorktreeToolsBar(worktree).getState().addTerminal({ id: panelId, title, terminalId });
-  }
   uiLog.info("Panel created", { panelType: "terminal", panelId, terminalId, cwd });
 
   addPlacedPanel(
@@ -623,11 +619,7 @@ export function reopenClosedTab(): void {
     const terminalId = crypto.randomUUID();
     options.id = terminalPanelId(terminalId);
     options.params = { ...options.params, terminalId };
-    const title = options.title ?? nextPanelTitle(dv, "Terminal");
-    options.title = title;
-    if (worktree) {
-      getCurrentWorktreeToolsBar().getState().addTerminal({ id: options.id, title, terminalId });
-    }
+    options.title ??= nextPanelTitle(dv, "Terminal");
   }
 
   const group = dv.getGroup(groupId);

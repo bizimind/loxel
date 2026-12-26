@@ -58,7 +58,7 @@ import { serverSettingsStorage } from "./server-storage";
 // Types
 // ---------------------------------------------------------------------------
 
-export type SidebarPanelId = Exclude<PanelId, "diff" | "editor">;
+export type SidebarPanelId = PanelId;
 export type SidebarZone = "left" | "bottom" | "right";
 
 /**

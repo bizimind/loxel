@@ -7,17 +7,11 @@ import type { DockviewApi } from "dockview-react";
 import { sendTo } from "@/api/client";
 import type { ServerId } from "@/api/worktree-ref";
 import { frontendLog } from "@/lib/frontend-logger";
-import {
-  HOME_LAYOUT_KEY,
-  type LayoutKey,
-  layoutServer,
-  layoutWorktree,
-} from "@/store/active-worktree";
+import { type LayoutKey, layoutServer, layoutWorktree } from "@/store/active-worktree";
 import { closeBrowserPage } from "@/store/browser-pages";
 import { forgetClosedTabGroup } from "@/store/closed-tabs";
 import { getCenterPanelDef } from "@/store/panel-config";
 import { usePanelNotificationStore } from "@/store/panel-notifications";
-import { getWorktreeToolsBar } from "@/store/worktree-tools-bar";
 
 const uiLog = frontendLog.child("ui");
 
@@ -50,10 +44,6 @@ export function releaseClosedPanels(
     if (removedDef?.type === "terminal") {
       const terminalId = (event.params as { terminalId?: string })?.terminalId;
       if (terminalId) endTerminal(server, terminalId);
-      // Home's terminals are in no tools bar.
-      if (layoutKey !== HOME_LAYOUT_KEY) {
-        getWorktreeToolsBar(worktree).getState().removeTerminal(event.id);
-      }
     }
 
     if (removedDef?.type === "browser") {
