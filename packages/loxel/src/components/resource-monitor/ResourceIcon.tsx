@@ -1,11 +1,17 @@
-/** The icons of the Resource Monitor's rows: the sidebar's avatars and the explorer's file icons. */
+/**
+ * The icons of the Resource Monitor. Its rows use the sidebar's avatars and the explorer's file
+ * icons.
+ */
 import {
   ActivityIcon,
   BoxIcon,
+  CpuIcon,
   FolderIcon,
   FolderTreeIcon,
+  HardDriveIcon,
   HomeIcon,
   type LucideIcon,
+  MemoryStickIcon,
   TerminalSquareIcon,
   UnlinkIcon,
 } from "lucide-react";
@@ -13,7 +19,14 @@ import {
 import { ProjectIcon } from "@/components/projects/ProjectIcon";
 import { WorktreeIcon } from "@/components/worktrees/WorktreeIcon";
 import { FileTypeIcon } from "@/lib/file-icons";
-import type { Avatar, ResourceNode, ResourceNodeKind } from "@/lib/resource-tree";
+import type { Avatar, Resource, ResourceNode, ResourceNodeKind } from "@/lib/resource-tree";
+
+/** Used wherever a resource is named: its column, the menus and the bars at the top. */
+export const RESOURCE_ICONS: Record<Resource, LucideIcon> = {
+  cpu: CpuIcon,
+  memory: MemoryStickIcon,
+  disk: HardDriveIcon,
+};
 
 const KIND_ICONS: Record<ResourceNodeKind, LucideIcon> = {
   project: FolderIcon,

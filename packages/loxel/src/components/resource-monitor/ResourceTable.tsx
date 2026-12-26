@@ -1,4 +1,14 @@
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ArrowDownAZIcon,
+  ArrowDownIcon,
+  ArrowDownWideNarrowIcon,
+  ArrowUpIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClockArrowDownIcon,
+  Link2Icon,
+  type LucideIcon,
+} from "lucide-react";
 import { type MouseEvent, type TouchEvent, useState } from "react";
 
 import { ColumnResizeHandle, startLeftEdgeResize } from "@/components/ui/column-resize-handle";
@@ -26,7 +36,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui";
 
-import { ResourceAvatar, ResourceIcon, serverIconFile } from "./ResourceIcon";
+import { RESOURCE_ICONS, ResourceAvatar, ResourceIcon, serverIconFile } from "./ResourceIcon";
 
 export interface ResourceRowData {
   node: ResourceNode;
@@ -67,6 +77,7 @@ interface ColumnSort {
   column: SortColumn;
   own?: boolean;
   text: string;
+  icon: LucideIcon;
   /** Shown in the header while this order is used. */
   suffix?: string;
 }
@@ -74,6 +85,7 @@ interface ColumnSort {
 interface Column {
   id: ColumnId;
   label: string;
+  icon: LucideIcon;
   title?: string;
   /** What the header sorts by. A click uses the first, and a menu offers them all. */
   sorts?: readonly ColumnSort[];
@@ -102,16 +114,21 @@ const NAME_COLUMN = {
   label: "Name",
   title: "Right-click to sort by when terminals were last active.",
   sorts: [
-    { column: "name", text: "Sort by name" },
-    { column: "lastActive", text: "Sort by last active", suffix: "last active" },
+    { column: "name", text: "Sort by name", icon: ArrowDownAZIcon },
+    {
+      column: "lastActive",
+      text: "Sort by last active",
+      icon: ClockArrowDownIcon,
+      suffix: "last active",
+    },
   ],
   align: "left",
 } satisfies Pick<Column, "label" | "title" | "sorts" | "align">;
 const MIN_NAME_WIDTH = 240;
 
 const resourceSorts = (id: Resource): readonly ColumnSort[] => [
-  { column: id, text: "Sort by total" },
-  { column: id, own: true, text: "Sort by own", suffix: "own" },
+  { column: id, text: "Sort by total", icon: ArrowDownWideNarrowIcon },
+  { column: id, own: true, text: "Sort by own", icon: ArrowDownWideNarrowIcon, suffix: "own" },
 ];
 const OWN_HINT = "The small number is the process alone. Right-click to sort by it.";
 
@@ -119,10 +136,11 @@ const RESOURCE_COLUMNS: Record<Resource, ResourceColumn> = {
   cpu: {
     id: "cpu",
     label: "CPU",
+    icon: RESOURCE_ICONS.cpu,
     title: `In percent of one core. ${OWN_HINT}`,
     sorts: resourceSorts("cpu"),
     align: "right",
-    width: 112,
+    width: 132,
     minWidth: 60,
     format: formatCpu,
     high: 80,
@@ -131,10 +149,11 @@ const RESOURCE_COLUMNS: Record<Resource, ResourceColumn> = {
   memory: {
     id: "memory",
     label: "Memory",
+    icon: RESOURCE_ICONS.memory,
     title: `Includes compressed and swapped memory. ${OWN_HINT}`,
     sorts: resourceSorts("memory"),
     align: "right",
-    width: 140,
+    width: 162,
     minWidth: 72,
     format: formatBytes,
     high: 1024 * MB,
@@ -143,10 +162,11 @@ const RESOURCE_COLUMNS: Record<Resource, ResourceColumn> = {
   disk: {
     id: "disk",
     label: "Disk",
+    icon: RESOURCE_ICONS.disk,
     title: `Data read and written per second. ${OWN_HINT}`,
     sorts: resourceSorts("disk"),
     align: "right",
-    width: 136,
+    width: 128,
     minWidth: 72,
     format: formatRate,
     high: 100 * MB,
@@ -159,8 +179,9 @@ const RESOURCE_COLUMNS: Record<Resource, ResourceColumn> = {
 const LINKS_COLUMN: Column = {
   id: "links",
   label: "Linked to",
+  icon: Link2Icon,
   align: "left",
-  width: 200,
+  width: 172,
   minWidth: 72,
 };
 
@@ -260,7 +281,7 @@ export function ResourceTable({
 }
 
 interface HeaderCellProps {
-  column: Pick<Column, "label" | "title" | "sorts" | "align">;
+  column: Pick<Column, "label" | "title" | "sorts" | "align"> & Partial<Pick<Column, "icon">>;
   /** Whether any row has links, so that their column can be shown. */
   hasLinks: boolean;
   sort: Sort;
@@ -270,7 +291,7 @@ interface HeaderCellProps {
 }
 
 function HeaderCell({
-  column: { label, title, sorts = NO_SORTS, align },
+  column: { label, icon: Icon, title, sorts = NO_SORTS, align },
   hasLinks,
   sort,
   onSort,
@@ -327,6 +348,7 @@ function HeaderCell({
             onClick={() => onSort(firstSort.column, firstSort.own ?? false)}
             className={cn(layout, "hover:text-foreground", active && "text-foreground")}
           >
+            {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}
             <span className="truncate">
               {label}
               {active?.suffix && ` (${active.suffix})`}
@@ -334,7 +356,10 @@ function HeaderCell({
             {active && <Arrow className="size-3 shrink-0" aria-hidden />}
           </button>
         ) : (
-          <div className={layout}>{label}</div>
+          <div className={layout}>
+            {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}
+            <span className="truncate">{label}</span>
+          </div>
         )}
         {align === "left" && menuButton}
       </div>
@@ -355,6 +380,7 @@ function HeaderCell({
                 if (!isActive(option)) onSort(option.column, option.own ?? false);
               }}
             >
+              <option.icon className="size-3.5" aria-hidden />
               {option.text}
             </ContextMenuCheckboxItem>
           ))}
@@ -383,12 +409,13 @@ function ColumnItems({ hasLinks }: { hasLinks: boolean }) {
     ...RESOURCES.map((id) => RESOURCE_COLUMNS[id]),
     ...(hasLinks ? [LINKS_COLUMN] : []),
   ];
-  return columns.map(({ id, label }) => (
+  return columns.map(({ id, label, icon: Icon }) => (
     <ContextMenuCheckboxItem
       key={id}
       checked={isColumnShown(chosen, id)}
       onCheckedChange={(shown) => setShown(id, shown)}
     >
+      <Icon className="size-3.5" aria-hidden />
       {label}
     </ContextMenuCheckboxItem>
   ));
