@@ -5,6 +5,10 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { statSync } from "node:fs";
 
+import { logger } from "./logger";
+
+const log = logger.child("server");
+
 /** See `sys/sysctl.h`. */
 const CTL_KERN = 1;
 const KERN_PROC = 14;
@@ -20,6 +24,7 @@ const PID_OFFSET = 40;
 const NAME_OFFSET = 243;
 const NAME_BYTES = 17;
 const PARENT_OFFSET = 560;
+const GROUP_OFFSET = 564;
 const TTY_OFFSET = 572;
 
 /** Values of the state and of the flags. See `sys/proc.h`. */
@@ -38,6 +43,7 @@ const ARGUMENTS_ALIGNMENT = 8;
 export interface MacProcess {
   pid: number;
   parent: number;
+  group: number;
   /** In whole seconds since the epoch, as `ps` prints it. */
   started: number;
   tty: string | null;
@@ -81,13 +87,21 @@ function read(name: readonly [number, number, number], buffer: Uint8Array): Uint
   return length > 0 && length <= buffer.byteLength ? buffer.subarray(0, length) : null;
 }
 
-/** All processes of the system, also those of other users. */
+let hasListingFailed = false;
+
+/**
+ * All processes of the system, also those of other users. Never only some of them: the system fails
+ * if they do not fit.
+ */
 export function listMacProcesses(): MacProcess[] | null {
   processesBuffer ??= new Uint8Array(MAX_PROCESSES * ENTRY_BYTES);
   const entries = read([CTL_KERN, KERN_PROC, KERN_PROC_ALL], processesBuffer);
   const processes = entries && parseMacProcesses(entries, terminalDevice);
   // This process is always there. If it is not, the entries are not what they should be.
-  return processes?.some(({ pid }) => pid === process.pid) ? processes : null;
+  if (processes?.some(({ pid }) => pid === process.pid)) return processes;
+  if (!hasListingFailed) log.warn("Could not list processes with sysctl, so ps is used");
+  hasListingFailed = true;
+  return null;
 }
 
 /** Parses an array of `struct kinfo_proc`. */
@@ -107,6 +121,7 @@ export function parseMacProcesses(
     processes.push({
       pid,
       parent: entry.getInt32(PARENT_OFFSET, true),
+      group: entry.getInt32(GROUP_OFFSET, true),
       started: Number(entry.getBigInt64(START_SECONDS_OFFSET, true)),
       tty: ttyOf(entry.getInt32(TTY_OFFSET, true)),
       stopped: state === STATE_STOPPED,

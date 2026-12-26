@@ -135,6 +135,13 @@ export interface ResourceNode {
   /** The row alone. Null if the row is not a process. */
   own: Usage | null;
   children: ResourceNode[];
+  /**
+   * In the history, the most it used at once, while `total` is the average. Null if it is not known,
+   * and unset in the live monitor.
+   */
+  peak?: Usage | null;
+  /** In the history, when it ended, in ms since the epoch. Null if it still runs. */
+  endedAt?: number | null;
   /** The tab the row stands for, or that a detached process was started in. */
   tab?: MonitorTab;
   /** What "Reveal" shows: the closest tab or worktree the row is in. Unset if there is none. */
@@ -193,7 +200,7 @@ export interface ResourceTreeOptions {
   hidden: ReadonlySet<ResourceGroup>;
 }
 
-const NOTHING: Usage = { cpu: null, finishedCpu: 0, memory: 0, disk: null };
+export const NOTHING: Usage = { cpu: null, finishedCpu: 0, memory: 0, disk: null };
 
 function add(a: Usage, b: Usage): Usage {
   return {
@@ -228,7 +235,8 @@ function totalOf(process: ProcessUsage, children: readonly ResourceNode[] = []):
 const sizeOf = (nodes: readonly ResourceNode[]) =>
   nodes.reduce((count, { size }) => count + size, 0);
 
-function container(
+/** A row that adds up its children. */
+export function container(
   node: Pick<ResourceNode, "id" | "kind" | "label"> & Partial<ResourceNode>,
   children: ResourceNode[],
 ): ResourceNode {
@@ -354,12 +362,20 @@ function groupNode(
 // -- The tree --
 
 /** The rows of each worktree. The key is null for Home. */
-type Places = Map<string | null, ResourceNode[]>;
+export type Places = Map<string | null, ResourceNode[]>;
 
-function placed(places: Places, path: string | null, node: ResourceNode): void {
+export function placed(places: Places, path: string | null, node: ResourceNode): void {
   const nodes = places.get(path);
   if (nodes) nodes.push(node);
   else places.set(path, [node]);
+}
+
+/** Adds what Loxel runs for each worktree as one row, so that the user's own tabs stand out. */
+export function placeInternals(places: Places, internals: Places): void {
+  for (const [path, nodes] of internals) {
+    const id = `internals:${path ?? ""}`;
+    placed(places, path, container({ id, kind: "internals", label: "Loxel internals" }, nodes));
+  }
 }
 
 export function buildResourceTree(
@@ -367,7 +383,6 @@ export function buildResourceTree(
   { names, tabs, pages, hidden }: ResourceTreeOptions,
 ): ResourceNode[] {
   const places: Places = new Map();
-  /** What Loxel runs for each worktree. It gets one row, so that the user's own tabs stand out. */
   const internals: Places = new Map();
   const tabOfTerminal = terminalTabs(tabs);
 
@@ -418,10 +433,7 @@ export function buildResourceTree(
     if (worktreePath === null) loxelTools.push(node);
     else placed(internals, worktreePath, node);
   }
-  for (const [path, nodes] of internals) {
-    const id = `internals:${path ?? ""}`;
-    placed(places, path, container({ id, kind: "internals", label: "Loxel internals" }, nodes));
-  }
+  placeInternals(places, internals);
 
   for (const path of hidden.has("emptyWorktrees") ? [] : names.worktrees) {
     if (!places.has(path)) places.set(path, []);
@@ -448,7 +460,7 @@ export function buildResourceTree(
  * Gives each row its target, and marks the internal ones. Rows without a target of their own have
  * that of the row above.
  */
-function withPlaces(
+export function withPlaces(
   nodes: readonly ResourceNode[],
   above?: RevealTarget,
   isAboveInternal = false,
@@ -763,11 +775,11 @@ function pageTab({ tab, worktreePath }: BrowserPageProcesses): MonitorTab | null
   return tab && { ...tab, worktreePath, group: "browserPages" };
 }
 
-function folderName(path: string): string {
+export function folderName(path: string): string {
   return path.split("/").findLast(Boolean) ?? path;
 }
 
-function projectNodes(places: Places, names: ResourceNames): ResourceNode[] {
+export function projectNodes(places: Places, names: ResourceNames): ResourceNode[] {
   const projects = new Map<
     string,
     { label: string; avatar: Avatar | undefined; worktrees: ResourceNode[] }
@@ -840,7 +852,7 @@ function detachedNode(
   return container({ id: "detached", kind: "detached", label: "Detached" }, children);
 }
 
-const LOXEL_PARTS = [
+export const LOXEL_PARTS = [
   ["app", "App"],
   ["server", "Server"],
   ["terminalHost", "Terminal hosts"],
@@ -926,15 +938,17 @@ export interface Sort {
   column: SortColumn;
   /** Sorts a resource by what each row uses itself, instead of its total. */
   own?: boolean;
+  /** Sorts a resource by its peak, in the history. */
+  peak?: boolean;
   descending: boolean;
 }
 
 /** The value to sort by. Null sorts last. */
-function sortValue(node: ResourceNode, { column, own }: Sort): number | string | null {
+function sortValue(node: ResourceNode, { column, own, peak }: Sort): number | string | null {
   if (column === "lastActive") return node.lastActiveAt ?? null;
   if (column === "name") return node.label;
-  const usage = own ? node.own : node.total;
-  return usage && amountOf(usage, column);
+  const usage = peak ? node.peak : own ? node.own : node.total;
+  return usage ? amountOf(usage, column) : null;
 }
 
 /** These rows come last in every order. */

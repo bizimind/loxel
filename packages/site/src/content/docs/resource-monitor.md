@@ -1,6 +1,6 @@
 ---
 title: Resource Monitor
-description: See which project, worktree and tab is using your CPU, memory and disk, go straight to it, freeze it for a while, or end what is running away.
+description: See which project, worktree and tab is using your CPU, memory and disk, now or earlier today, go straight to it, freeze it for a while, or end what is running away.
 section: "Agents"
 order: 3
 ---
@@ -51,6 +51,21 @@ The monitor opens with the cursor in the filter. Press `↓` to go to the rows, 
 | `Shift+F10`       | Open the row's actions                                                                    |
 
 Type the start of a name to jump to it. While you press keys, or point at the rows, they keep their places and only the numbers change.
+
+## See what happened earlier
+
+Was your computer slow an hour ago, or overnight? Switch from **Live** to **History**. The bars at the bottom become graphs of the last 24 hours, and the table shows what used the most in that time, including terminals and programs that have ended since.
+
+Drag over a part of a graph to see only what ran then. **1 h**, **6 h** and **24 h** change how much the graphs show, and pointing at a graph shows the numbers at that moment.
+
+- Each row has its average over the chosen time, and its **peak**: the most it used at once. A short spike hardly shows in the average, so right-click **CPU** or **Memory** to sort by peak.
+- **Ended** marks what is no longer running, with the time it ended. Titles of terminals aren't kept, so an ended one is listed as **Terminal** with the names of its heaviest programs.
+- **Short commands** are those that were over too quickly to be listed. A high number there often means that something ran commands in a loop.
+- Striped parts of a graph weren't recorded, because your computer was asleep or Loxel wasn't running.
+
+To make this possible, Loxel takes a quick measurement every 30 seconds, also while the monitor is closed. The history stays on your computer and is deleted after 24 hours. It has the names of programs, but never their command lines, and nothing about single browser pages. When you remove a worktree, its history goes with it.
+
+You can turn the history off in **Settings > General**, or from the **…** menu beside the graphs. That also deletes what was recorded.
 
 ## Browser pages
 

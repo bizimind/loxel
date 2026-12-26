@@ -31,20 +31,30 @@ export function deleteWorktreeRows(wtPath: string): void {
 }
 
 /**
- * Delete the rows of worktrees removed while no server was watching, and return their paths: every
- * worktree with rows under `worktreesDir` that is neither registered nor on disk. With the
- * directory itself gone (a `WT_DIR` on a volume not mounted now) nothing can be told.
+ * Whether `wtPath` is a worktree under `worktreesDir` that is neither registered nor on disk. With
+ * the directory itself gone (a `WT_DIR` on a volume not mounted now) nothing can be told.
+ */
+export function isMissingWorktree(
+  wtPath: string,
+  worktreesDir: string,
+  registered: ReadonlySet<string>,
+): boolean {
+  if (!isWithin(wtPath, worktreesDir) || wtPath === worktreesDir) return false;
+  return !registered.has(wtPath) && !existsSync(wtPath) && existsSync(worktreesDir);
+}
+
+/**
+ * Delete the rows of worktrees removed while no server was watching ({@link isMissingWorktree}), and
+ * return their paths.
  */
 export function deleteRowsOfMissingWorktrees(
   worktreesDir: string,
   registered: ReadonlySet<string>,
 ): string[] {
   const missing = new Set<string>();
-  if (!existsSync(worktreesDir)) return [];
   for (const key of listStoreKeys()) {
     const wtPath = rowWorktree(key);
-    if (!wtPath || !isWithin(wtPath, worktreesDir) || wtPath === worktreesDir) continue;
-    if (registered.has(wtPath) || existsSync(wtPath)) continue;
+    if (!wtPath || !isMissingWorktree(wtPath, worktreesDir, registered)) continue;
     missing.add(wtPath);
     deleteStore(key);
   }

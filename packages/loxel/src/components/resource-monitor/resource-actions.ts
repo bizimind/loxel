@@ -64,6 +64,8 @@ export type StopKind = "end" | "endTerminal" | "closeTab" | "restart";
 
 /** How a row can be stopped, or null if it cannot. */
 export function stopKind(node: ResourceNode): StopKind | null {
+  // The history is about the past. What still runs is acted on in the live monitor.
+  if (node.peak !== undefined) return null;
   const isTab = node.kind === "terminal" || node.kind === "tab" || node.kind === "browserPage";
   // A tab open in another window can only be closed there.
   if (isTab && node.tab) return node.tab.windowId === WINDOW_ID ? "closeTab" : null;

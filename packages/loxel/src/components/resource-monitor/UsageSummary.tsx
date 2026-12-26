@@ -106,6 +106,6 @@ function Meter({
   );
 }
 
-function Dot({ className }: { className: string }) {
+export function Dot({ className }: { className: string }) {
   return <span aria-hidden className={cn("mr-1.5 inline-block size-2 rounded-full", className)} />;
 }

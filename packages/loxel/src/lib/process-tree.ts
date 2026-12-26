@@ -76,11 +76,14 @@ export function listProcesses(): Map<number, ProcessEntry> {
   }
 }
 
+/** Every process. Rejects if `ps` fails, or if it leaves out this one, which is always there. */
 export async function listProcessesAsync(): Promise<Map<number, ProcessEntry>> {
   const ps = Bun.spawn(PS_COMMAND, { ...PS_OPTIONS, stdout: "pipe" });
   const [stdout, exitCode] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
   if (exitCode !== 0) throw new Error(`ps exited with code ${exitCode}`);
-  return parseProcesses(stdout);
+  const processes = parseProcesses(stdout);
+  if (!processes.has(process.pid)) throw new Error("ps did not list this process");
+  return processes;
 }
 
 /** Everything below `roots`, each process after its parent. */
