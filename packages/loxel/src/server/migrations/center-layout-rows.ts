@@ -1,4 +1,4 @@
-/** The saved center layouts in `stores.db`, canonical and session rows alike, for migrations. */
+/** Helpers for migrations of the center layouts saved in `stores.db`. */
 import type { Database } from "bun:sqlite";
 
 import { z } from "zod";
@@ -14,7 +14,7 @@ import { logger } from "../logger";
 
 const log = logger.child("server");
 
-/** What migrations read of dockview's `SerializedDockview`; the rest is kept as it is. */
+/** The parts of dockview's `SerializedDockview` that migrations read. Other fields are kept. */
 const GroupSchema = z.looseObject({ id: z.string() });
 const GridNodeSchema = z.looseObject({
   get data(): z.ZodUnion<[typeof GroupSchema, z.ZodArray<typeof GridNodeSchema>]> {
@@ -37,13 +37,13 @@ const CenterLayoutSchema = z.looseObject({
   floatingGroups: z.array(DetachedWindowSchema).optional(),
   popoutGroups: z.array(DetachedWindowSchema).optional(),
 });
-/** Another layout version is discarded when it is read, so there is nothing to convert. */
+/** Only version 1 matters. The app discards layouts of any other version. */
 const RowSchema = z.looseObject({ version: z.literal(1), data: CenterLayoutSchema });
 
 export type GridNode = z.infer<typeof GridNodeSchema>;
 export type CenterLayout = z.infer<typeof CenterLayoutSchema>;
 
-/** The storage key (a worktree path, or Home's key) of a center layout row; null for other rows. */
+/** The worktree path, or Home's key, of a center layout row. Null for other rows. */
 function centerStorageKey(key: string): string | null {
   const storageKey = layoutKeyWorktree(key);
   if (storageKey === null) return null;
@@ -62,9 +62,10 @@ function parseRow(value: string): z.infer<typeof RowSchema> | null {
 }
 
 /**
- * Run `convert` on each center layout, which changes it in place and returns whether it did. Returns
- * how many rows changed. Their `updated_at` stays: `recoverOrphanLayoutSessions` tells by it which
- * of a worktree's rows is the latest layout, and a conversion does not make one newer.
+ * Run `convert` on each saved center layout. It changes the layout in place and returns whether it
+ * did. Returns how many rows changed.
+ *
+ * `updated_at` must stay the same. `recoverOrphanLayoutSessions` uses it to find the latest layout.
  */
 export function convertCenterLayouts(
   db: Database,

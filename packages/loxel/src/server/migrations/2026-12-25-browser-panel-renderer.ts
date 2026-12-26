@@ -1,11 +1,9 @@
 /**
  * Added 2026-12-25.
  *
- * Converts: browser panels in center layouts saved without `renderer: "always"`, which gives it to
- * them.
+ * Converts: browser panels in center layouts saved without `renderer: "always"`. Adds it.
  *
- * Why: with dockview's default renderer a background tab's slot loses its group's size, and the page
- * shown over it with it.
+ * Why: with dockview's default renderer, a background tab's page loses its size.
  */
 import { type CenterLayout, convertCenterLayouts } from "./center-layout-rows";
 import type { Migration } from "./migration";

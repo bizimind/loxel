@@ -1,11 +1,10 @@
 /**
  * Added 2026-12-25.
  *
- * Converts: center layouts saved with the numeric ids dockview gives groups (`1`, `2`), to Loxel's
- * (`g` and 4 hex digits, see components/dockview/group-ids.ts).
+ * Converts: numeric group ids (`1`, `2`) in center layouts to Loxel's ids (`g` and 4 hex digits).
+ * See components/dockview/group-ids.ts.
  *
- * Why: `loxel tabs` names groups by id, and dockview's counter gives a closed group's number to a
- * later one.
+ * Why: `loxel tabs` names groups by id, and dockview reuses the number of a closed group.
  */
 import { hashStringToBigInt } from "@/lib/hash-color";
 
@@ -39,8 +38,8 @@ function toGroupId(value: number): string {
 }
 
 /**
- * The new ids come from the old ones and the layout's storage key rather than chance: earlier
- * versions derived them this way on each read without saving them, so scripts may know them.
+ * The new ids are derived from the old id and the storage key, not random. Earlier versions derived
+ * them the same way, so scripts may already use them.
  */
 function replaceNumericIds(layout: CenterLayout, storageKey: string): boolean {
   const groups = layoutGroups(layout);

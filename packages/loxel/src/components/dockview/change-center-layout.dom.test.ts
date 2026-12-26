@@ -13,7 +13,7 @@ mock.module("@/api/client", () => ({
 const { changeCenterLayout } = await import("./change-center-layout");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 
-test("a group made in a layout not shown is saved with an id of Loxel's", async () => {
+test("a group made in a layout not shown is saved with a Loxel id", async () => {
   await changeCenterLayout(layoutKeyOf(localRef("/repo/hidden")), (api) => {
     api.addPanel({ id: "a", component: "p" });
     api.addPanel({ id: "b", component: "p", position: { direction: "right" } });
