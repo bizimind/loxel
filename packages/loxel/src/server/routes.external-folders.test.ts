@@ -74,7 +74,6 @@ describe("Others folders routes", () => {
     windowConnected = true;
     const project = { cwd: wt, worktreesDir: join(wt, ".worktrees") } as ProjectState;
     ctx = {
-      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: (windowId, msg) => {

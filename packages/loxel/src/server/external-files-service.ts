@@ -56,15 +56,11 @@ export class ExternalFilesService {
   }
 
   /** Write file content with nonce tracking for echo detection. */
-  async writeFileContent(absolutePath: string, content: string, nonce?: string): Promise<void> {
+  async writeFileContent(absolutePath: string, content: string, nonce: string): Promise<void> {
     const normalized = resolve(absolutePath);
-    if (nonce) {
-      await this.syncService.writeWithNonce(normalized, nonce, () =>
-        Bun.write(normalized, content).then(() => {}),
-      );
-    } else {
-      await Bun.write(normalized, content);
-    }
+    await this.syncService.writeWithNonce(normalized, nonce, () =>
+      Bun.write(normalized, content).then(() => {}),
+    );
   }
 
   /** Read file content. */
