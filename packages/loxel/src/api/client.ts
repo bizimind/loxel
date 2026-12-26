@@ -553,13 +553,6 @@ export async function unstageFiles(wt: WorktreeRef, files: string[]) {
   });
 }
 
-export async function createCommit(wt: WorktreeRef, message: string) {
-  return on(wt).fetchJson<{ commit: string }>("/commit", {
-    method: "POST",
-    body: JSON.stringify({ worktreePath: wt.path, message }),
-  });
-}
-
 export async function checkout(wt: WorktreeRef, ref: string) {
   return on(wt).fetchJson<{ success: boolean }>("/checkout", {
     method: "POST",

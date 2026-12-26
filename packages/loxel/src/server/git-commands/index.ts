@@ -19,7 +19,6 @@ export {
   checkout,
   cherryPick,
   createBranch,
-  createCommit,
   deleteBranch,
   renameBranch,
   reset,

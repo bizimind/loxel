@@ -1022,16 +1022,6 @@ async function handleUnstage(req: Request, ctx: RouteContext): Promise<Response>
   return json({ success: true });
 }
 
-// POST /api/commit
-async function handleCommit(req: Request, ctx: RouteContext): Promise<Response> {
-  const body = await parseBody(req);
-  const resolved = resolveProjectFromBody(body, ctx);
-  if (resolved instanceof Response) return resolved;
-  const message = requireString(body, "message");
-  const commit = await git.createCommit(resolved.wtPath, message);
-  return json({ commit });
-}
-
 // POST /api/checkout
 async function handleCheckout(req: Request, ctx: RouteContext): Promise<Response> {
   const body = await parseBody(req);
@@ -4205,7 +4195,6 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/projects/convert": handleConvertProject,
     "/api/stage": handleStage,
     "/api/unstage": handleUnstage,
-    "/api/commit": handleCommit,
     "/api/checkout": handleCheckout,
     "/api/reset": handleReset,
     "/api/cherry-pick": handleCherryPick,

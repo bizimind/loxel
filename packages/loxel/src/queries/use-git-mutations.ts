@@ -60,7 +60,7 @@ function refreshStatusAndDiffs(qc: QueryClient, scope: MutationScope): void {
   void qc.invalidateQueries({ queryKey: queryKeys.diffAll() });
 }
 
-/** The commit graphs and the status: a new commit or a reset moves HEAD. */
+/** The commit graphs and the status: a cherry-pick or a reset moves HEAD. */
 function refreshCommitsAndStatus(qc: QueryClient, scope: MutationScope): void {
   void qc.invalidateQueries({ queryKey: queryKeys.commitsAll() });
   void refreshStatus(qc, scope);
@@ -126,13 +126,6 @@ export function useResetMutation() {
   return useWorktreeMutation(
     (wt, { commit, mode }: { commit: string; mode: "soft" | "mixed" | "hard" }) =>
       api.reset(wt, commit, mode),
-    refreshCommitsAndStatus,
-  );
-}
-
-export function useCreateCommitMutation() {
-  return useWorktreeMutation(
-    (wt, message: string) => api.createCommit(wt, message),
     refreshCommitsAndStatus,
   );
 }

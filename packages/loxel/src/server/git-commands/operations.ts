@@ -1,15 +1,8 @@
 import { logger } from "../logger";
-import { gitText, runGit } from "./run-git";
+import { runGit } from "./run-git";
 import { validateCommitHash, validateRefName } from "./validation";
 
 const log = logger.child("git");
-
-export async function createCommit(cwd: string, message: string): Promise<string> {
-  log.debug(`Creating commit (${message.length} char message)`);
-  await runGit(["commit", "-m", message], { cwd });
-  const result = await gitText(["rev-parse", "HEAD"], { cwd });
-  return result.trim();
-}
 
 export async function checkout(cwd: string, ref: string): Promise<void> {
   validateRefName(ref);
