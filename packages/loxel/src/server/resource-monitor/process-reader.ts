@@ -6,16 +6,13 @@ import { readFile } from "node:fs/promises";
 
 import { PS_ENV, isStoppedState, parseProcessStart } from "@/lib/process-tree";
 
-import { logger } from "../logger";
 import {
   MACOS_DISCARDS_CHILDREN,
   listMacProcesses,
   readMacArguments,
   readMacEnvironment,
-} from "./macos-processes";
+} from "../macos-processes";
 import { readMacUsage } from "./macos-rusage";
-
-const log = logger.child("server");
 
 /** Only extreme command lines are longer. They are cut, and marked so that a copy shows it. */
 const MAX_COMMAND_LENGTH = 10_000;
@@ -105,14 +102,10 @@ export function parseProcessList(stdout: string): PsProcess[] {
   });
 }
 
-let hasListingFailed = false;
-
 export async function listAllProcesses(): Promise<ListedProcess[]> {
   if (process.platform === "darwin") {
     const processes = listMacProcesses();
     if (processes) return processes;
-    if (!hasListingFailed) log.warn("Could not list processes with sysctl, so ps is used");
-    hasListingFailed = true;
   }
   return parseProcessList(await ps(["-A", "-o", LIST_COLUMNS]));
 }
