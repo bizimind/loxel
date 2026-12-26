@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -6,13 +6,10 @@ import type { ProcessOwner } from "@/api/resource-usage-model";
 import { NO_PROCESS } from "@/test/no-process";
 
 import { killProcessTrees } from "../kill-process-tree";
-import {
-  type MonitoredProcesses,
-  ResourceMonitor,
-  perSecond,
-  withEndedDisk,
-  withWaiting,
-} from "./resource-monitor";
+import { type MonitoredProcesses, ResourceMonitor } from "./resource-monitor";
+
+// The tests wait for real processes, which a busy computer runs slowly. This only ends a hung one.
+setDefaultTimeout(60_000);
 
 const TERMINAL_ID = "0b0f7a52-6f0e-4a5f-9f51-1f2f7d1a9c11";
 /** No Loxel's: these tests can run in a terminal of a real one. */
@@ -193,87 +190,5 @@ describe("ResourceMonitor", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-    // It starts several processes in a row, which a busy computer does slowly.
-  }, 30_000);
-});
-
-describe("perSecond", () => {
-  const previous = {
-    at: 1000,
-    listed: new Set([7, 9]),
-    processes: new Map([[7, { started: 100, parent: 1, cpuSeconds: 10, disk: null }]]),
-  };
-  const cpu = (before: typeof previous | null, pid: number, startedAt: number, now: number) =>
-    perSecond(before, { pid, started: startedAt }, now, (process) => process.cpuSeconds, 3000);
-
-  test("averages what a process used since the last sample", () => {
-    expect(cpu(previous, 7, 100, 13)).toBe(1.5);
-  });
-
-  test("counts all of a process started since", () => {
-    expect(cpu(previous, 8, 200, 1)).toBe(0.5);
-    // The number of one that ended.
-    expect(cpu(previous, 7, 200, 1)).toBe(0.5);
-  });
-
-  test("does not say without a sample of the process, or of the counter", () => {
-    expect(cpu(null, 7, 100, 13)).toBeNull();
-    expect(cpu(previous, 9, 100, 13)).toBeNull();
-    const read = perSecond(previous, { pid: 7, started: 100 }, 5, (p) => p.disk?.read, 3000);
-    expect(read).toBeNull();
-  });
-});
-
-describe("withEndedDisk", () => {
-  const sampled = (parent: number, written: number | null) => ({
-    started: 100,
-    parent,
-    cpuSeconds: 0,
-    disk: written === null ? null : { read: 1, written },
-  });
-
-  test("adds ended processes to the closest one above that still runs", () => {
-    const before = new Map([
-      [1, sampled(0, 10)],
-      [2, sampled(1, 20)],
-      [3, sampled(2, 40)],
-      [4, sampled(1, 80)],
-    ]);
-    // 2 ended, and another process has the number of 3.
-    const now = new Map([
-      [1, { started: 100 }],
-      [3, { started: 500 }],
-      [4, { started: 100 }],
-    ]);
-    const corrected = withEndedDisk(before, now);
-    expect(corrected.get(1)?.disk).toEqual({ read: 3, written: 70 });
-    expect(corrected.get(4)?.disk).toEqual({ read: 1, written: 80 });
-    expect(before.get(1)?.disk).toEqual({ read: 1, written: 10 });
-  });
-
-  test("keeps the use of a child for a parent that has ended and is not collected yet", () => {
-    const first = new Map([
-      [1, sampled(0, 10)],
-      [2, sampled(1, 20)],
-      [3, sampled(2, 40)],
-    ]);
-    // 3 is gone. 2 has ended too, but 1 has not collected it.
-    const listed = new Map([[1, sampled(0, 10)]]);
-    const baseline = withEndedDisk(first, new Map([...listed, [2, sampled(1, 20)]]));
-    const second = withWaiting(listed, [2], baseline);
-    expect(second.get(1)?.disk).toEqual({ read: 1, written: 10 });
-    // Now 1 collects 2, and Linux adds the use of both to it.
-    const collected = withEndedDisk(second, new Map([[1, { started: 100 }]]));
-    expect(collected.get(1)?.disk).toEqual({ read: 3, written: 70 });
-  });
-
-  test("does not know the use of a process above one that could not be read", () => {
-    const before = new Map([
-      [1, sampled(0, 10)],
-      [2, sampled(1, null)],
-      [3, sampled(1, 40)],
-    ]);
-    const corrected = withEndedDisk(before, new Map([[1, { started: 100 }]]));
-    expect(corrected.get(1)?.disk).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Samples the processes Loxel runs, when a window asks. See docs/RESOURCE_MONITOR.md.
  */
-import { access, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 
 import type {
   ProcessIdentity,
@@ -15,11 +15,19 @@ import { sameStart } from "@/lib/process-tree";
 import { endProcessTrees } from "../kill-process-tree";
 import { logger } from "../logger";
 import { type CpuTimes, readCpuTimes, readMachineUsage } from "./machine-usage";
+import {
+  type CounterSample,
+  type ProcessCounters,
+  type SampledProcess,
+  UNKNOWN_COUNTERS,
+  countersBefore,
+  perSecond,
+  readCounters,
+  withEnded,
+} from "./process-counters";
 import { type OwnedProcess, detachedProcesses, processesBelow } from "./process-owners";
 import {
-  type DiskBytes,
   type ListedProcess,
-  type ProcessDetails,
   type TerminalMarker,
   listAllProcesses,
   readProcessDetails,
@@ -58,17 +66,8 @@ export interface MonitoredProcesses {
   languageServers: readonly MonitoredLanguageServer[];
 }
 
-/** What is kept of a process, to compute rates from the next sample. */
-interface SampledProcess
-  extends Pick<ListedProcess, "started" | "parent">, Pick<ProcessDetails, "cpuSeconds" | "disk"> {}
-
-interface Sample {
-  /** When its processes were read, on `performance.now()`'s clock. */
-  at: number;
-  /** The numbers of all processes of the system. */
-  listed: ReadonlySet<number>;
+interface Sample extends CounterSample {
   cpuTimes: CpuTimes;
-  processes: ReadonlyMap<number, SampledProcess>;
   /** The processes above Loxel's own. Ending one would end Loxel. */
   aboveLoxel: ReadonlySet<number>;
   usage: ResourceUsage;
@@ -133,48 +132,78 @@ export class ResourceMonitor {
   private async sample(): Promise<Sample> {
     const previous = this.recentSample();
     const monitored = this.monitored();
-    const listed = new Map((await listAllProcesses()).map((process) => [process.pid, process]));
+    const all = await listAllProcesses();
+    const listed = new Map(
+      all.filter(({ zombie }) => !zombie).map((process) => [process.pid, process]),
+    );
     const owned = await this.findOwned(listed, monitored);
 
-    const cpuTimes = readCpuTimes();
-    const at = performance.now();
+    // Ended, but not collected by their parent yet.
+    const ownedPids = new Set(owned.map(({ pid }) => pid));
+    const zombies = all.filter(({ zombie, parent }) => zombie && ownedPids.has(parent));
+
     const details = await readProcessDetails(owned);
-    let sampled: ReadonlyMap<number, SampledProcess> = new Map(
-      owned.flatMap(({ pid, started, parent }) => {
-        const detail = details.get(pid);
-        if (!detail) return [];
-        return [[pid, { started, parent, cpuSeconds: detail.cpuSeconds, disk: detail.disk }]];
-      }),
+    const cpuTimes = readCpuTimes();
+    const tracked = [...owned, ...zombies].map(({ pid }) => pid);
+    const { at, counters } = await readCounters(tracked);
+    // One that is no longer Loxel's still runs, and has passed nothing to its parent.
+    const gone = new Set(tracked.filter((pid) => !counters.has(pid)));
+    const there = new Map(
+      all.filter(({ pid }) => !gone.has(pid)).map((process) => [process.pid, process]),
     );
-    let before = previous;
-    if (previous && process.platform === "linux") {
-      const waiting = await unreaped(previous.processes, sampled, listed);
-      const baseline = withEndedDisk(previous.processes, new Map([...sampled, ...waiting]));
-      before = { ...previous, processes: baseline };
-      sampled = withWaiting(sampled, waiting.keys(), baseline);
+    const before = previous && {
+      ...previous,
+      processes: withEnded(previous.processes, there, process.platform === "linux"),
+    };
+
+    const sampled = new Map<number, SampledProcess>();
+    const processes: ProcessUsage[] = [];
+    // Their parent gets all they used once it collects them. Until then they keep the counters of
+    // the last sample, so that what they used after it is not lost.
+    const keep = (process: ListedProcess) => {
+      const { pid, started, parent } = process;
+      const kept = countersBefore(before, process) ?? counters.get(pid) ?? UNKNOWN_COUNTERS;
+      sampled.set(pid, { ...kept, started, parent });
+    };
+    for (const zombie of zombies) if (counters.has(zombie.pid)) keep(zombie);
+    for (const process of owned) {
+      const { pid, started, parent, name, owner, ownerParent } = process;
+      const read = counters.get(pid);
+      if (!read) continue;
+      const detail = details.get(pid);
+      if (!detail) {
+        keep(process);
+        continue;
+      }
+      const now: ProcessCounters = {
+        // `ps` prints zero for a process that has just ended.
+        cpuSeconds:
+          read.cpuSeconds ??
+          Math.max(detail.psCpuSeconds ?? 0, countersBefore(before, process)?.cpuSeconds ?? 0),
+        finishedCpuSeconds: detail.discardsChildren ? null : read.finishedCpuSeconds,
+        disk: read.disk,
+      };
+      sampled.set(pid, { ...now, started, parent });
+      const rate = (counterOf: (counters: ProcessCounters) => number | null | undefined) =>
+        perSecond(before, process, counterOf(now), counterOf, at);
+      const percent = (perCore: number | null) => perCore && perCore * 100;
+      const [diskRead, diskWritten] = [rate((c) => c.disk?.read), rate((c) => c.disk?.written)];
+      processes.push({
+        pid,
+        started,
+        parent: ownerParent,
+        name,
+        command: detail.command,
+        owner,
+        cpuPercent: percent(rate((c) => c.cpuSeconds)),
+        finishedCpuPercent: percent(rate((c) => c.finishedCpuSeconds)),
+        memoryBytes: detail.memoryBytes,
+        disk:
+          diskRead === null || diskWritten === null
+            ? null
+            : { read: diskRead, written: diskWritten },
+      });
     }
-    const processes = owned.flatMap((process): ProcessUsage[] => {
-      const detail = details.get(process.pid);
-      if (!detail) return [];
-      const { pid, started, name, owner } = process;
-      const identity = { pid, started };
-      const cpu = perSecond(before, identity, detail.cpuSeconds, (p) => p.cpuSeconds, at);
-      const read = perSecond(before, identity, detail.disk?.read, (p) => p.disk?.read, at);
-      const written = perSecond(before, identity, detail.disk?.written, (p) => p.disk?.written, at);
-      return [
-        {
-          pid,
-          started,
-          parent: process.ownerParent,
-          name,
-          command: detail.command,
-          owner,
-          cpuPercent: cpu === null ? null : cpu * 100,
-          memoryBytes: detail.memoryBytes,
-          disk: read === null || written === null ? null : { read, written },
-        },
-      ];
-    });
 
     const [machine, terminals] = await Promise.all([
       readMachineUsage(cpuTimes, previous?.cpuTimes ?? null),
@@ -182,7 +211,7 @@ export class ResourceMonitor {
     ]);
     this.last = {
       at,
-      listed: new Set(listed.keys()),
+      listed: new Set(all.map(({ pid }) => pid)),
       cpuTimes,
       processes: sampled,
       aboveLoxel: ancestorsOf(
@@ -274,107 +303,6 @@ function forgetGone<T>(
     if (!process || !sameStart(process.started, started)) remembered.delete(pid);
   }
 }
-
-/**
- * How much a counter of a process grew per second between `previous` and `at`. `now` is the counter
- * at `at`, and `counterOf` reads it from the last sample. Null if there is nothing to compare with.
- */
-export function perSecond(
-  previous: Pick<Sample, "at" | "listed" | "processes"> | null,
-  { pid, started }: ProcessIdentity,
-  now: number | undefined,
-  counterOf: (process: SampledProcess) => number | undefined,
-  at: number,
-): number | null {
-  if (!previous || now === undefined) return null;
-  const elapsedSeconds = (at - previous.at) / 1000;
-  const before = previous.processes.get(pid);
-  if (before && sameStart(before.started, started)) {
-    const counter = counterOf(before);
-    return counter === undefined ? null : Math.max(0, now - counter) / elapsedSeconds;
-  }
-  // Everything a new process used falls between the samples.
-  const isNew = before !== undefined || !previous.listed.has(pid);
-  return isNew ? now / elapsedSeconds : null;
-}
-
-/**
- * The processes of `before` that are missing in `sampled` but that Linux still has. Most have ended
- * and their parent has not collected them yet. Only then does Linux add their disk use to it.
- */
-async function unreaped(
-  before: ReadonlyMap<number, SampledProcess>,
-  sampled: ReadonlyMap<number, SampledProcess>,
-  listed: ReadonlyMap<number, ListedProcess>,
-): Promise<Map<number, SampledProcess>> {
-  const missing = [...before].filter(([pid, { started }]) => {
-    const process = listed.get(pid);
-    return !sampled.has(pid) && (!process || sameStart(process.started, started));
-  });
-  const kept = await Promise.all(
-    missing.map(async (entry) => {
-      const exists = await access(`/proc/${entry[0]}`).then(
-        () => true,
-        () => false,
-      );
-      return exists ? [entry] : [];
-    }),
-  );
-  return new Map(kept.flat());
-}
-
-/**
- * Keeps the processes in `waiting` for the next sample. Their counters come from `baseline`, which
- * has the disk use of their own ended children. They pass it on when they are collected.
- */
-export function withWaiting(
-  sampled: ReadonlyMap<number, SampledProcess>,
-  waiting: Iterable<number>,
-  baseline: ReadonlyMap<number, SampledProcess>,
-): ReadonlyMap<number, SampledProcess> {
-  const kept = [...waiting].flatMap((pid) => {
-    const process = baseline.get(pid);
-    return process ? [[pid, process] as const] : [];
-  });
-  return new Map([...sampled, ...kept]);
-}
-
-/**
- * Linux adds the disk use of an ended process to its parent. Without a correction, the parent would
- * seem to do all of it at once. Returns `before` with the counters of the processes that ended since
- * added to the closest process above them that still runs. If the use of an ended process is not
- * known, neither is that of the process above it.
- */
-export function withEndedDisk(
-  before: ReadonlyMap<number, SampledProcess>,
-  now: ReadonlyMap<number, Pick<SampledProcess, "started">>,
-): ReadonlyMap<number, SampledProcess> {
-  const isRunning = (pid: number, { started }: SampledProcess) => {
-    const process = now.get(pid);
-    return process !== undefined && sameStart(process.started, started);
-  };
-  const corrected = new Map(before);
-  for (const [pid, ended] of before) {
-    if (isRunning(pid, ended)) continue;
-    const passed = new Set([pid]);
-    let above = ended.parent;
-    for (let at = before.get(above); at && !isRunning(above, at); at = before.get(above)) {
-      if (passed.has(above)) break;
-      passed.add(above);
-      above = at.parent;
-    }
-    const heir = corrected.get(above);
-    if (heir?.disk && !passed.has(above)) {
-      corrected.set(above, { ...heir, disk: ended.disk && addDisk(heir.disk, ended.disk) });
-    }
-  }
-  return corrected;
-}
-
-const addDisk = (a: DiskBytes, b: DiskBytes): DiskBytes => ({
-  read: a.read + b.read,
-  written: a.written + b.written,
-});
 
 /** Input and output update the times of the terminal's device file. */
 async function terminalUsage(

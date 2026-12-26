@@ -146,6 +146,10 @@ const RESOURCE_COLUMNS: Record<Resource, ResourceColumn> = {
     format: formatCpu,
     high: 80,
     minFull: 100,
+    describe: ({ finishedCpu }) => {
+      const text = formatCpu(finishedCpu);
+      return text === formatCpu(0) ? null : `${text} from commands that have ended`;
+    },
   },
   memory: {
     id: "memory",

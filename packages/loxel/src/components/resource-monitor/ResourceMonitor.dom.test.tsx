@@ -34,6 +34,7 @@ function proc(pid: number, parent: number | null, name: string, cpuPercent: numb
     command: name,
     owner,
     cpuPercent,
+    finishedCpuPercent: 0,
     memoryBytes: 1024 ** 2,
     disk: { read: 0, written: pid * 1024 ** 2 },
   };
@@ -265,12 +266,24 @@ describe("ResourceMonitor", () => {
     expect(disk().title).toBe("Total 6 MB/s, own 1 MB/s\nRead 0 KB/s, written 6 MB/s");
     // One that is not measured yet, and one that cannot be read.
     const shell = usage.processes[0]!;
-    current = { ...usage, processes: [{ ...shell, cpuPercent: null, disk: null }] };
+    current = {
+      ...usage,
+      processes: [{ ...shell, cpuPercent: null, finishedCpuPercent: null, disk: null }],
+    };
     rerender(monitor());
     expect(disk().textContent).toBe("…");
     current = { ...usage, processes: [{ ...shell, disk: null }] };
     rerender(monitor());
     expect(disk().textContent).toBe("–");
+  });
+
+  test("counts finished commands in the total, and says so in the tooltip", () => {
+    const [shell, claude] = usage.processes;
+    current = { ...usage, processes: [shell!, { ...claude!, finishedCpuPercent: 40 }] };
+    rerender(monitor());
+    const cpu = within(rowOf("claude")).getAllByRole("cell")[1]!;
+    expect(cpu.textContent).toBe("0%42%");
+    expect(cpu.title).toBe("Total 42%, own 0%\n40% from commands that have ended");
   });
 
   test("shows Loxel's share of the whole computer", () => {

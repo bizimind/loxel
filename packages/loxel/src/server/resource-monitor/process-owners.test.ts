@@ -9,7 +9,16 @@ function listed(...rows: [pid: number, parent: number][]): Map<number, ListedPro
   return new Map(
     rows.map(([pid, parent]) => [
       pid,
-      { pid, parent, started: 1, tty: null, residentBytes: 0, stopped: false, name: `p${pid}` },
+      {
+        pid,
+        parent,
+        started: 1,
+        tty: null,
+        residentBytes: 0,
+        stopped: false,
+        zombie: false,
+        name: `p${pid}`,
+      },
     ]),
   );
 }
