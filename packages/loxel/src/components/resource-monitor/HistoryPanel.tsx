@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import type { HistoryTimeline, HistoryUsageRow } from "@/api/resource-history-model";
-import { rangeUntil } from "@/lib/history-graph";
+import { partWithin, rangeUntil } from "@/lib/history-graph";
 import {
   type TimeRange,
   useResourceHistory,
@@ -25,13 +25,14 @@ interface HistoryView {
 /** The time the history shows, and its data. Loads nothing unless `enabled`. */
 export function useHistoryView(enabled: boolean): HistoryView {
   const [rangeMs, setRangeMs] = useState<RangeMs>(DEFAULT_RANGE);
-  const [selection, select] = useState<TimeRange | null>(null);
+  const [selected, select] = useState<TimeRange | null>(null);
   const { data: timeline, dataUpdatedAt } = useResourceHistory(enabled);
   // Moves on with each refresh.
   const range = useMemo(
     () => rangeUntil(dataUpdatedAt || Date.now(), rangeMs),
     [dataUpdatedAt, rangeMs],
   );
+  const selection = useMemo(() => selected && partWithin(selected, range), [selected, range]);
   const { data } = useResourceHistoryUsage(selection ?? range, enabled);
   return {
     timeline,

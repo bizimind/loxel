@@ -45,14 +45,19 @@ export const entityKey = ({ kind, worktreePath, name, program }: HistoryEntity):
 const PLAIN_NAME = /^[\w.+-]{1,40}$/;
 const VERSION = /^\d[\d.]*$/;
 
+/** Kept for a process that has no name that is safe to keep. */
+const UNKNOWN_PROGRAM = "(unknown)";
+
 /**
- * The name to keep for a process. `fileName` is the name of its program's file, from the system.
+ * The name to keep for a process. `fileName` is the name of its program's file, from the system, or
+ * null if that is not known.
  * `ownName` is what the process calls itself. It can hold arguments and even secrets, so it is only
- * used where the file's name was cut or is a version number (`claude`), and if it is one plain word.
+ * used where the file's name is not known, was cut or is a version number (`claude`), and if it is one
+ * plain word.
  */
-export function programName(fileName: string, ownName: string): string {
-  const isBetter = VERSION.test(fileName) || ownName.startsWith(fileName);
-  return isBetter && PLAIN_NAME.test(ownName) ? ownName : fileName;
+export function programName(fileName: string | null, ownName: string): string {
+  const isBetter = fileName === null || VERSION.test(fileName) || ownName.startsWith(fileName);
+  return isBetter && PLAIN_NAME.test(ownName) ? ownName : (fileName ?? UNKNOWN_PROGRAM);
 }
 
 interface Total {
@@ -151,6 +156,13 @@ export class HistoryAccumulator {
     };
     this.clear();
     return { point, uses: withoutLightPrograms(uses) };
+  }
+
+  /** Drop what was added of a worktree. The sums of all others stay as they are. */
+  forgetWorktree(path: string): void {
+    for (const [key, { entity }] of this.totals) {
+      if (entity.worktreePath === path) this.totals.delete(key);
+    }
   }
 
   clear(): void {

@@ -204,7 +204,7 @@ export class ResourceMonitor {
       sampled.set(pid, { ...(countersBefore(before, zombie) ?? read), started, parent });
     }
     for (const process of owned) {
-      const { pid, started, parent, owner, ownerParent, name: fileName } = process;
+      const { pid, started, parent, owner, ownerParent } = process;
       const read = counters.get(pid);
       if (!read) continue;
       const detail = details.get(pid);
@@ -221,6 +221,7 @@ export class ResourceMonitor {
         disk: read.disk,
       };
       sampled.set(pid, { ...now, started, parent });
+      const fileName = detail.fileName ?? (process.isNameUnsafe ? null : process.name);
       programs.set(pid, programName(fileName, detail.name));
       const rate = (counterOf: (counters: ProcessCounters) => number | null | undefined) =>
         perSecond(before, process, counterOf(now), counterOf, at);

@@ -79,7 +79,8 @@ function terminalNode(
     .map(({ program }) => program);
   const hasEnded = row.isRunning === false;
   return leaf(row, {
-    id: `terminal:${row.name}`,
+    // With its worktree, since it can have been in two of them.
+    id: `terminal:${programsKey(row)}`,
     kind: "terminal",
     label: tab?.title || "Terminal",
     own: null,

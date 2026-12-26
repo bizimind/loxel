@@ -12,7 +12,7 @@ import {
 } from "@/api/resource-history-model";
 
 import { logger } from "../logger";
-import { deleteHistoryFile, HistoryDb } from "./history-db";
+import { deleteHistoryFile, type HistoryDb, openHistory } from "./history-db";
 import {
   entityKey,
   HistoryAccumulator,
@@ -50,7 +50,7 @@ export class ResourceHistory {
     }
     if (this.timer) return;
     this.attempt("open", () => {
-      this.db = new HistoryDb(this.options.path);
+      this.db = openHistory(this.options.path);
     });
     if (!this.db) return;
     this.timer = setInterval(() => void this.tick(), HISTORY_SAMPLE_MS);
@@ -99,9 +99,14 @@ export class ResourceHistory {
 
   /** Delete what was kept of a worktree that is gone. */
   forgetWorktree(path: string): void {
-    // It can be in what is not written yet.
-    this.pending.clear();
+    this.pending.forgetWorktree(path);
     this.attempt("write", () => this.db?.deleteWorktree(path));
+  }
+
+  /** Keep what there is of a worktree under its new path. */
+  moveWorktree(from: string, to: string): void {
+    this.pending.forgetWorktree(from);
+    this.attempt("write", () => this.db?.moveWorktree(from, to));
   }
 
   /** The worktrees and projects it has data of. */

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  linuxFileName,
   limitCommand,
   parseCpuTime,
   parseLinuxMemory,
@@ -9,6 +10,11 @@ import {
 } from "./process-reader";
 
 const TERMINAL_ID = "0b0f7a52-6f0e-4a5f-9f51-1f2f7d1a9c11";
+
+test("reads the name of a program from Linux's link, also after an update replaced it", () => {
+  expect(linuxFileName("/usr/lib/my app/node")).toBe("node");
+  expect(linuxFileName("/usr/bin/node (deleted)")).toBe("node");
+});
 
 describe("parseProcessList", () => {
   test("reads macOS rows: a path with spaces, a login shell, no terminal, and a zombie", () => {

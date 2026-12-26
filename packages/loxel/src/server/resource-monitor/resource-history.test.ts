@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,6 +12,7 @@ import {
 } from "@/api/resource-history-model";
 import type { ProcessOwner, ProcessUsage, ResourceUsage } from "@/api/resource-usage-model";
 
+import { HistoryDb } from "./history-db";
 import { type MonitorSample, programName } from "./history-sample";
 import { ResourceHistory } from "./resource-history";
 
@@ -201,6 +202,62 @@ describe("ResourceHistory", () => {
     expect(find(all(), { kind: "languageServer" })?.cpu).toBe(5);
   });
 
+  test("removing a worktree costs the others nothing", async () => {
+    const server: ProcessOwner = {
+      kind: "languageServer",
+      name: "ts-lsp",
+      worktreePath: "/repo/b",
+    };
+    history.add(sampleOf(START + 29_000, [proc("tsc", server, 0)], { durationMs: 29_000 }));
+    history.forgetWorktree(TASK);
+    await record(sampleOf(START + 30_000, [proc("tsc", server, 300)], { durationMs: 1000 }));
+    expect(find(all(), { kind: "languageServer" })?.cpuPeak).toBeCloseTo(10);
+  });
+
+  test("keeps the history of a worktree that is renamed", async () => {
+    await record(sampleOf(START + 30_000, [proc("bun", TERMINAL, 10)]));
+    history.moveWorktree(TASK, "/repo/new");
+    expect(history.worktreePaths().toSorted()).toEqual(["/repo", "/repo/new"]);
+    expect(find(all(), { kind: "terminal", worktreePath: "/repo/new" })).toMatchObject({
+      name: "t1",
+      cpu: 10,
+      isRunning: false,
+    });
+  });
+
+  test("starts again when its file is broken", async () => {
+    history.close();
+    writeFileSync(path, "not a database, ".repeat(100));
+    history = open();
+    await record(sampleOf(START + 30_000, [proc("bun", TERMINAL, 10)]));
+    expect(find(all(), { kind: "terminal" })?.cpu).toBe(10);
+  });
+
+  test("keeps uses apart after a write failed", () => {
+    const db = new HistoryDb(join(dir, "failing.db"));
+    const point = {
+      durationMs: 1000,
+      machineCpu: 1,
+      loxelCpu: 1,
+      machineMemory: 1,
+      loxelMemory: 1,
+    };
+    const use = (name: string, cpu: number) => ({
+      entity: { kind: "terminal" as const, worktreePath: TASK, name, program: null },
+      cpu,
+      memory: 0,
+    });
+    const write = (at: number, uses: ReturnType<typeof use>[]) =>
+      db.write({ point: { at, ...point }, uses });
+    // SQLite stores NaN as null, which the column does not allow.
+    expect(() => write(START + 1000, [use("a", 1), use("bad", Number.NaN)])).toThrow();
+    write(START + 2000, [use("b", 5)]);
+    write(START + 3000, [use("a", 7)]);
+    const uses = db.uses(START, START + HISTORY_SLOT_MS);
+    db.close();
+    expect(Object.fromEntries(uses.map((u) => [u.name, u.cpuPeak]))).toEqual({ a: 7, b: 5 });
+  });
+
   test("names what outlives its worktree, but not the worktree", async () => {
     const leftover: ProcessOwner = { kind: "detached", terminalId: "t1", worktreePath: TASK };
     const sample = (at: number) =>
@@ -211,7 +268,8 @@ describe("ResourceHistory", () => {
     history.forgetWorktree(TASK);
     await record(sample(START + 60_000));
     expect(history.worktreePaths()).toEqual(["/repo"]);
-    expect(find(all(), { kind: "detached", program: "python3" })?.cpuPeak).toBe(100);
+    // What it used in the 30 seconds before the removal went with the worktree.
+    expect(find(all(), { kind: "detached", program: "python3" })?.cpuPeak).toBe(50);
   });
 
   test("writes no command line, and nothing about the app's single processes", async () => {
@@ -251,6 +309,9 @@ describe("programName", () => {
     ["node", "node server.js --token=hunter2", "node"],
     ["postgres", "hunter2", "postgres"],
     ["2.1.358", "claude --resume secret", "2.1.358"],
+    // Linux, where the name can only come from the process if its file cannot be read.
+    [null, "bash", "bash"],
+    [null, "npm run deploy-", "(unknown)"],
   ])("%s, which calls itself %s, is %s", (fileName, ownName, expected) => {
     expect(programName(fileName, ownName)).toBe(expected);
   });

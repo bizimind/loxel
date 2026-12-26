@@ -2,7 +2,14 @@ import { describe, expect, test } from "bun:test";
 
 import { HISTORY_SLOT_MS, type HistoryPoint } from "@/api/resource-history-model";
 
-import { averageShares, columnsOf, rangeUntil, runsOf, slotsBetween } from "./history-graph";
+import {
+  averageShares,
+  columnsOf,
+  partWithin,
+  rangeUntil,
+  runsOf,
+  slotsBetween,
+} from "./history-graph";
 
 const point = (at: number, durationMs: number, machineCpu: number): HistoryPoint => ({
   ...{ at, durationMs, machineCpu, loxelCpu: machineCpu / 2 },
@@ -41,6 +48,12 @@ describe("slotsBetween", () => {
     expect(range).toEqual({ from: 0, to: 10 * S });
     expect(slotsBetween(2.5 * S, 4.1 * S, range)).toEqual({ from: 2 * S, to: 5 * S });
     expect(slotsBetween(4.1 * S, 2.5 * S, range)).toEqual({ from: 2 * S, to: 5 * S });
+  });
+
+  test("shrinks as the range moves past it", () => {
+    const later = { from: 3 * S, to: 13 * S };
+    expect(partWithin({ from: 2 * S, to: 5 * S }, later)).toEqual({ from: 3 * S, to: 5 * S });
+    expect(partWithin({ from: 0, to: 3 * S }, later)).toBeNull();
   });
 
   test("is never empty or outside the range", () => {

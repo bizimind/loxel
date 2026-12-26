@@ -88,6 +88,13 @@ export function slotsBetween(a: number, b: number, range: TimeRange): TimeRange 
   return { from: start, to: Math.max(to, start + HISTORY_SLOT_MS) };
 }
 
+/** The part of `selection` that `range` still covers as it moves on. Null if there is none. */
+export function partWithin(selection: TimeRange, range: TimeRange): TimeRange | null {
+  const from = Math.max(selection.from, range.from);
+  const to = Math.min(selection.to, range.to);
+  return to > from ? { from, to } : null;
+}
+
 /** Times in `range` for the axis, at whole multiples of `stepMs` in local time. */
 export function ticksIn({ from, to }: TimeRange, stepMs: number): number[] {
   const offset = new Date(from).getTimezoneOffset() * 60_000;

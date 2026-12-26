@@ -1,5 +1,5 @@
 /** The SQLite file of the Resource Monitor's history. See docs/RESOURCE_MONITOR.md#history. */
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -14,7 +14,10 @@ import {
   type HistoryUsageRow,
 } from "@/api/resource-history-model";
 
+import { logger } from "../logger";
 import { entityKey, type HistorySample } from "./history-sample";
+
+const log = logger.child("server");
 
 /** A larger file loses its oldest slots early. A day of 100 busy terminals takes a fraction of it. */
 const MAX_BYTES = 100 * 1024 ** 2;
@@ -66,6 +69,7 @@ const UseRowSchema = z.object({
 
 const DurationSchema = z.object({ ms: z.number().nullable() });
 const NumberRowSchema = z.object({ value: z.number().nullable() });
+const KeyRowSchema = z.object({ key: z.string() });
 const PathRowSchema = z.object({ worktree_path: z.string() });
 
 const slotOf = (at: number) => Math.floor(at / HISTORY_SLOT_MS);
@@ -81,6 +85,20 @@ export function deleteHistoryFile(path: string): void {
   for (const file of [path, `${path}-wal`, `${path}-shm`]) rmSync(file, { force: true });
 }
 
+/** Opens the history at `path`. A file that is broken is replaced by an empty one. */
+export function openHistory(path: string): HistoryDb {
+  try {
+    return new HistoryDb(path);
+  } catch (err) {
+    const isBroken =
+      err instanceof SQLiteError && /^SQLITE_(?:NOTADB|CORRUPT)/.test(err.code ?? "");
+    if (!isBroken) throw err;
+    log.warn("The resource history could not be read, so it starts again", { error: err });
+    deleteHistoryFile(path);
+    return new HistoryDb(path);
+  }
+}
+
 export class HistoryDb {
   private readonly db: Database;
   private readonly ids = new Map<string, number>();
@@ -90,18 +108,34 @@ export class HistoryDb {
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA busy_timeout = 5000");
-    // A power loss may cost the last samples. A crash of Loxel loses nothing.
-    this.db.exec("PRAGMA synchronous = NORMAL");
-    this.db.exec(SCHEMA);
+    try {
+      this.db.exec("PRAGMA journal_mode = WAL");
+      this.db.exec("PRAGMA busy_timeout = 5000");
+      // A power loss may cost the last samples. A crash of Loxel loses nothing.
+      this.db.exec("PRAGMA synchronous = NORMAL");
+      this.db.exec(SCHEMA);
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
   }
 
   close(): void {
     this.db.close();
   }
 
-  write({ point, uses }: HistorySample): void {
+  write(sample: HistorySample): void {
+    try {
+      this.insert(sample);
+    } catch (err) {
+      // What it added was undone, so these ids may go to others now.
+      this.ids.clear();
+      this.latestSlot = null;
+      throw err;
+    }
+  }
+
+  private insert({ point, uses }: HistorySample): void {
     const slot = slotOf(point.at);
     this.db.transaction(() => {
       if (slot !== this.latestSlot) this.deleteOld(point.at);
@@ -190,6 +224,21 @@ export class HistoryDb {
       this.db.query("DELETE FROM entities WHERE worktree_path = ?").run(path);
     })();
     this.ids.clear();
+  }
+
+  moveWorktree(from: string, to: string): void {
+    const rows = this.db.query("SELECT key FROM entities WHERE worktree_path = ?").all(from);
+    this.db.transaction(() => {
+      for (const row of rows) {
+        const { key } = KeyRowSchema.parse(row);
+        const moved = entityKey({ ...parseEntityKey(key), worktreePath: to });
+        // One that is already there at the new path stays, and the old one is deleted below.
+        this.db
+          .query("UPDATE OR IGNORE entities SET key = ?, worktree_path = ? WHERE key = ?")
+          .run(moved, to, key);
+      }
+      this.deleteWorktree(from);
+    })();
   }
 
   private idOf(entity: HistoryEntity): number {

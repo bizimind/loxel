@@ -964,6 +964,7 @@ async function reconcileWorktrees(project: ProjectState): Promise<void> {
     log.info(`Worktree moved: ${from} -> ${to}`);
     terminalManager.retargetWorktree(from, to);
     agentTerminals.moveWorktree(from, to);
+    resourceHistory.moveWorktree(from, to);
     releaseWorktreeResources(from);
   }
   // Its directory is gone but nothing says it was removed (deleted by hand, say). Nothing is lost by
@@ -1635,6 +1636,14 @@ if (repoArg) {
   }
 }
 
+// Before the projects, which delete what it has of worktrees removed meanwhile.
+const applyResourceHistorySetting = () =>
+  resourceHistory.setEnabled(isResourceHistoryEnabled(getStore(SETTINGS_STORE_KEY)));
+applyResourceHistorySetting();
+onStoreChange((key) => {
+  if (key === SETTINGS_STORE_KEY && !shuttingDown) applyResourceHistorySetting();
+});
+
 // Initialize all projects in parallel — no worktree focus, client subscribes on connect
 await homeDrafts.start().catch((err: unknown) => {
   log.error("Failed to start Home's drafts", { error: err });
@@ -2052,13 +2061,6 @@ if (cliSocket && dirname(config.cliSocketPath) !== join(config.stateDir, "run"))
 }
 log.info(`State directory: ${config.stateDir}${config.isDev ? " (dev)" : ""}`);
 if (projects.size === 0) log.info("No projects registered, waiting for project selection");
-
-const applyResourceHistorySetting = () =>
-  resourceHistory.setEnabled(isResourceHistoryEnabled(getStore(SETTINGS_STORE_KEY)));
-applyResourceHistorySetting();
-onStoreChange((key) => {
-  if (key === SETTINGS_STORE_KEY && !shuttingDown) applyResourceHistorySetting();
-});
 
 const perfMonitor = createServerPerfMonitor();
 

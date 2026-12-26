@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { type PointerEvent, useId, useMemo, useState } from "react";
 
 import {
+  HISTORY_SAMPLE_MS,
   HISTORY_SLOT_MS,
   type HistoryPoint,
   type HistoryTimeline,
@@ -189,7 +190,7 @@ function HistoryGraph({
         </svg>
         <Gaps
           columns={columns}
-          openColumns={Math.ceil((HISTORY_SLOT_MS / span) * COLUMNS)}
+          openColumns={Math.ceil(((HISTORY_SLOT_MS + HISTORY_SAMPLE_MS) / span) * COLUMNS)}
           id={hatch}
         />
         {ticksIn(range, step).map((at) => (
@@ -262,7 +263,7 @@ function Reading({ className, name, value }: { className: string; name: string; 
 
 interface GapsProps {
   columns: readonly (GraphColumn | null)[];
-  /** The length of the slot that is being recorded. Its rest is still to come, and not a gap. */
+  /** The slot and the sample being recorded. What is still to come of them is not a gap. */
   openColumns: number;
   id: string;
 }
