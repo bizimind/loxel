@@ -8,6 +8,7 @@ import {
   type ResourceGroup,
   type ResourceNames,
   type ResourceNode,
+  type Usage,
   buildResourceTree,
   compareNodes,
   filterTree,
@@ -39,9 +40,9 @@ function proc(
   parent: number | null,
   name: string,
   owner: ProcessOwner = TERMINAL,
-  use: { cpu?: number | null; memory?: number } = {},
+  use: Partial<Usage> = {},
 ): ProcessUsage {
-  const { cpu = 1, memory = 10 } = use;
+  const { cpu = 1, memory = 10, disk = null } = use;
   return {
     pid,
     started: 1,
@@ -51,6 +52,7 @@ function proc(
     owner,
     cpuPercent: cpu,
     memoryBytes: memory,
+    disk,
   };
 }
 
@@ -112,13 +114,13 @@ describe("buildResourceTree", () => {
       expect.objectContaining({
         kind: "terminal",
         label: "claude",
-        own: { cpu: 1, memory: 10 },
-        total: { cpu: 6, memory: 20 },
+        own: { cpu: 1, memory: 10, disk: null },
+        total: { cpu: 6, memory: 20, disk: null },
         lastActiveAt: 5,
         tab: terminalTab,
       }),
     ]);
-    expect(project!.total).toEqual({ cpu: 6, memory: 20 });
+    expect(project!.total).toEqual({ cpu: 6, memory: 20, disk: null });
   });
 
   test("keeps processes whose parent exited while they were listed", () => {
@@ -195,7 +197,7 @@ describe("buildResourceTree", () => {
       processes: [{ pid: 2, started: 1 }],
     });
     expect(flattenProcesses([group])).toHaveLength(1);
-    expect(find(tree, "terminal:t1").total).toEqual({ cpu: 601, memory: 6010 });
+    expect(find(tree, "terminal:t1").total).toEqual({ cpu: 601, memory: 6010, disk: null });
   });
 
   test("keeps what left its terminal apart, with where it was started", () => {
@@ -232,6 +234,19 @@ describe("buildResourceTree", () => {
     ]);
     const rows = flattenProcesses([loxel]).map(({ node }) => node);
     expect(rows.some(({ processes }) => processes)).toBe(false);
+  });
+
+  test("adds up reads and writes apart, with processes that have no disk numbers", () => {
+    const disk = { read: 1, written: 20 };
+    const tree = build([
+      proc(1, null, "zsh"),
+      proc(2, 1, "tar", TERMINAL, { disk }),
+      proc(3, 1, "git", TERMINAL, { disk }),
+    ]);
+    expect(find(tree, "terminal:t1")).toMatchObject({
+      own: { disk: null },
+      total: { disk: { read: 2, written: 40 } },
+    });
   });
 
   test("says that CPU is not measured yet, rather than none", () => {
@@ -294,18 +309,33 @@ describe("compareNodes", () => {
     expect(byCpu(tree)).toEqual(["repo", "Loxel itself"]);
   });
 
+  test("sorts by reads and writes together, own or total", () => {
+    const tree = build([
+      proc(1, null, "zsh"),
+      proc(2, 1, "make", TERMINAL, { disk: { read: 0, written: 5 } }),
+      proc(3, 2, "cc", TERMINAL, { disk: { read: 9, written: 0 } }),
+      proc(4, 1, "tar", TERMINAL, { disk: { read: 4, written: 4 } }),
+    ]);
+    const order = (own: boolean) =>
+      find(tree, "terminal:t1")
+        .children.toSorted((a, b) => compareNodes(a, b, { column: "disk", own, descending: true }))
+        .map(({ label }) => label);
+    expect(order(false)).toEqual(["make", "tar"]);
+    expect(order(true)).toEqual(["tar", "make"]);
+  });
+
   test("sorts rows that are no process by their total, also for own use", () => {
     const row = (label: string, cpu: number): ResourceNode => ({
       id: label,
       kind: "worktree",
       label,
       own: null,
-      total: { cpu, memory: 100 - cpu },
+      total: { cpu, memory: 100 - cpu, disk: null },
       size: 1,
       children: [],
     });
     const sorted = [row("light", 1), row("heavy", 9)].toSorted((a, b) =>
-      compareNodes(a, b, { column: "ownCpu", descending: true }),
+      compareNodes(a, b, { column: "cpu", own: true, descending: true }),
     );
     expect(sorted.map(({ label }) => label)).toEqual(["heavy", "light"]);
   });

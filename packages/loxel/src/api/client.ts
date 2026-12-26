@@ -1581,7 +1581,7 @@ export async function getRunningTerminals(
   return RunningTerminalsSchema.parse(raw).terminals;
 }
 
-/** CPU and memory of the processes Loxel runs on `server`. */
+/** What the processes Loxel runs use on `server`. */
 export async function getResourceUsage(server: ServerId): Promise<ResourceUsage> {
   return ResourceUsageSchema.parse(
     await connectionOf(server).fetchJson<unknown>("/resource-usage"),

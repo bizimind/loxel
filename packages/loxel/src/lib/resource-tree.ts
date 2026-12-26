@@ -17,10 +17,24 @@ const MAX_DETAIL_LENGTH = 400;
 /** The most processes the tree lists for a group, which can have thousands. */
 export const MAX_GROUP_ROWS = 50;
 
+/** What the monitor measures. Each has a column. */
+export const RESOURCES = ["cpu", "memory", "disk"] as const;
+export type Resource = (typeof RESOURCES)[number];
+/** Hidden until the user shows them: they are near zero for most rows. */
+export const OPTIONAL_RESOURCES: readonly Resource[] = ["disk"];
+
 export interface Usage {
   /** Percent of one core. Null if not measured yet. */
   cpu: number | null;
   memory: number;
+  /** Bytes per second. Null if not measured yet, or if it cannot be read. */
+  disk: { read: number; written: number } | null;
+}
+
+/** The one number that stands for a resource in its column. */
+export function amountOf(usage: Usage, resource: Resource): number | null {
+  if (resource === "disk") return usage.disk && usage.disk.read + usage.disk.written;
+  return usage[resource];
 }
 
 /** What the user can hide from the monitor. */
@@ -122,12 +136,16 @@ export interface ResourceTreeOptions {
   hidden: ReadonlySet<ResourceGroup>;
 }
 
-const NOTHING: Usage = { cpu: null, memory: 0 };
+const NOTHING: Usage = { cpu: null, memory: 0, disk: null };
 
 function add(a: Usage, b: Usage): Usage {
   return {
     cpu: a.cpu === null && b.cpu === null ? null : (a.cpu ?? 0) + (b.cpu ?? 0),
     memory: a.memory + b.memory,
+    disk:
+      a.disk && b.disk
+        ? { read: a.disk.read + b.disk.read, written: a.disk.written + b.disk.written }
+        : (a.disk ?? b.disk),
   };
 }
 
@@ -135,9 +153,10 @@ function sumUsage(usages: readonly Usage[]): Usage {
   return usages.reduce(add, NOTHING);
 }
 
-const ownUsage = ({ cpuPercent, memoryBytes }: ProcessUsage): Usage => ({
+const ownUsage = ({ cpuPercent, memoryBytes, disk }: ProcessUsage): Usage => ({
   cpu: cpuPercent,
   memory: memoryBytes,
+  disk,
 });
 
 const sizeOf = (nodes: readonly ResourceNode[]) =>
@@ -568,32 +587,20 @@ export function filterTree(nodes: readonly ResourceNode[], query: string): Resou
 
 // -- Order --
 
-export type SortColumn = "cpu" | "ownCpu" | "memory" | "ownMemory" | "lastActive" | "name";
+export type SortColumn = Resource | "lastActive" | "name";
 export interface Sort {
   column: SortColumn;
+  /** Sorts a resource by what each row uses itself, instead of its total. */
+  own?: boolean;
   descending: boolean;
 }
 
-/** The value a column sorts by. Null sorts last. */
-function sortValue(node: ResourceNode, column: SortColumn): number | string | null {
-  switch (column) {
-    case "cpu":
-      return node.total.cpu;
-    case "ownCpu":
-      return node.own?.cpu ?? null;
-    case "memory":
-      return node.total.memory;
-    case "ownMemory":
-      return node.own?.memory ?? null;
-    case "lastActive":
-      return node.lastActiveAt ?? null;
-    case "name":
-      return node.label;
-    default: {
-      const _exhaustive: never = column;
-      throw new Error(`Unknown column: ${String(_exhaustive)}`);
-    }
-  }
+/** The value to sort by. Null sorts last. */
+function sortValue(node: ResourceNode, { column, own }: Sort): number | string | null {
+  if (column === "lastActive") return node.lastActiveAt ?? null;
+  if (column === "name") return node.label;
+  const usage = own ? node.own : node.total;
+  return usage && amountOf(usage, column);
 }
 
 /** These rows come last in every order. */
@@ -603,11 +610,8 @@ export function compareNodes(a: ResourceNode, b: ResourceNode, sort: Sort): numb
   const rank = LAST_KINDS.indexOf(a.kind) - LAST_KINDS.indexOf(b.kind);
   if (rank !== 0) return rank;
   // Projects and worktrees have no use of their own, so they are sorted by their total.
-  if (a.own === null && b.own === null) {
-    if (sort.column === "ownCpu") return compareNodes(a, b, { ...sort, column: "cpu" });
-    if (sort.column === "ownMemory") return compareNodes(a, b, { ...sort, column: "memory" });
-  }
-  const [x, y] = [sortValue(a, sort.column), sortValue(b, sort.column)];
+  const by = a.own === null && b.own === null ? { ...sort, own: false } : sort;
+  const [x, y] = [sortValue(a, by), sortValue(b, by)];
   if (x === null || y === null) return Number(x === null) - Number(y === null);
   const order =
     typeof x === "string" && typeof y === "string" ? x.localeCompare(y) : Number(x) - Number(y);

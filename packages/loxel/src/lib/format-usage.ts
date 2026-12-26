@@ -1,4 +1,4 @@
-/** Formats CPU and memory for the Resource Monitor. */
+/** Formats numbers for the Resource Monitor. */
 
 const UNITS = ["KB", "MB", "GB", "TB"] as const;
 
@@ -12,6 +12,11 @@ export function formatBytes(bytes: number): string {
   }
   const digits = unit >= 2 && value < 100 ? 1 : 0;
   return `${value.toFixed(digits).replace(/\.0$/, "")} ${UNITS[unit]}`;
+}
+
+/** For example `0 KB/s` or `12 MB/s`. */
+export function formatRate(bytesPerSecond: number): string {
+  return `${formatBytes(bytesPerSecond)}/s`;
 }
 
 /** For example `0%`, `3.2%` or `238%`. */

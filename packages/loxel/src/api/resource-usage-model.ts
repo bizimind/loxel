@@ -42,6 +42,11 @@ export const ProcessUsageSchema = ProcessIdentitySchema.extend({
   cpuPercent: z.number().nullable(),
   /** Memory that belongs to this process alone, including compressed and swapped memory. */
   memoryBytes: z.number(),
+  /**
+   * Bytes per second read from and written to the disk since the last sample. Null for the first
+   * sample, and for a process that cannot be read.
+   */
+  disk: z.object({ read: z.number(), written: z.number() }).nullable(),
 });
 export type ProcessUsage = z.infer<typeof ProcessUsageSchema>;
 

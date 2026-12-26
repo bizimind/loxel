@@ -35,6 +35,7 @@ function proc(pid: number, parent: number | null, name: string, cpuPercent: numb
     owner,
     cpuPercent,
     memoryBytes: 1024 ** 2,
+    disk: { read: 0, written: pid * 1024 ** 2 },
   };
 }
 
@@ -126,7 +127,10 @@ afterEach(() => {
   closeTabsNow.mockClear();
   goToTab.mockClear();
   onLeave.mockClear();
-  act(() => useUIStore.getState().setResourceMonitorHidden(DEFAULT_HIDDEN_GROUPS));
+  act(() => {
+    useUIStore.getState().setResourceMonitorHidden(DEFAULT_HIDDEN_GROUPS);
+    useUIStore.getState().setResourceMonitorOptional([]);
+  });
 });
 
 const bodyRows = () => screen.getAllByRole("row").slice(1);
@@ -167,6 +171,44 @@ describe("ResourceMonitor", () => {
     fireEvent.click(within(header).getByRole("button", { name: "CPU (own)" }));
     expect(header.textContent).toBe("CPU");
     expect(inTask()).toEqual(["claude", "TypeScript"]);
+  });
+
+  test("shows the disk column once the user turns it on, and remembers it", async () => {
+    const headers = () =>
+      screen.getAllByRole("columnheader").map((header) => header.textContent?.trim());
+    const toggleDisk = async (name: string) => {
+      fireEvent.contextMenu(screen.getByRole("columnheader", { name }));
+      fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Show Disk" }));
+    };
+    expect(headers()).not.toContain("Disk");
+    // Any header has it, also one that cannot be sorted by.
+    await toggleDisk("Linked to");
+    expect(headers()).toEqual(["Name", "CPU", "Memory", "Disk", "Linked to"]);
+    cleanup();
+    ({ rerender } = render(monitor()));
+    const disk = within(rowOf("claude")).getAllByRole("cell")[3]!;
+    expect(disk.textContent).toBe("1 MB/s6 MB/s");
+    expect(disk.title).toBe("Total 6 MB/s, own 1 MB/s\nRead 0 KB/s, written 6 MB/s");
+
+    // One that is not measured yet, and one that cannot be read.
+    const [shell, ...others] = usage.processes;
+    current = { ...usage, processes: [{ ...shell!, cpuPercent: null, disk: null }] };
+    rerender(monitor());
+    expect(within(rowOf("claude")).getAllByRole("cell")[3]!.textContent).toBe("…");
+    current = { ...usage, processes: [{ ...shell!, disk: null }] };
+    rerender(monitor());
+    expect(within(rowOf("claude")).getAllByRole("cell")[3]!.textContent).toBe("–");
+    current = { ...usage, processes: [shell!, ...others] };
+    rerender(monitor());
+
+    // Hiding the column the rows are sorted by brings back the first order.
+    fireEvent.click(screen.getByRole("button", { name: "Disk" }));
+    const sorted = (name: RegExp) =>
+      screen.getByRole("columnheader", { name }).getAttribute("aria-sort");
+    expect(sorted(/Disk$/)).toBe("descending");
+    await toggleDisk("Linked to");
+    expect(headers()).not.toContain("Disk");
+    expect(sorted(/CPU$/)).toBe("descending");
   });
 
   test("shows Loxel's share of the whole computer", () => {

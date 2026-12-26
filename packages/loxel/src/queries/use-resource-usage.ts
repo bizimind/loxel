@@ -19,13 +19,13 @@ import { queryKeys } from "./query-keys";
 const log = frontendLog.child("ui");
 
 const REFRESH_MS = 2500;
-/** CPU use needs two samples, so the second one is taken sooner. */
+/** Rates such as CPU use need two samples, so the second one is taken sooner. */
 const FIRST_REFRESH_MS = 1000;
 const TABS_REFRESH_MS = 20_000;
 /** The start of a terminal panel's id. See `terminalPanelId`. */
 const TERMINAL_PANEL_PREFIX = "terminal-";
 
-/** CPU and memory of the processes of the window's own server. */
+/** What the processes use, from the window's own server. */
 export function useResourceUsage() {
   const server = localServerId();
   return useQuery({

@@ -2,11 +2,25 @@ import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon } from "l
 import { type MouseEvent, type TouchEvent, useState } from "react";
 
 import { ColumnResizeHandle, startLeftEdgeResize } from "@/components/ui/column-resize-handle";
-import { ContextMenu, ContextMenuCheckboxItem } from "@/components/ui/context-menu";
+import {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuSeparator,
+} from "@/components/ui/context-menu";
 import { dayjs } from "@/lib/dayjs";
 import { FileTypeIcon } from "@/lib/file-icons";
-import { formatBytes, formatCpu } from "@/lib/format-usage";
-import type { Avatar, MonitorTab, ResourceNode, Sort, SortColumn } from "@/lib/resource-tree";
+import { formatBytes, formatCpu, formatRate } from "@/lib/format-usage";
+import {
+  type Avatar,
+  type MonitorTab,
+  OPTIONAL_RESOURCES,
+  type Resource,
+  type ResourceNode,
+  type Sort,
+  type SortColumn,
+  type Usage,
+  amountOf,
+} from "@/lib/resource-tree";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui";
 
@@ -25,10 +39,12 @@ export interface ResourceRowData {
 
 interface ResourceTableProps {
   rows: readonly ResourceRowData[];
+  /** The resources that have a column. */
+  resources: readonly Resource[];
   sort: Sort;
   /** The tab or language server under the pointer. Its rows and tags are highlighted. */
   highlighted: string | null;
-  onSort: (column: SortColumn) => void;
+  onSort: (column: SortColumn, own: boolean) => void;
   onToggle: (id: string) => void;
   onShowTab: (tab: MonitorTab) => void;
   /** The row whose menu is open. */
@@ -43,14 +59,11 @@ interface ResourceTableProps {
 const ACTIVE_NOW_MS = 60_000;
 /** Further tags are shown as "+N". */
 const MAX_TAGS = 2;
-/** The CPU bars fill up at this use at least, so an idle computer shows short bars. */
-const MIN_FULL_BAR_CPU = 100;
-/** Numbers from here up are highlighted. */
-const HIGH_CPU_PERCENT = 80;
-const HIGH_MEMORY_BYTES = 1024 ** 3;
+const MB = 1024 ** 2;
 
 interface ColumnSort {
   column: SortColumn;
+  own?: boolean;
   text: string;
   /** Shown in the header while this order is used. */
   suffix?: string;
@@ -68,6 +81,18 @@ interface Column {
   minWidth: number;
 }
 
+/** The column of a resource. Its cells show the total and the own use. */
+interface ResourceColumn extends Column {
+  id: Resource;
+  format: (value: number) => string;
+  /** Numbers from here up are highlighted. */
+  high: number;
+  /** The bars fill up at this use at least, so an idle computer shows short bars. */
+  minFull: number;
+  /** A line for the tooltip of a cell. */
+  describe?: (total: Usage) => string | null;
+}
+
 const NO_SORTS: readonly ColumnSort[] = [];
 
 /** Takes the space the other columns leave. */
@@ -82,35 +107,60 @@ const NAME_COLUMN = {
 } satisfies Pick<Column, "label" | "title" | "sorts" | "align">;
 const MIN_NAME_WIDTH = 240;
 
-const COLUMNS: readonly Column[] = [
-  {
+const resourceSorts = (id: Resource): readonly ColumnSort[] => [
+  { column: id, text: "Sort by total" },
+  { column: id, own: true, text: "Sort by own", suffix: "own" },
+];
+const OWN_HINT = "The small number is the process alone. Right-click to sort by it.";
+
+const RESOURCE_COLUMNS: Record<Resource, ResourceColumn> = {
+  cpu: {
     id: "cpu",
     label: "CPU",
-    title:
-      "In percent of one core. The small number is the process alone. Right-click to sort by it.",
-    sorts: [
-      { column: "cpu", text: "Sort by total" },
-      { column: "ownCpu", text: "Sort by own", suffix: "own" },
-    ],
+    title: `In percent of one core. ${OWN_HINT}`,
+    sorts: resourceSorts("cpu"),
     align: "right",
     width: 112,
     minWidth: 60,
+    format: formatCpu,
+    high: 80,
+    minFull: 100,
   },
-  {
+  memory: {
     id: "memory",
     label: "Memory",
-    title:
-      "Includes compressed and swapped memory. The small number is the process alone. Right-click to sort by it.",
-    sorts: [
-      { column: "memory", text: "Sort by total" },
-      { column: "ownMemory", text: "Sort by own", suffix: "own" },
-    ],
+    title: `Includes compressed and swapped memory. ${OWN_HINT}`,
+    sorts: resourceSorts("memory"),
     align: "right",
     width: 140,
     minWidth: 72,
+    format: formatBytes,
+    high: 1024 * MB,
+    minFull: 1,
   },
-  { id: "links", label: "Linked to", align: "left", width: 200, minWidth: 72 },
-];
+  disk: {
+    id: "disk",
+    label: "Disk",
+    title: `Data read and written per second. ${OWN_HINT}`,
+    sorts: resourceSorts("disk"),
+    align: "right",
+    width: 136,
+    minWidth: 72,
+    format: formatRate,
+    high: 100 * MB,
+    minFull: 10 * MB,
+    describe: ({ disk }) =>
+      disk && `Read ${formatRate(disk.read)}, written ${formatRate(disk.written)}`,
+  },
+};
+
+const LINKS_COLUMN: Column = {
+  id: "links",
+  label: "Linked to",
+  align: "left",
+  width: 200,
+  minWidth: 72,
+};
 
 /** How far each level is indented, in px. */
 const INDENT = 18;
@@ -128,6 +178,7 @@ function rowKey({ kind, id, tab }: ResourceNode): string | null {
 
 export function ResourceTable({
   rows,
+  resources,
   sort,
   highlighted,
   onSort,
@@ -142,12 +193,13 @@ export function ResourceTable({
   const setWidth = useUIStore((s) => s.setResourceMonitorColumn);
   // Only language servers and the tabs that use them have links.
   const hasLinks = rows.some(({ node }) => node.usedBy?.length || node.uses?.length);
-  const columns = hasLinks ? COLUMNS : COLUMNS.filter(({ id }) => id !== "links");
+  const resourceColumns = resources.map((id) => RESOURCE_COLUMNS[id]);
+  const columns: Column[] = hasLinks ? [...resourceColumns, LINKS_COLUMN] : resourceColumns;
   const widths = columns.map(({ id, width }) => resized[id] ?? width);
-  const heaviest = {
-    cpu: Math.max(MIN_FULL_BAR_CPU, ...rows.map(({ node }) => node.total.cpu ?? 0)),
-    memory: Math.max(1, ...rows.map(({ node }) => node.total.memory)),
-  };
+  const bars = resourceColumns.map((column) => ({
+    column,
+    full: Math.max(column.minFull, ...rows.map(({ node }) => amountOf(node.total, column.id) ?? 0)),
+  }));
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <table
@@ -186,8 +238,8 @@ export function ResourceTable({
             <ResourceRow
               key={row.node.id}
               row={row}
-              heaviest={heaviest}
-              sortColumn={sort.column}
+              bars={bars}
+              sort={sort}
               highlighted={highlighted}
               onToggle={onToggle}
               onShowTab={onShowTab}
@@ -206,7 +258,7 @@ export function ResourceTable({
 interface HeaderCellProps {
   column: Pick<Column, "label" | "title" | "sorts" | "align">;
   sort: Sort;
-  onSort: (column: SortColumn) => void;
+  onSort: ResourceTableProps["onSort"];
   onResizeStart?: (e: MouseEvent | TouchEvent) => void;
   onResizeReset?: () => void;
 }
@@ -222,7 +274,9 @@ function HeaderCell({
     null,
   );
   const [firstSort] = sorts;
-  const active = sorts.find(({ column }) => column === sort.column);
+  const isActive = ({ column, own = false }: ColumnSort) =>
+    column === sort.column && own === Boolean(sort.own);
+  const active = sorts.find(isActive);
   const Arrow = sort.descending ? ArrowDownIcon : ArrowUpIcon;
   const direction = sort.descending ? "descending" : "ascending";
   const layout = cn(
@@ -233,10 +287,10 @@ function HeaderCell({
     e.preventDefault();
     setMenu({ ...position, dialog: e.currentTarget.closest("dialog") });
   };
-  const menuButton = firstSort && (
+  const menuButton = (
     <button
       type="button"
-      aria-label={`Sort ${label} by`}
+      aria-label={`${label} column options`}
       aria-haspopup="menu"
       onClick={(e) => {
         const { left, bottom } = e.currentTarget.getBoundingClientRect();
@@ -255,7 +309,7 @@ function HeaderCell({
     <th
       aria-sort={active ? direction : undefined}
       className="group/header relative p-0 font-medium"
-      onContextMenu={firstSort && ((e) => openMenu(e, { x: e.clientX, y: e.clientY }))}
+      onContextMenu={(e) => openMenu(e, { x: e.clientX, y: e.clientY })}
     >
       <div className={cn("flex items-center", align === "left" ? "pl-3" : "pl-1")}>
         {align === "right" && menuButton}
@@ -263,7 +317,7 @@ function HeaderCell({
           <button
             type="button"
             title={title}
-            onClick={() => onSort(firstSort.column)}
+            onClick={() => onSort(firstSort.column, firstSort.own ?? false)}
             className={cn(layout, "hover:text-foreground", active && "text-foreground")}
           >
             <span className="truncate">
@@ -284,17 +338,21 @@ function HeaderCell({
           position={menu}
           container={menu.dialog}
         >
-          {sorts.map(({ column, text }) => (
+          {sorts.map((option) => (
             <ContextMenuCheckboxItem
-              key={column}
-              checked={sort.column === column}
+              key={option.text}
+              checked={isActive(option)}
               closeOnClick
               // The active one stays as it is. A click on the header reverses it.
-              onCheckedChange={() => sort.column !== column && onSort(column)}
+              onCheckedChange={() => {
+                if (!isActive(option)) onSort(option.column, option.own ?? false);
+              }}
             >
-              {text}
+              {option.text}
             </ContextMenuCheckboxItem>
           ))}
+          {firstSort && <ContextMenuSeparator />}
+          <OptionalColumnItems />
         </ContextMenu>
       )}
       {onResizeStart && (
@@ -310,11 +368,29 @@ function HeaderCell({
   );
 }
 
+/** Menu items that show and hide the optional columns. */
+function OptionalColumnItems() {
+  const shown = useUIStore((s) => s.resourceMonitorOptional);
+  const setShown = useUIStore((s) => s.setResourceMonitorOptional);
+  return OPTIONAL_RESOURCES.map((id) => (
+    <ContextMenuCheckboxItem
+      key={id}
+      checked={shown.includes(id)}
+      closeOnClick
+      onCheckedChange={(show) =>
+        setShown(show ? [...shown, id] : shown.filter((other) => other !== id))
+      }
+    >
+      Show {RESOURCE_COLUMNS[id].label}
+    </ContextMenuCheckboxItem>
+  ));
+}
+
 type ResourceRowProps = {
   row: ResourceRowData;
-  sortColumn: SortColumn;
-  /** The highest numbers in the table, which the bars are relative to. */
-  heaviest: { cpu: number; memory: number };
+  sort: Sort;
+  /** The columns with bars. `full` is the value of a full bar. */
+  bars: readonly { column: ResourceColumn; full: number }[];
   /** Whether the table has the column for links. */
   hasLinks: boolean;
   isMenuOpen: boolean;
@@ -322,8 +398,8 @@ type ResourceRowProps = {
 
 function ResourceRow({
   row: { node, depth, isOpen, place, avatar },
-  heaviest,
-  sortColumn,
+  bars,
+  sort,
   highlighted,
   onToggle,
   onShowTab,
@@ -333,7 +409,6 @@ function ResourceRow({
   onHighlight,
 }: ResourceRowProps) {
   const key = rowKey(node);
-  const total = node.kind === "tab" ? undefined : node.total;
   const isTop = depth === 0 && node.own === null;
   const isContainer = node.own === null && node.kind !== "tab";
   return (
@@ -401,22 +476,15 @@ function ResourceRow({
           {node.lastActiveAt ? <LastActive at={node.lastActiveAt} /> : null}
         </div>
       </td>
-      <UsageCell
-        total={total?.cpu}
-        own={node.own?.cpu}
-        full={heaviest.cpu}
-        high={HIGH_CPU_PERCENT}
-        format={formatCpu}
-        isOwnFirst={sortColumn === "ownCpu"}
-      />
-      <UsageCell
-        total={total?.memory}
-        own={node.own?.memory}
-        full={heaviest.memory}
-        high={HIGH_MEMORY_BYTES}
-        format={formatBytes}
-        isOwnFirst={sortColumn === "ownMemory"}
-      />
+      {bars.map(({ column, full }) => (
+        <UsageCell
+          key={column.id}
+          node={node}
+          column={column}
+          full={full}
+          isOwnFirst={sort.column === column.id && Boolean(sort.own)}
+        />
+      ))}
       {hasLinks && (
         <td className="px-2">
           <Links
@@ -432,15 +500,10 @@ function ResourceRow({
 }
 
 interface UsageCellProps {
-  /** The row and everything below it. Null while there is no measurement. */
-  total: number | null | undefined;
-  /** The row alone. */
-  own: number | null | undefined;
+  node: ResourceNode;
+  column: ResourceColumn;
   /** The value of a full bar. */
   full: number;
-  /** Numbers from here up are highlighted. */
-  high: number;
-  format: (value: number) => string;
   /** The table is sorted by own use, so that number stands out. */
   isOwnFirst: boolean;
 }
@@ -449,19 +512,27 @@ interface UsageCellProps {
  * The total, and the own use if it differs. The strong part of the bar is the own use, and the light
  * part is what runs below the row.
  */
-function UsageCell({ total, own, full, high, format, isOwnFirst }: UsageCellProps) {
-  if (total === null || total === undefined) {
-    return (
-      <td className={cn(NUMBER_CELL, "text-muted-foreground")}>{total === null ? "…" : "–"}</td>
-    );
+function UsageCell({ node, column, full, isOwnFirst }: UsageCellProps) {
+  const { id, format, high, describe } = column;
+  const total = amountOf(node.total, id);
+  const own = node.own && amountOf(node.own, id);
+  // A tab has no process.
+  if (node.kind === "tab" || total === null) {
+    // Every process has a CPU number from the second sample on. What is still missing then cannot
+    // be read.
+    const isWaiting = node.kind !== "tab" && node.total.cpu === null;
+    return <td className={cn(NUMBER_CELL, "text-muted-foreground")}>{isWaiting ? "…" : "–"}</td>;
   }
   const isHigh = total >= high;
   const totalText = format(total);
   const ownText = typeof own === "number" ? format(own) : totalText;
   const hasOwn = ownText !== totalText;
   const ownShare = total > 0 ? Math.min(1, (own ?? 0) / total) : 0;
+  const title = [hasOwn && `Total ${totalText}, own ${ownText}`, describe?.(node.total)]
+    .filter(Boolean)
+    .join("\n");
   return (
-    <td className={NUMBER_CELL} title={hasOwn ? `Total ${totalText}, own ${ownText}` : undefined}>
+    <td className={NUMBER_CELL} title={title || undefined}>
       {total > 0 && (
         <span
           aria-hidden
