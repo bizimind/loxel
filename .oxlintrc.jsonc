@@ -169,14 +169,7 @@
     "typescript/await-thenable": "off", // 25
   },
   "env": { "es2024": true, "node": true },
-  "ignorePatterns": [
-    "**/dist/",
-    "node_modules/",
-    "**/_generated/",
-    "bun.lock",
-    "*.d.ts",
-    "**/*.schema.json",
-  ],
+  "ignorePatterns": ["**/dist/", "node_modules/", "*.d.ts"],
   "overrides": [
     { "files": ["packages/wt/**/*.ts"], "rules": { "no-console": "error" } },
     {
