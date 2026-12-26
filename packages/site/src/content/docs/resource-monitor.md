@@ -29,7 +29,7 @@ When a command starts many copies of itself, they share one row with a count, li
 
 Type in the filter to find a process by its name or command.
 
-**Show all tabs** adds tabs that run nothing themselves, such as open files, with the language servers they use.
+**Show** picks what is listed: terminals, language servers, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors, browser pages and diffs are hidden at first: editors and diffs have no process of their own, and browser pages are counted under **Loxel itself**.
 
 ## Go to it, or stop it
 

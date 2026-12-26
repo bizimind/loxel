@@ -9,7 +9,7 @@ import type { WindowTab } from "@/api/tabs-model";
 import { worktreeRef } from "@/api/worktree-ref";
 import { frontendLog } from "@/lib/frontend-logger";
 import { resolveLanguage } from "@/lib/resolve-language";
-import type { MonitorTab } from "@/lib/resource-tree";
+import type { MonitorTab, ResourceGroup } from "@/lib/resource-tree";
 import { WINDOW_ID } from "@/lib/window-id";
 import { windowTabs } from "@/lib/window-tabs";
 import { useSettingsStore } from "@/store/settings-store";
@@ -38,6 +38,13 @@ export function useResourceUsage() {
     staleTime: 0,
   });
 }
+
+/** The group of each type of tab. The other types, such as files and drawings, are editors. */
+const TAB_GROUPS: Record<string, ResourceGroup> = {
+  terminal: "terminals",
+  browser: "browserPages",
+  diff: "diffs",
+};
 
 interface Place {
   worktreePath: string | null;
@@ -113,6 +120,7 @@ async function listTabs(places: readonly Place[]): Promise<MonitorTab[]> {
         windowId,
         id,
         title,
+        group: TAB_GROUPS[type] ?? "editors",
         ...(terminalId === undefined ? {} : { terminalId }),
         ...(language === null ? {} : { language }),
       });

@@ -140,7 +140,10 @@ export function ResourceTable({
 }: ResourceTableProps) {
   const resized = useUIStore((s) => s.resourceMonitorColumns);
   const setWidth = useUIStore((s) => s.setResourceMonitorColumn);
-  const widths = COLUMNS.map(({ id, width }) => resized[id] ?? width);
+  // Only language servers and the tabs that use them have links.
+  const hasLinks = rows.some(({ node }) => node.usedBy?.length || node.uses?.length);
+  const columns = hasLinks ? COLUMNS : COLUMNS.filter(({ id }) => id !== "links");
+  const widths = columns.map(({ id, width }) => resized[id] ?? width);
   const heaviest = {
     cpu: Math.max(MIN_FULL_BAR_CPU, ...rows.map(({ node }) => node.total.cpu ?? 0)),
     memory: Math.max(1, ...rows.map(({ node }) => node.total.memory)),
@@ -153,14 +156,14 @@ export function ResourceTable({
       >
         <colgroup>
           <col />
-          {COLUMNS.map(({ id }, index) => (
+          {columns.map(({ id }, index) => (
             <col key={id} style={{ width: widths[index] }} />
           ))}
         </colgroup>
         <thead className="bg-popover text-muted-foreground sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
           <tr>
             <HeaderCell column={NAME_COLUMN} sort={sort} onSort={onSort} />
-            {COLUMNS.map((column, index) => (
+            {columns.map((column, index) => (
               <HeaderCell
                 key={column.id}
                 column={column}
@@ -188,6 +191,7 @@ export function ResourceTable({
               highlighted={highlighted}
               onToggle={onToggle}
               onShowTab={onShowTab}
+              hasLinks={hasLinks}
               isMenuOpen={row.node.id === menuRow}
               onMenu={onMenu}
               onHighlight={onHighlight}
@@ -311,6 +315,8 @@ type ResourceRowProps = {
   sortColumn: SortColumn;
   /** The highest numbers in the table, which the bars are relative to. */
   heaviest: { cpu: number; memory: number };
+  /** Whether the table has the column for links. */
+  hasLinks: boolean;
   isMenuOpen: boolean;
 } & Pick<ResourceTableProps, "highlighted" | "onToggle" | "onShowTab" | "onMenu" | "onHighlight">;
 
@@ -321,6 +327,7 @@ function ResourceRow({
   highlighted,
   onToggle,
   onShowTab,
+  hasLinks,
   isMenuOpen,
   onMenu,
   onHighlight,
@@ -410,14 +417,16 @@ function ResourceRow({
         format={formatBytes}
         isOwnFirst={sortColumn === "ownMemory"}
       />
-      <td className="px-2">
-        <Links
-          node={node}
-          highlighted={highlighted}
-          onShowTab={onShowTab}
-          onHighlight={onHighlight}
-        />
-      </td>
+      {hasLinks && (
+        <td className="px-2">
+          <Links
+            node={node}
+            highlighted={highlighted}
+            onShowTab={onShowTab}
+            onHighlight={onHighlight}
+          />
+        </td>
+      )}
     </tr>
   );
 }

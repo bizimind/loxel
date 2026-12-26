@@ -23,6 +23,20 @@ export interface Usage {
   memory: number;
 }
 
+/** What the user can hide from the monitor. */
+export const RESOURCE_GROUPS = [
+  { id: "terminals", label: "Terminals" },
+  { id: "languageServers", label: "Language Servers" },
+  { id: "editors", label: "Editors" },
+  { id: "browserPages", label: "Browser Pages" },
+  { id: "diffs", label: "Diffs" },
+  { id: "detached", label: "Detached Processes" },
+  { id: "loxel", label: "Loxel Itself" },
+] as const;
+export type ResourceGroup = (typeof RESOURCE_GROUPS)[number]["id"];
+/** Hidden until the user shows them: these tabs have no process of their own. */
+export const DEFAULT_HIDDEN_GROUPS: readonly ResourceGroup[] = ["editors", "browserPages", "diffs"];
+
 /** A tab open in one of Loxel's windows. */
 export interface MonitorTab {
   /** Null for a Home tab. */
@@ -31,6 +45,7 @@ export interface MonitorTab {
   /** Its id in that window's layout. */
   id: string;
   title: string;
+  group: ResourceGroup;
   terminalId?: string;
   /** The language of the file it edits. */
   language?: string;
@@ -103,8 +118,8 @@ export interface ResourceNames {
 export interface ResourceTreeOptions {
   names: ResourceNames;
   tabs: readonly MonitorTab[];
-  /** Also list tabs that have no process. */
-  showAllTabs: boolean;
+  /** The groups to leave out. */
+  hidden: ReadonlySet<ResourceGroup>;
 }
 
 const NOTHING: Usage = { cpu: null, memory: 0 };
@@ -116,7 +131,7 @@ function add(a: Usage, b: Usage): Usage {
   };
 }
 
-export function sumUsage(usages: readonly Usage[]): Usage {
+function sumUsage(usages: readonly Usage[]): Usage {
   return usages.reduce(add, NOTHING);
 }
 
@@ -264,7 +279,7 @@ function placed(places: Places, path: string | null, node: ResourceNode): void {
 
 export function buildResourceTree(
   usage: ResourceUsage,
-  { names, tabs, showAllTabs }: ResourceTreeOptions,
+  { names, tabs, hidden }: ResourceTreeOptions,
 ): ResourceNode[] {
   const places: Places = new Map();
   const tabOfTerminal = terminalTabs(tabs);
@@ -272,30 +287,35 @@ export function buildResourceTree(
   const byTerminal = Map.groupBy(usage.processes, ({ owner }) =>
     owner.kind === "terminal" ? owner.terminalId : null,
   );
-  for (const terminal of usage.terminals) {
+  for (const terminal of hidden.has("terminals") ? [] : usage.terminals) {
     const processes = byTerminal.get(terminal.id) ?? [];
     placed(places, terminal.worktreePath, terminalNode(terminal, processes, tabOfTerminal));
   }
 
   const servers = languageServerNodes(usage.processes, names, tabs);
-  const shared = servers.filter(({ languageServer }) => languageServer?.worktreePath === null);
-  for (const node of servers) {
+  const listed = hidden.has("languageServers") ? [] : servers;
+  for (const node of listed) {
     const path = node.languageServer?.worktreePath;
     if (typeof path === "string") placed(places, path, node);
   }
 
-  if (showAllTabs) {
-    for (const tab of tabs) {
-      if (tab.terminalId === undefined) placed(places, tab.worktreePath, tabNode(tab, servers));
-    }
+  for (const tab of tabs) {
+    if (tab.terminalId !== undefined || hidden.has(tab.group)) continue;
+    placed(places, tab.worktreePath, tabNode(tab, servers));
   }
 
+  const shared = listed.filter(({ languageServer }) => languageServer?.worktreePath === null);
   const detached = detachedNode(usage.processes, names, tabOfTerminal);
   return [
     ...projectNodes(places, names),
-    ...(detached ? [detached] : []),
-    loxelNode(usage.processes, shared),
+    ...(detached && !hidden.has("detached") ? [detached] : []),
+    ...(hidden.has("loxel") ? [] : [loxelNode(usage.processes, shared)]),
   ];
+}
+
+/** The use of Loxel and everything it runs, hidden or not. */
+export function totalUsage({ processes }: ResourceUsage): Usage {
+  return sumUsage(processes.map(ownUsage));
 }
 
 function terminalTabs(tabs: readonly MonitorTab[]): Map<string, MonitorTab> {

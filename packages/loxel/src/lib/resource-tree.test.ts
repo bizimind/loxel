@@ -3,13 +3,16 @@ import { describe, expect, test } from "bun:test";
 import type { ProcessOwner, ProcessUsage, ResourceUsage } from "@/api/resource-usage-model";
 
 import {
+  DEFAULT_HIDDEN_GROUPS,
   type MonitorTab,
+  type ResourceGroup,
   type ResourceNames,
   type ResourceNode,
   buildResourceTree,
   compareNodes,
   filterTree,
   flattenProcesses,
+  totalUsage,
 } from "./resource-tree";
 
 const WORKTREE = "/repo/.worktrees/task";
@@ -66,6 +69,7 @@ const terminalTab: MonitorTab = {
   windowId: "w",
   id: "terminal-t1",
   title: "claude",
+  group: "terminals",
   terminalId: "t1",
 };
 const fileTab: MonitorTab = {
@@ -73,11 +77,16 @@ const fileTab: MonitorTab = {
   windowId: "w",
   id: "file-a",
   title: "a.ts",
+  group: "editors",
   language: "typescript",
 };
 
-function build(processes: ProcessUsage[], tabs: MonitorTab[] = [], showAllTabs = false) {
-  return buildResourceTree(usageOf(processes), { names, tabs, showAllTabs });
+function build(
+  processes: ProcessUsage[],
+  tabs: MonitorTab[] = [],
+  hidden: readonly ResourceGroup[] = DEFAULT_HIDDEN_GROUPS,
+) {
+  return buildResourceTree(usageOf(processes), { names, tabs, hidden: new Set(hidden) });
 }
 
 function find(nodes: readonly ResourceNode[], id: string): ResourceNode {
@@ -137,12 +146,30 @@ describe("buildResourceTree", () => {
     const processes = [proc(1, null, "tsc", TS_SERVER)];
     const id = `tab:w:${WORKTREE}:file-a`;
     expect(() => find(build(processes, [fileTab]), id)).toThrow();
-    expect(find(build(processes, [fileTab], true), id)).toMatchObject({
+    expect(find(build(processes, [fileTab], []), id)).toMatchObject({
       kind: "tab",
       own: null,
       total: { cpu: null, memory: 0 },
       uses: [{ id: "process:1", label: "TypeScript", name: "ts-lsp" }],
     });
+  });
+
+  test("leaves out hidden groups, and worktrees with nothing else", () => {
+    const processes = [
+      proc(1, null, "zsh"),
+      proc(2, 1, "claude"),
+      proc(3, null, "tsc", TS_SERVER),
+      proc(4, null, "Loxel", { kind: "loxel", part: "app" }),
+    ];
+    const tree = build(processes, [fileTab], ["languageServers", "editors", "loxel"]);
+    const worktree = find(tree, `worktree:${WORKTREE}`);
+    expect(worktree.children.map(({ kind }) => kind)).toEqual(["terminal"]);
+    // What runs in a terminal is still listed.
+    expect(find(tree, "process:2").label).toBe("claude");
+    expect(worktree.total.memory).toBe(20);
+    expect(build(processes, [], ["terminals", "languageServers", "loxel"])).toEqual([]);
+    // The total is of everything, hidden or not.
+    expect(totalUsage(usageOf(processes)).memory).toBe(40);
   });
 
   test("shows many processes of one name side by side as one row", () => {
@@ -253,7 +280,7 @@ describe("compareNodes", () => {
         proc(3, null, "Loxel", { kind: "loxel", part: "app" }, { cpu: 99 }),
       ],
       [fileTab],
-      true,
+      [],
     );
     const byCpu = (nodes: readonly ResourceNode[]) =>
       nodes

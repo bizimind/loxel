@@ -1,7 +1,6 @@
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import {
   MAX_GROUP_ROWS,
   type MonitorTab,
@@ -13,11 +12,13 @@ import {
   filterTree,
   flattenProcesses,
   matchesQuery,
-  sumUsage,
+  totalUsage,
 } from "@/lib/resource-tree";
 import { cn } from "@/lib/utils";
 import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
+import { useUIStore } from "@/store/ui";
 
+import { GroupFilter } from "./GroupFilter";
 import { type StopKind, showMonitorTab, stopNode } from "./resource-actions";
 import { type ResourceRowData, ResourceTable } from "./ResourceTable";
 import { hasRowMenu, RowMenu, type RowMenuState } from "./RowMenu";
@@ -59,7 +60,8 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const [view, setView] = useState<View>("tree");
   const [sorts, setSorts] = useState(INITIAL_SORTS);
   const sort = sorts[view];
-  const [showAllTabs, setShowAllTabs] = useState(false);
+  const hiddenGroups = useUIStore((s) => s.resourceMonitorHidden);
+  const hidden = useMemo(() => new Set(hiddenGroups), [hiddenGroups]);
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
   /** Rows the user expanded or collapsed. */
@@ -73,11 +75,11 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const places = useRef(new Map<string, number>());
 
   const tree = useMemo(
-    () => (usage ? buildResourceTree(usage, { names, tabs, showAllTabs }) : []),
-    [usage, names, tabs, showAllTabs],
+    () => (usage ? buildResourceTree(usage, { names, tabs, hidden }) : []),
+    [usage, names, tabs, hidden],
   );
 
-  const loxel = useMemo(() => sumUsage(tree.map(({ total }) => total)), [tree]);
+  const loxel = useMemo(() => usage && totalUsage(usage), [usage]);
 
   const rows = useMemo(() => {
     const held = isFixed ? places.current : null;
@@ -180,7 +182,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   return (
     <>
-      {usage && <UsageSummary loxel={loxel} machine={usage.machine} />}
+      {usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
       <div className="border-border flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-5 py-2.5 text-xs">
         <div role="group" aria-label="View" className="bg-foreground/6 flex rounded-md p-0.5">
           {VIEWS.map(({ id, label }) => (
@@ -209,16 +211,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           onChange={(e) => setFilter(e.target.value)}
           className="h-7 w-56 px-2 text-xs"
         />
-        {view === "tree" && (
-          <label className="text-muted-foreground ml-auto flex items-center gap-2">
-            <Switch
-              checked={showAllTabs}
-              onCheckedChange={setShowAllTabs}
-              aria-label="Show all tabs"
-            />
-            Show all tabs
-          </label>
-        )}
+        <GroupFilter className="ml-auto" />
       </div>
       {(failure ?? error) && (
         <p role="alert" className="text-destructive shrink-0 px-5 py-2 text-xs">
@@ -226,7 +219,9 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
         </p>
       )}
       {usage && rows.length === 0 ? (
-        <p className="text-muted-foreground p-5 text-xs">Nothing matches “{filter.trim()}”.</p>
+        <p className="text-muted-foreground p-5 text-xs">
+          {query === "" ? "Everything is filtered out." : `Nothing matches “${filter.trim()}”.`}
+        </p>
       ) : usage ? (
         <ResourceTable
           rows={rows}

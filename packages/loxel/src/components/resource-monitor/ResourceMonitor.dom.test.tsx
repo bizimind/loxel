@@ -12,6 +12,7 @@ const TAB: MonitorTab = {
   windowId: "w",
   id: "terminal-t1",
   title: "claude",
+  group: "terminals",
   terminalId: "t1",
 };
 const FILE_TAB: MonitorTab = {
@@ -19,6 +20,7 @@ const FILE_TAB: MonitorTab = {
   windowId: "w",
   id: "file",
   title: "a.ts",
+  group: "editors",
   language: "typescript",
 };
 
@@ -96,6 +98,8 @@ const api = await import("@/api/client");
 mock.module("@/api/client", () => ({ ...api, endProcesses, restartLanguageServer }));
 
 const { ResourceMonitor } = await import("./ResourceMonitor");
+const { useUIStore } = await import("@/store/ui");
+const { DEFAULT_HIDDEN_GROUPS } = await import("@/lib/resource-tree");
 const { ConfirmDialogHost } = await import("@/components/ui/confirm-dialog-host");
 
 const onLeave = mock(() => {});
@@ -122,6 +126,7 @@ afterEach(() => {
   closeTabsNow.mockClear();
   goToTab.mockClear();
   onLeave.mockClear();
+  act(() => useUIStore.getState().setResourceMonitorHidden(DEFAULT_HIDDEN_GROUPS));
 });
 
 const bodyRows = () => screen.getAllByRole("row").slice(1);
@@ -218,6 +223,25 @@ describe("ResourceMonitor", () => {
     expect(bodyRows().some((row) => row.textContent?.startsWith("TypeScript"))).toBe(false);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "cargo" } });
     expect(screen.getByText("Nothing matches “cargo”.")).toBeTruthy();
+  });
+
+  test("shows only the groups the user picks, and remembers them", async () => {
+    const terminals = () => bodyRows().some((row) => row.textContent?.startsWith("claude"));
+    const server = () => bodyRows().some((row) => row.textContent?.startsWith("TypeScript"));
+    expect([terminals(), server()]).toEqual([true, true]);
+    fireEvent.click(screen.getByRole("button", { name: /^Show/ }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Language Servers" }));
+    expect([terminals(), server()]).toEqual([true, false]);
+    // The menu stays open to pick more.
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Terminals" }));
+    expect(terminals()).toBe(false);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Only Terminals" }));
+    // Nothing is left that has links.
+    expect(screen.queryByRole("columnheader", { name: "Linked to" })).toBeNull();
+    expect([terminals(), server()]).toEqual([true, false]);
+    cleanup();
+    render(monitor());
+    expect([terminals(), server()]).toEqual([true, false]);
   });
 
   test("keeps rows in place under the pointer, those opened since too", () => {
