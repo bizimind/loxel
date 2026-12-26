@@ -36,6 +36,7 @@ describe("detached file project destinations", () => {
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,
+      windowWithTabs: () => null,
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: () => undefined,
@@ -58,10 +59,15 @@ describe("detached file project destinations", () => {
       homeDrafts,
       startTerminal: async () => {},
       listTerminals: async () => ({ terminals: [] }),
+      notifications: () => [],
+      askWindowTabs: async () => null,
+      runTabsCommand: async () => null,
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      setTerminalFrozen: undefined as never,
+      resourceMonitor: undefined as never,
       browserControl: {} as never,
     };
   });

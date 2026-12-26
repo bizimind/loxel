@@ -1,0 +1,108 @@
+/**
+ * The window's answer to `loxel tabs` (`tabs_request`): the tabs of a worktree and how their groups
+ * are arranged, from the layout on screen, or for another worktree the one the window would show.
+ * See docs/TERMINALS.md#listing-tabs.
+ */
+import { Orientation, type SerializedDockview } from "dockview-react";
+
+import type { LayoutNode, WindowTab, WindowTabs } from "@/api/tabs-model";
+import type { WorktreeRef } from "@/api/worktree-ref";
+import { detachedGroups, gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
+import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
+import { isOuterSwapping, savedLayout } from "@/components/dockview/PersistedLayout";
+import { isRecord } from "@/lib/is-record";
+import { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
+import { layoutKeyOf } from "@/store/active-worktree";
+import type { CenterPanelType } from "@/store/panel-config";
+import { getCenterApi, getCenterApiLayoutKey } from "@/store/tools-bar";
+
+type GridNode = SerializedDockview["grid"]["root"];
+
+/**
+ * What callers see of each panel type (its dockview component): the kind of panel, and apart from it
+ * what the panel shows. Scripts depend on these names, so renaming a component must not change them.
+ */
+const PUBLIC_TYPES: Record<
+  CenterPanelType | "virtualDocument",
+  Pick<WindowTab, "type" | "source">
+> = {
+  terminal: { type: "terminal" },
+  browser: { type: "browser" },
+  codeEditor: { type: "code-editor", source: "file" },
+  virtualDocument: { type: "code-editor", source: "virtual" },
+  editor: { type: "markdown-editor" },
+  excalidraw: { type: "drawing" },
+  media: { type: "media" },
+  diff: { type: "diff", source: "git" },
+  patchDiff: { type: "diff", source: "patch" },
+  compare: { type: "diff", source: "files" },
+  localDb: { type: "database" },
+};
+
+function isPanelType(component: string | undefined): component is keyof typeof PUBLIC_TYPES {
+  return component !== undefined && Object.hasOwn(PUBLIC_TYPES, component);
+}
+
+/**
+ * How the groups under a grid node are arranged, or null for a node with none. Splits alternate:
+ * the parts of a side by side split are stacked in turn. Dockview keeps a split with a single part
+ * where a neighbour closed; that part takes its place.
+ */
+function arrangement({ data }: GridNode, sideBySide: boolean): LayoutNode | null {
+  if (!Array.isArray(data)) return { group: data.id };
+  const arrange = sideBySide ? "left-to-right" : "top-to-bottom";
+  const children = data.flatMap((part) => {
+    const node = arrangement(part, !sideBySide);
+    if (node === null) return [];
+    return "arrange" in node && node.arrange === arrange ? node.children : [node];
+  });
+  return children.length > 1 ? { arrange, children } : (children[0] ?? null);
+}
+
+/** A panel's tab, or none for an incognito one, or a type Loxel no longer has. */
+function panelTab(layout: SerializedDockview, group: SavedGroup, id: string): WindowTab[] {
+  const panel = layout.panels[id];
+  const component = panel?.contentComponent;
+  if (!panel || !isPanelType(component)) return [];
+  const params = isRecord(panel.params) ? panel.params : {};
+  if (params.incognito) return [];
+  const { filePath, url, terminalId } = params;
+  const visible = group.activeView === id;
+  return [
+    {
+      id,
+      ...PUBLIC_TYPES[component],
+      title: panel.title ?? "",
+      active: visible && group.id === layout.activeGroup,
+      visible,
+      group: group.id,
+      ...(typeof filePath === "string" ? { filePath } : {}),
+      ...(component === "browser" ? { url: typeof url === "string" ? url : "" } : {}),
+      ...(typeof terminalId === "string" ? { terminalId } : {}),
+    },
+  ];
+}
+
+/** The tabs of `worktree` in this window, or of Home for null. */
+export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTabs> {
+  const key = layoutKeyOf(worktree);
+  const center = getCenterApiLayoutKey() === key && !isOuterSwapping() ? getCenterApi() : null;
+  const layout = center
+    ? layoutSnapshot(center)
+    : await savedLayout(CENTER_LAYOUT_SCOPE, key, CENTER_LAYOUT_VERSION);
+  const maximized = center?.groups.find((group) => group.api.isMaximized());
+  const floating = layout ? detachedGroups(layout) : [];
+  const tabs = layout
+    ? [...gridGroups(layout.grid.root), ...floating].flatMap((group) =>
+        group.views.flatMap((id) => panelTab(layout, group, id)),
+      )
+    : [];
+  return {
+    shown: center !== null,
+    maximized: maximized?.id ?? null,
+    layout:
+      layout && arrangement(layout.grid.root, layout.grid.orientation !== Orientation.VERTICAL),
+    ...(floating.length > 0 ? { floating: floating.map((group) => group.id) } : {}),
+    tabs,
+  };
+}

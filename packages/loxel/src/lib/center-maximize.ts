@@ -23,7 +23,7 @@ export function maximizeGroupLabel(isMaximized: boolean): string {
 }
 
 /** Floating and popout groups can't be maximized, and alone in the grid there is nothing to hide. */
-function canToggleGroupMaximized(api: DockviewApi, group: DockviewGroupPanel): boolean {
+export function canToggleGroupMaximized(api: DockviewApi, group: DockviewGroupPanel): boolean {
   if (group.api.isMaximized()) return true;
   const isInGrid = (g: DockviewGroupPanel) => g.api.location.type === "grid";
   return isInGrid(group) && api.groups.some((g) => g !== group && isInGrid(g));

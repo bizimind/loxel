@@ -1,8 +1,8 @@
 /**
  * Imperative panel creation and lifecycle functions.
  *
- * These operate on the center dockview API via getCenterApi() and read from
- * Zustand stores directly. They are module-level (not React hooks) because
+ * These use the center layout on screen unless they are given another one, and read from Zustand
+ * stores directly. They are module-level (not React hooks) because
  * they must run outside the React render cycle (event handlers, store actions).
  */
 import type {
@@ -24,6 +24,7 @@ import type {
   PlacementTab,
   SplitDirection,
 } from "@/api/panel-placement-model";
+import { terminalPanelId } from "@/api/running-terminals-model";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import type { BrowserPanelParams } from "@/components/browser/BrowserPanel";
 import { nextPanelTitle } from "@/components/dockview/default-layout";
@@ -36,6 +37,7 @@ import { renameEditorCacheKey, setEditorContent } from "@/components/editor/Mark
 import { renameDrawingCacheKey } from "@/components/excalidraw-editor/ExcalidrawEditor";
 import { showToast } from "@/components/ui/toast";
 import { getDisplayFilename } from "@/lib/detached-path";
+import { releasePanelFocus } from "@/lib/focus-hold";
 import { frontendLog } from "@/lib/frontend-logger";
 import { filePanelType } from "@/lib/open-file";
 import type { FilePanelType } from "@/lib/open-file";
@@ -48,12 +50,13 @@ import { virtualDocumentConnection, virtualDocumentTitle } from "@/lib/virtual-d
 import { queryKeys } from "@/queries/query-keys";
 import { getQueryScope } from "@/queries/use-scope";
 import { queryClient } from "@/query-client";
-import { activeLayoutKey, layoutWorktree } from "@/store/active-worktree";
+import { type LayoutKey, activeLayoutKey, layoutWorktree } from "@/store/active-worktree";
 import { type BrowserControlIntent, setBrowserControlIntent } from "@/store/browser-control";
 import {
   INCOGNITO_TAB_TITLE,
   closeBrowserPage,
   loadBrowserPage,
+  newBrowserPanelId,
   openIncognitoTab,
 } from "@/store/browser-pages";
 import { retargetClosedTabs, takeLastClosedTab } from "@/store/closed-tabs";
@@ -70,7 +73,7 @@ import {
 } from "@/store/panel-config";
 import { useProjectStore } from "@/store/projects";
 import { getCenterApi, getCenterApiLayoutKey } from "@/store/tools-bar";
-import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
+import { getCurrentWorktreeToolsBar, getWorktreeToolsBar } from "@/store/worktree-tools-bar";
 import { useWorktreeStore } from "@/store/worktrees";
 
 const uiLog = frontendLog.child("ui");
@@ -148,7 +151,7 @@ function placementReference(
  * change dropped it: a split can re-parent the focused group's element, which blurs it. A change
  * that closed the active tab (a replace of it) leaves its replacement showing.
  */
-function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
+export function keepingUserFocus<T>(dv: DockviewApi, focus: boolean, change: () => T): T {
   if (focus) return change();
   const active = dv.activePanel;
   const focused = document.activeElement;
@@ -179,26 +182,22 @@ function placedPosition(
   return { referencePanel: ref.id, direction: "within" };
 }
 
-/** The group the latest placement batch opened in, in the layout it opened in. */
-let latestBatch: { id: string; dv: DockviewApi; group: DockviewGroupPanel } | null = null;
+/** The latest placement batch, and the id of the group it opened in. */
+let latestBatch: { id: string; groupId: string } | null = null;
 
 /** The group a batched placement joins: its batch's, if that is still open in this layout. */
 function batchGroup(
   dv: DockviewApi,
   placement: PanelPlacement | undefined,
 ): DockviewGroupPanel | undefined {
-  if (!latestBatch || latestBatch.id !== placement?.batch || latestBatch.dv !== dv)
-    return undefined;
-  return dv.groups.includes(latestBatch.group) ? latestBatch.group : undefined;
+  if (!latestBatch || latestBatch.id !== placement?.batch) return undefined;
+  const { groupId } = latestBatch;
+  return dv.groups.find((group) => group.id === groupId);
 }
 
 /** Remember where the first panel of a batch went, for the rest of it. */
-function rememberBatch(
-  dv: DockviewApi,
-  placement: PanelPlacement | undefined,
-  group: DockviewGroupPanel,
-): void {
-  if (placement?.batch) latestBatch = { id: placement.batch, dv, group };
+function rememberBatch(placement: PanelPlacement | undefined, group: DockviewGroupPanel): void {
+  if (placement?.batch) latestBatch = { id: placement.batch, groupId: group.id };
 }
 
 /**
@@ -219,7 +218,7 @@ function addPlacedPanel(
       position: joined ? { referenceGroup: joined } : ref && placedPosition(ref, placement),
       inactive: !focus,
     });
-    if (!joined) rememberBatch(dv, placement, panel.group);
+    if (!joined) rememberBatch(placement, panel.group);
     // Added before closing, so a group holding only the replaced tab isn't removed in between.
     if (ref && placement?.replace) ref.api.close();
     return panel;
@@ -274,19 +273,33 @@ function movePlacedPanel(
       }
     }
   });
-  if (!joined) rememberBatch(dv, placement, panel.group);
+  if (!joined) rememberBatch(placement, panel.group);
   if (focus) panel.api.setActive();
 }
 
 // -- Panel creators --
 
-/**
- * The center layout, if it can hold a panel of `type`: Home, shown with no worktree active, holds
- * only the types that need no worktree, and has no component for the others.
- */
+/** A worktree's (or Home's) center layout, on screen or not. */
+export interface CenterLayout {
+  dv: DockviewApi;
+  layoutKey: LayoutKey;
+}
+
+function shownLayout(): CenterLayout | null {
+  const dv = getCenterApi();
+  const layoutKey = getCenterApiLayoutKey();
+  return dv && layoutKey ? { dv, layoutKey } : null;
+}
+
+/** `layout` if it can hold a panel of `type`, else null. Home can't hold panels that need a worktree. */
+function layoutFor(type: string, layout: CenterLayout | null): CenterLayout | null {
+  if (!layout) return null;
+  return layoutWorktree(layout.layoutKey) || !panelTypeNeedsWorktree(type) ? layout : null;
+}
+
+/** The center layout shown, if it can hold a panel of `type`. */
 function centerApiFor(type: string): DockviewApi | null {
-  const hasWorktree = useWorktreeStore.getState().activeWorktree !== null;
-  return hasWorktree || !panelTypeNeedsWorktree(type) ? getCenterApi() : null;
+  return layoutFor(type, shownLayout())?.dv ?? null;
 }
 
 export interface CreateTerminalOptions extends PanelOpenOptions {
@@ -299,24 +312,27 @@ export interface CreateTerminalOptions extends PanelOpenOptions {
   origin?: AgentOrigin;
 }
 
-export function createTerminal({
-  placement,
-  focus,
-  cwd: requestedCwd,
-  ...options
-}: CreateTerminalOptions = {}): void {
-  const cApi = centerApiFor("terminal");
-  const worktreePath = useWorktreeStore.getState().activeWorktree?.path;
+export function createTerminal(
+  { placement, focus, cwd: requestedCwd, ...options }: CreateTerminalOptions = {},
+  layout = shownLayout(),
+): void {
+  const target = layoutFor("terminal", layout);
+  if (!target) return;
+  const { dv: cApi, layoutKey } = target;
+  const worktree = layoutWorktree(layoutKey);
+  const worktreePath = worktree?.path;
   // A Home terminal belongs to no worktree and starts in the user's home directory.
   const cwd = requestedCwd ?? (worktreePath ? undefined : useProjectStore.getState().homeDir);
-  if (!cApi || (!worktreePath && !cwd)) return;
+  if (!worktreePath && !cwd) return;
 
   const terminalId = options.terminalId ?? crypto.randomUUID();
   const title = options.title ?? nextPanelTitle(cApi, "Terminal");
-  const panelId = `terminal-${terminalId}`;
+  const panelId = terminalPanelId(terminalId);
+  // The open inbox can send a terminal again if the window reloaded before confirming it.
+  if (cApi.getPanel(panelId)) return;
 
-  if (worktreePath) {
-    getCurrentWorktreeToolsBar().getState().addTerminal({ id: panelId, title, terminalId });
+  if (worktree) {
+    getWorktreeToolsBar(worktree).getState().addTerminal({ id: panelId, title, terminalId });
   }
   uiLog.info("Panel created", { panelType: "terminal", panelId, terminalId, cwd });
 
@@ -422,28 +438,23 @@ export async function createDrawing(placement?: PanelPlacement): Promise<void> {
   }
 }
 
-/** A new browser panel's dockview id. */
-export function newBrowserPanelId(): string {
-  return `browser-${crypto.randomUUID()}`;
-}
-
 /**
  * A new browser panel showing `url`, for `addPanel`. An incognito one's params and title are a
  * placeholder that is saved with the layout: its URL is kept in memory (`openIncognitoTab`).
  */
 function browserPanelOptions(
-  cApi: DockviewApi,
+  { dv, layoutKey }: CenterLayout,
   url: string,
   incognito: boolean,
   id = newBrowserPanelId(),
 ): PanelOptions & Pick<AddPanelOptions, "renderer"> {
-  if (incognito) openIncognitoTab(id, activeLayoutKey(), url);
+  if (incognito) openIncognitoTab(id, layoutKey, url);
   const params: BrowserPanelParams = incognito ? { url: "", incognito: true } : { url };
   return {
     id,
     component: "browser",
     tabComponent: "browserTab",
-    title: incognito ? INCOGNITO_TAB_TITLE : nextPanelTitle(cApi, "Browser"),
+    title: incognito ? INCOGNITO_TAB_TITLE : nextPanelTitle(dv, "Browser"),
     params,
     // Keep the <webview> attached while hidden or moved: re-attaching it reloads the page.
     renderer: "always",
@@ -451,12 +462,13 @@ function browserPanelOptions(
 }
 
 /**
- * Add browser panel `id` with `add`. If that fails, an incognito one's in-memory entry goes too,
- * or it would keep the incognito session alive with no tab. With a browser control `control`
- * intent, the panel's page loads at once, in the background if the panel isn't shown.
+ * Add browser panel `id` to `layoutKey`'s layout with `add`. If that fails, its in-memory incognito
+ * entry is removed too, because it would keep the incognito session alive without a tab. With a
+ * `control` intent the page loads at once, even if the panel isn't shown.
  */
 function addBrowserPanel(
   id: string,
+  layoutKey: LayoutKey,
   add: () => unknown,
   { url, incognito, control }: { url: string; incognito: boolean; control?: BrowserControlIntent },
 ): void {
@@ -467,31 +479,31 @@ function addBrowserPanel(
     closeBrowserPage(id);
     throw error;
   }
-  const layoutKey = getCenterApiLayoutKey();
-  if (control && layoutKey) loadBrowserPage(id, { layoutKey, url, incognito });
+  if (control) loadBrowserPage(id, { layoutKey, url, incognito });
 }
 
 export interface CreateBrowserOptions extends PanelOpenOptions {
   incognito?: boolean;
-  /** The new panel's id, when chosen ahead (see `loadBrowserPage`). */
+  /** The new panel's id, when chosen ahead. */
   panelId?: string;
   /** What browser control opens the tab for (see `store/browser-control.ts`). */
   control?: BrowserControlIntent;
 }
 
 /**
- * Open a new browser panel on `url` (blank by default), an incognito tab with `incognito`.
- * Returns its panel id, or undefined when there is no center layout to open it in.
+ * Open a new browser panel on `url` (blank by default), an incognito tab with `incognito`, in
+ * `layout`. Returns its panel id, or undefined when there is no center layout to open it in.
  */
 export function createBrowser(
   url?: string,
   { placement, focus, incognito = false, panelId, control }: CreateBrowserOptions = {},
+  layout = shownLayout(),
 ): string | undefined {
-  const cApi = getCenterApi();
-  if (!cApi) return undefined;
+  if (!layout) return undefined;
+  const { dv, layoutKey } = layout;
   const pageUrl = url || "about:blank";
-  const options = browserPanelOptions(cApi, pageUrl, incognito, panelId);
-  addBrowserPanel(options.id, () => addPlacedPanel(cApi, placement, options, focus), {
+  const options = browserPanelOptions(layout, pageUrl, incognito, panelId);
+  addBrowserPanel(options.id, layoutKey, () => addPlacedPanel(dv, placement, options, focus), {
     url: pageUrl,
     incognito,
     control,
@@ -515,17 +527,20 @@ export interface OpenBrowserTabOptions {
 const lastTabOpenedFrom = new Map<string, string>();
 
 /**
- * Open a URL in a new browser tab next to the browser panel it came from. Returns its panel id, or
- * undefined when there is no center layout to open it in.
+ * Open a URL in a new browser tab next to the browser panel it came from, in `layout`. Returns its
+ * panel id, or undefined when there is no center layout to open it in.
  */
 export function openBrowserTab(
   url: string,
   { sourcePanelId, activate = false, incognito = false, control }: OpenBrowserTabOptions,
+  layout = shownLayout(),
 ): string | undefined {
-  const cApi = getCenterApi();
-  if (!cApi) return undefined;
-  const source = cApi.getPanel(sourcePanelId);
-  if (!source) return createBrowser(url, { incognito, control });
+  // The page asked for it at the user's click, which the window does not see.
+  if (activate) releasePanelFocus();
+  if (!layout) return undefined;
+  const { dv, layoutKey } = layout;
+  const source = dv.getPanel(sourcePanelId);
+  if (!source) return createBrowser(url, { incognito, control }, layout);
 
   // Go after the tab last opened from the source if it is still to the source's right, so links
   // opened one after another line up in the order they were opened.
@@ -534,11 +549,12 @@ export function openBrowserTab(
   const lastOpenedIndex = tabs.findIndex((p) => p.id === lastTabOpenedFrom.get(sourcePanelId));
   const index = Math.max(sourceIndex, lastOpenedIndex) + 1;
 
-  const options = browserPanelOptions(cApi, url, incognito);
+  const options = browserPanelOptions(layout, url, incognito);
   addBrowserPanel(
     options.id,
+    layoutKey,
     () =>
-      cApi.addPanel({
+      dv.addPanel({
         ...options,
         position: { referenceGroup: source.group, direction: "within", index },
         inactive: !activate,
@@ -605,7 +621,7 @@ export function reopenClosedTab(): void {
   const { groupId, index, ...options } = tab;
   if (getCenterPanelDef(options.id)?.type === "terminal") {
     const terminalId = crypto.randomUUID();
-    options.id = `terminal-${terminalId}`;
+    options.id = terminalPanelId(terminalId);
     options.params = { ...options.params, terminalId };
     const title = options.title ?? nextPanelTitle(dv, "Terminal");
     options.title = title;
@@ -640,19 +656,21 @@ interface OpenFileBackedOptions extends PanelOpenOptions {
 }
 
 /**
- * Open or focus a file-backed center panel, deduplicating by path. Returns the panel, or
- * undefined when there is no center layout.
+ * Open or focus a file-backed center panel in `layout`, deduplicating by path. Returns the panel,
+ * or undefined when there is no center layout.
  */
 export function openFileBacked(
   type: FilePanelType,
   filePath: string,
   { params, slot, placement, focus = true }: OpenFileBackedOptions = {},
+  layout = shownLayout(),
 ): IDockviewPanel | undefined {
-  const cApi = centerApiFor(type);
-  if (!cApi) {
+  const target = layoutFor(type, layout);
+  if (!target) {
     uiLog.warn("No editor area here can show the file", { panelType: type, filePath });
     return undefined;
   }
+  const { dv: cApi, layoutKey } = target;
   const def = getCenterPanelDefByType(type);
   if (!def) return undefined;
   const panelId = `${def.idPrefix}${filePath}`;
@@ -670,11 +688,7 @@ export function openFileBacked(
     component: def.component,
     tabComponent: def.tabComponent,
     title: getDisplayFilename(filePath),
-    params: {
-      filePath,
-      worktreePath: useWorktreeStore.getState().activeWorktree?.path ?? null,
-      ...params,
-    },
+    params: { filePath, worktreePath: layoutWorktree(layoutKey)?.path ?? null, ...params },
   };
   return slot
     ? cApi.addPanel({ ...options, ...slot })

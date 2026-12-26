@@ -24,12 +24,13 @@ jobs:
       test: ${{ steps.find.outputs.test }}
       build: ${{ steps.find.outputs.build }}
       typecheck: ${{ steps.find.outputs.typecheck }}
+      sbom: ${{ steps.sbom.outputs.changed }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       # Not a blobless clone (filter: blob:none): the fetch shrinks, but checkout then lazily
       # fetches every file of HEAD in a second request, which took 29s on its own when tried.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Find affected packages
@@ -180,18 +181,53 @@ jobs:
           echo "build=$(find_packages build $RUN_ALL_BUILD)" >> $GITHUB_OUTPUT
           echo "typecheck=$(find_packages typecheck $RUN_ALL_TYPECHECK)" >> $GITHUB_OUTPUT
 
+      # What Loxel's SBOM is made of, and the gate itself. The lockfile records every package.json's
+      # dependencies and pnpm-workspace.yaml's overrides, so those files are not listed.
+      - name: Check whether the pull request changes what Loxel's SBOM gate scans
+        id: sbom
+        if: github.event_name == 'pull_request'
+        run: |
+          PATHS=(
+            pnpm-lock.yaml
+            .bun-version
+            .trivyignore
+            .github/actions/scan-sbom
+            .github/workflows/loxel-sbom-gate.yml
+            # Everything that builds, pins or lists a language server
+            'packages/loxel/scripts/language-server*'
+            'packages/loxel/scripts/build-*'
+            'packages/loxel/scripts/copy-*'
+            'packages/loxel/scripts/download-*'
+            'packages/loxel/scripts/go-*'
+            packages/loxel/scripts/pinned-download.ts
+            packages/loxel/scripts/resolve-package.ts
+            # The SBOM and the gate's rule
+            packages/loxel/scripts/electron-dist.ts
+            'packages/loxel/scripts/sbom*'
+            # Not language servers, tests
+            ':!packages/loxel/scripts/build-app.ts'
+            ':!packages/loxel/scripts/build-electron.ts'
+            ':!packages/loxel/scripts/build-server*'
+            ':!packages/loxel/scripts/language-servers/licenses'
+            ':!*.test.ts'
+          )
+          # HEAD is the pull request merged into its base, so this is exactly what it changes.
+          CHANGED=$(git diff --name-only --no-renames HEAD^1 HEAD -- "${PATHS[@]}")
+          echo "$CHANGED"
+          echo "changed=$([ -n "$CHANGED" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   lint:
     needs: discover
     if: needs.discover.outputs.lint == 'true'
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
     timeout-minutes: 2
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12
           cache: true
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: pnpm install --frozen-lockfile
@@ -213,12 +249,12 @@ jobs:
       matrix:
         package: ${{ fromJson(needs.discover.outputs.test) }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12
           cache: true
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: pnpm install --frozen-lockfile
@@ -227,11 +263,11 @@ jobs:
       # The ESLint server's bundle runs under Node, and its build fetches the server's source, which
       # the cache keeps; the others take a few seconds.
       - if: matrix.package.name == 'loxel'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - if: matrix.package.name == 'loxel'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/loxel/build/eslint-language-server-source
           key: eslint-language-server-source-${{ hashFiles('packages/loxel/scripts/build-eslint-language-server.ts', 'packages/loxel/scripts/language-servers/eslint-language-server.json') }}
@@ -240,7 +276,7 @@ jobs:
       # changed, and their build skips a binary the cache restored (its `.source` record matches).
       - if: matrix.package.name == 'loxel'
         id: go-servers
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &go-servers-path |
             packages/loxel/build/gopls
@@ -253,7 +289,7 @@ jobs:
       # recompiles only what it changed.
       - if: matrix.package.name == 'loxel' && steps.go-servers.outputs.cache-hit != 'true'
         id: go-build
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &go-build-path |
             packages/loxel/build/go-*.*
@@ -267,12 +303,12 @@ jobs:
       # Saved once built, so a failing test does not throw the compile away. The Go caches, over a
       # gigabyte, are saved from main only; a pull request starts from main's.
       - if: matrix.package.name == 'loxel' && steps.go-servers.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *go-servers-path
           key: ${{ steps.go-servers.outputs.cache-primary-key }}
       - if: matrix.package.name == 'loxel' && steps.go-servers.outputs.cache-hit != 'true' && steps.go-build.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *go-build-path
           key: ${{ steps.go-build.outputs.cache-primary-key }}
@@ -290,15 +326,15 @@ jobs:
       matrix:
         package: ${{ fromJson(needs.discover.outputs.build) }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12
           cache: true
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: pnpm install --frozen-lockfile
@@ -318,26 +354,32 @@ jobs:
       matrix:
         package: ${{ fromJson(needs.discover.outputs.typecheck) }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12
           cache: true
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - run: pnpm install --frozen-lockfile
       - name: Run typecheck
         run: pnpm -C ${{ matrix.package.path }} run typecheck
 
+  # The gate a Loxel release must pass, so a finding fails here rather than after the merge.
+  sbom-gate:
+    needs: discover
+    if: needs.discover.outputs.sbom == 'true'
+    uses: ./.github/workflows/loxel-sbom-gate.yml
+
   ci:
     name: ci
     if: always()
     # discover must be listed: when it fails every check is skipped, which would otherwise pass.
-    needs: [discover, lint, test, build, typecheck]
+    needs: [discover, lint, test, build, typecheck, sbom-gate]
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
     steps:
       - name: Verify CI results

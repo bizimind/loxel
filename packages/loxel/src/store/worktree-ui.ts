@@ -2,11 +2,6 @@
  * Per-worktree UI state (selections, search, panel layout).
  * Each worktree gets its own store instance via the worktree store factory.
  */
-import type { PanelOpenOptions } from "@/api/panel-placement-model";
-import type { OpenTerminalPanel } from "@/api/ws-protocol";
-import type { FileLocation } from "@/lib/open-file";
-
-import type { BrowserControlIntent } from "./browser-control";
 import { createWorktreeStore } from "./worktree-store";
 
 export type PanelSide = "left" | "right";
@@ -43,25 +38,6 @@ export interface PendingReveal {
   path: string;
   expand: boolean;
 }
-
-/** A panel waiting for its worktree's editor area to mount: a file, a page or a terminal. */
-export type PendingOpen = (
-  | ({ kind: "file"; path: string; location?: FileLocation } & PanelOpenOptions)
-  | ({
-      kind: "url";
-      url: string;
-      incognito?: true;
-      /**
-       * Browser control waits on the tab (`loxel --browser-use`): its panel gets id `panelId`, chosen
-       * ahead so its page loads at once, before the panel exists when the open is queued.
-       */
-      control?: { panelId: string; intent: BrowserControlIntent };
-    } & PanelOpenOptions)
-  | { kind: "terminal"; terminal: OpenTerminalPanel }
-) & {
-  /** The server's open inbox request this opens, which the server keeps until it is placed. */
-  inboxId?: string;
-};
 
 interface WorktreeUIState {
   // Branches panel collapse & side (used by GraphPanel's inner dockview)
@@ -115,13 +91,6 @@ interface WorktreeUIState {
    */
   pendingReveal: PendingReveal | null;
   setPendingReveal: (reveal: PendingReveal | null) => void;
-  /**
-   * Panels to open once this worktree's editor area is mounted — queued across a worktree switch,
-   * or while the window is still launching. Taken by the center layout when it mounts.
-   */
-  pendingOpens: PendingOpen[];
-  queueOpen: (open: PendingOpen) => void;
-  takePendingOpens: () => PendingOpen[];
 }
 
 export const {
@@ -129,7 +98,7 @@ export const {
   getStore: getWorktreeUI,
   getCurrent: getCurrentWorktreeUI,
   purge: purgeUIWorktree,
-} = createWorktreeStore<WorktreeUIState>((set, get) => ({
+} = createWorktreeStore<WorktreeUIState>((set) => ({
   branchesPanelCollapsed: false,
   toggleBranchesPanel: () => set((s) => ({ branchesPanelCollapsed: !s.branchesPanelCollapsed })),
   branchesPanelSide: "left",
@@ -173,13 +142,6 @@ export const {
   setExpandedProjectFolders: (folders) => set({ expandedProjectFolders: new Set(folders) }),
   pendingReveal: null,
   setPendingReveal: (reveal) => set({ pendingReveal: reveal }),
-  pendingOpens: [],
-  queueOpen: (open) => set((s) => ({ pendingOpens: [...s.pendingOpens, open] })),
-  takePendingOpens: () => {
-    const opens = get().pendingOpens;
-    if (opens.length > 0) set({ pendingOpens: [] });
-    return opens;
-  },
   renameProjectPaths: (oldPrefix, newPrefix) =>
     set((s) => {
       let sel = s.selectedProjectFile;

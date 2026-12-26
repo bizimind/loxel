@@ -13,6 +13,11 @@
 export const LAYOUT_SESSION_PREFIX = "layout:session:";
 export const LAYOUT_CANONICAL_PREFIX = "layout:canonical:";
 
+/** The scope of the center layout, which holds a worktree's tabs. */
+export const CENTER_LAYOUT_SCOPE = "center";
+/** Bump to discard every saved center layout. */
+export const CENTER_LAYOUT_VERSION = 1;
+
 export function layoutSessionKey(windowId: string, scope: string, worktreeKey: string): string {
   return `${LAYOUT_SESSION_PREFIX}${windowId}:${scope}:${worktreeKey}`;
 }
