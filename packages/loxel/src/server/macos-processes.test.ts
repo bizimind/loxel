@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { listProcesses } from "@/lib/process-tree";
+import { listProcesses, listProcessesAsync } from "@/lib/process-tree";
 
 import {
   listMacProcesses,
@@ -103,9 +103,10 @@ describe.if(process.platform === "darwin")("on this computer", () => {
     expect(compared).toBeGreaterThan(steady.length / 2);
   });
 
-  test("tells the same about a process as the list that ending and freezing use", () => {
+  test("tells the same about a process as the list that ending and freezing use", async () => {
     const before = listMacProcesses() ?? [];
     const fromPs = listProcesses();
+    expect((await listProcessesAsync()).has(process.pid)).toBe(true);
     const after = new Map(listMacProcesses()?.map((process) => [process.pid, process]));
     const steady = before.filter((process) => Bun.deepEquals(process, after.get(process.pid)));
     expect(steady.length).toBeGreaterThan(before.length / 2);

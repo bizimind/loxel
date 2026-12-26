@@ -5,6 +5,10 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { statSync } from "node:fs";
 
+import { logger } from "./logger";
+
+const log = logger.child("server");
+
 /** See `sys/sysctl.h`. */
 const CTL_KERN = 1;
 const KERN_PROC = 14;
@@ -83,6 +87,8 @@ function read(name: readonly [number, number, number], buffer: Uint8Array): Uint
   return length > 0 && length <= buffer.byteLength ? buffer.subarray(0, length) : null;
 }
 
+let hasListingFailed = false;
+
 /**
  * All processes of the system, also those of other users. Never only some of them: the system fails
  * if they do not fit.
@@ -92,7 +98,10 @@ export function listMacProcesses(): MacProcess[] | null {
   const entries = read([CTL_KERN, KERN_PROC, KERN_PROC_ALL], processesBuffer);
   const processes = entries && parseMacProcesses(entries, terminalDevice);
   // This process is always there. If it is not, the entries are not what they should be.
-  return processes?.some(({ pid }) => pid === process.pid) ? processes : null;
+  if (processes?.some(({ pid }) => pid === process.pid)) return processes;
+  if (!hasListingFailed) log.warn("Could not list processes with sysctl, so ps is used");
+  hasListingFailed = true;
+  return null;
 }
 
 /** Parses an array of `struct kinfo_proc`. */
