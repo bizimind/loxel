@@ -17,6 +17,7 @@ import { askToCloseTabs } from "@/components/dockview/close-tabs-dialog";
 import { showToast } from "@/components/ui/toast";
 import { layoutKeyOf } from "@/store/active-worktree";
 import { closeTabOf } from "@/store/closed-tabs";
+import { useWorktreeStore } from "@/store/worktrees";
 
 import { canToggleGroupMaximized } from "./center-maximize";
 import { holdFocusOn, holdPanelFocus, releasePanelFocus } from "./focus-hold";
@@ -95,7 +96,7 @@ async function run(
 
 // -- Leaving the user where they are --
 
-function change<T>(worktree: WorktreeRef, fn: (dv: DockviewApi) => T): Promise<T> {
+function change<T>(worktree: WorktreeRef | null, fn: (dv: DockviewApi) => T): Promise<T> {
   return changeCenterLayout(layoutKeyOf(worktree), (dv, shown) =>
     shown
       ? keepingMaximized(dv, () => keepingUserPlace(dv, () => fn(dv)))
@@ -240,16 +241,17 @@ function maximize(dv: DockviewApi, ref: string): void {
 }
 
 /**
- * Take the user to tab `id` of `worktree`, with the keyboard, switching to the worktree if needed.
+ * Take the user to tab `id` of `worktree` (null: Home), with the keyboard, switching there if needed.
  * Resolves to why the tab is not shown, if it isn't: it is `gone`, or the window went `elsewhere`
  * meanwhile.
  */
 export async function goToTab(
-  worktree: WorktreeRef,
+  worktree: WorktreeRef | null,
   id: string,
 ): Promise<"shown" | "gone" | "elsewhere"> {
   releasePanelFocus();
-  await showWorktree(worktree);
+  if (worktree) await showWorktree(worktree);
+  else useWorktreeStore.getState().showHome();
   const center = await settledCenter(layoutKeyOf(worktree));
   if (!center) return "elsewhere";
   const panel = center.getPanel(id);
@@ -312,9 +314,17 @@ async function closeOnceAgreed(worktree: WorktreeRef, tabs: WindowTab[]): Promis
     }
     closing.push(tab);
   }
-  await inOrder(() =>
+  await closeTabsNow(
+    worktree,
+    closing.map(({ id }) => id),
+  );
+}
+
+/** Close tabs without asking the user. `worktree` is null for Home. */
+export function closeTabsNow(worktree: WorktreeRef | null, ids: readonly string[]): Promise<void> {
+  return inOrder(() =>
     change(worktree, (dv) => {
-      for (const { id } of closing) {
+      for (const id of ids) {
         // It may have closed while the user was deciding.
         const panel = dv.getPanel(id);
         if (panel) closeTabOf(layoutKeyOf(worktree), panel);

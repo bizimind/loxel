@@ -104,6 +104,8 @@ describe("worktree routes on a regular (non-bare) repo", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      setTerminalFrozen: undefined as never,
+      resourceMonitor: undefined as never,
       browserControl: {} as never,
     };
   });

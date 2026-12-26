@@ -64,6 +64,7 @@ import {
   checkRequest,
   tcpPrincipal,
 } from "./request-origin";
+import { ResourceMonitor } from "./resource-monitor/resource-monitor";
 import { error } from "./response-helpers";
 import { ReviewDb, getGitAuthorName } from "./review-db";
 import type { ActiveWindow, RouteContext } from "./routes";
@@ -85,6 +86,7 @@ import type {
   ProjectState,
   ResolvedFilePath,
   WorktreeLspData,
+  WorktreeLspServer,
   WorktreeResources,
   WsData,
 } from "./server-state";
@@ -102,6 +104,7 @@ import {
   isNotificationSequenceEnabled,
   terminalSpawnSettings,
 } from "./terminal-settings";
+import { toolRuns } from "./tool-runs";
 import { toolchainEnvs } from "./toolchain-envs";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
@@ -1197,8 +1200,8 @@ function teardownProject(cwd: string): void {
 // --- Idle cleanup and auto-shutdown ---
 
 const IDLE_SHUTDOWN_MS = 30_000;
-/** Grace period for orphaned terminals to be reattached before they are destroyed. */
-const ORPHAN_CLEANUP_MS = 5 * 60_000;
+/** The wait before an idle shutdown that would end running terminals. */
+const IDLE_WITH_TERMINALS_MS = 5 * 60_000;
 /** Runs while no app client is connected; a connecting client cancels it. */
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let shuttingDown = false;
@@ -1245,8 +1248,6 @@ const terminalManager = new TerminalManager(terminalHosts, {
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
-/** A panel for the terminal is waiting in the inbox: it is not an orphan. */
-const queuedTerminal = (id: string) => openInbox.holdsTerminal(id);
 const AGENT_TERMINAL_WORKTREES_STORE_KEY = "agent-terminal-worktrees";
 /** The terminals agents asked for while the user has to answer, and where they always run. */
 const agentTerminals = new AgentTerminals({
@@ -1301,6 +1302,42 @@ for (const { onOverrideChange, refresh } of toolchainStatusModules) onOverrideCh
 onRepoTrustStatusChange(() => broadcastAll({ type: "repo_trust_changed" }));
 const worktreeLspManagerByRoute = new Map(
   worktreeLspManagers.map((manager) => [`/ws/${manager.name}`, manager]),
+);
+
+/** All language-server managers, including the shared YAML one. */
+const lspManagers: readonly Pick<
+  WorktreeLspServer,
+  "name" | "runningServers" | "restartSessions"
+>[] = [yamlLspManager, ...worktreeLspManagers];
+
+toolRuns.findWorktreesWith((dir) => {
+  const project = findProjectForPath(dir);
+  if (!project) return null;
+  const worktree = project.registeredWorktrees.containing(dir);
+  // A bare repository has no files of its own to work on.
+  return worktree ?? (project.isBare ? null : project.cwd);
+});
+
+const resourceMonitor = new ResourceMonitor(
+  () => ({
+    app: config.parentPid,
+    server: process.pid,
+    terminalHosts: terminalHosts.hostPids(),
+    terminals: terminalManager
+      .running()
+      .map(({ id, pid, meta }) => ({
+        id,
+        pid,
+        worktreePath: meta.worktreePath,
+        windowId: meta.windowId ?? null,
+        isShown: terminalManager.hasClients(id),
+      })),
+    languageServers: lspManagers.flatMap(
+      (manager) =>
+        manager.runningServers?.().map((server) => ({ name: manager.name, ...server })) ?? [],
+    ),
+  }),
+  config.cliSocketPath,
 );
 
 /** The worktree language-server connection a socket is, if it is one. */
@@ -1665,16 +1702,43 @@ const routeContext: RouteContext = {
     const running = terminalManager.running();
     const foreground = programs ? await terminalManager.foregroundProcesses() : {};
     return {
-      terminals: running.map(({ id, meta }) => ({
+      terminals: running.map(({ id, meta, isFrozen }) => ({
         id,
         worktreePath: meta.worktreePath,
         cwd: meta.cwd,
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
+        isFrozen,
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
   },
+  setTerminalFrozen: (id, isFrozen) => {
+    if (!isFrozen) return terminalManager.resume(id) ? null : "not_running";
+    return terminalManager.freeze(id, {
+      terminalHosts: terminalHosts.hostPids(),
+      others: [process.pid, ...(config.parentPid === null ? [] : [config.parentPid])],
+    });
+  },
   notifications: () => notificationStore.getAll(),
+  resourceMonitor: {
+    usage: async () => {
+      const usage = await resourceMonitor.usage();
+      terminalManager.checkFrozen(usage.terminals);
+      // The sample can be older than the last freeze or resume.
+      const frozen = new Set(
+        terminalManager.running().flatMap(({ id, isFrozen }) => (isFrozen ? [id] : [])),
+      );
+      const terminals = usage.terminals.map((t) => ({ ...t, isFrozen: frozen.has(t.id) }));
+      return { ...usage, terminals };
+    },
+    end: (processes) => resourceMonitor.end(processes),
+    restartLanguageServer: (name, worktreePath) => {
+      const manager = lspManagers.find((candidate) => candidate.name === name);
+      if (!manager?.restartSessions) return false;
+      manager.restartSessions("Restarted from the Resource Monitor", worktreePath ?? undefined);
+      return true;
+    },
+  },
   askWindowTabs,
   runTabsCommand,
 };
@@ -1950,10 +2014,8 @@ logger.setErrorCountBroadcast((delta) => broadcastAll({ type: "log_error_count",
 // windows the app no longer has.
 recoverOrphanLayoutSessions(appWindowIds);
 
-// Terminals from before a restart are orphans until their windows reattach: the same rule as when
-// the last window closes gives them time to. Ones the open inbox holds wait for their requests.
-if (terminalManager.hasOrphanSessions(queuedTerminal)) startIdleTimer();
-else if (config.parentPid !== null) cleanUpOrphans();
+// Terminals from before a restart have no client yet. If none connects, shut down as usual.
+if (terminalManager.hasOrphanSessions()) startIdleTimer();
 
 log.info(`Server listening on http://${server.hostname}:${server.port}`);
 if (cliSocket) log.info(`Listening for the loxel CLI on ${config.cliSocketPath}`);
@@ -1970,43 +2032,18 @@ const perfMonitor = createServerPerfMonitor();
 const SHUTDOWN_LSP_WAIT_MS = SERVER_STOP_GRACE_MS + 1000;
 
 /**
- * The last app client disconnected. Orphaned sessions get time to be reattached (a window
- * reloading, or waking from sleep) before they are destroyed. A server the desktop app started
- * stays up until the app quits; a standalone one shuts down.
+ * Shut down a server the desktop app did not start, some time after its last client disconnected.
+ * It waits longer when terminals are running, because a window may be reloading or waking from
+ * sleep. The app's own server keeps running, with its terminals, until the app quits.
  */
 function startIdleTimer(): void {
-  const ownedByApp = config.parentPid !== null;
-  const hasOrphans = terminalManager.hasOrphanSessions();
-  // A server the app owns always arms the cleanup: a terminal still resolving its environment is
-  // not an orphan yet, but becomes one when it spawns with no client attached.
-  if (hasOrphans || ownedByApp) {
-    log.info(
-      `No clients remaining, detached terminals have ${ORPHAN_CLEANUP_MS / 1000}s to be reattached`,
-    );
-    idleTimer = setTimeout(() => {
-      if (ownedByApp) {
-        cleanUpOrphans();
-        return;
-      }
-      idleTimer = null;
-      terminalManager.destroyOrphans(queuedTerminal);
-      log.info("Idle timeout reached, shutting down");
-      shutdown();
-    }, ORPHAN_CLEANUP_MS);
-    return;
-  }
-  log.info(`No clients remaining, shutting down in ${IDLE_SHUTDOWN_MS / 1000}s`);
+  if (config.parentPid !== null) return;
+  const waitMs = terminalManager.hasOrphanSessions() ? IDLE_WITH_TERMINALS_MS : IDLE_SHUTDOWN_MS;
+  log.info(`No clients remaining, shutting down in ${waitMs / 1000}s`);
   idleTimer = setTimeout(() => {
     log.info("Idle timeout reached, shutting down");
     shutdown();
-  }, IDLE_SHUTDOWN_MS);
-}
-
-/** Destroy orphaned terminals, except those still waiting in the open inbox. */
-function cleanUpOrphans(): void {
-  idleTimer = null;
-  const destroyed = terminalManager.destroyOrphans(queuedTerminal);
-  if (destroyed > 0) log.info(`Destroyed ${destroyed} orphaned terminal(s)`);
+  }, waitMs);
 }
 
 // --- API requests in flight, drained before shutdown ---
@@ -2078,6 +2115,7 @@ function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
     teardownProject(cwd);
   }
 
+  if (terminals === "end") terminalManager.resumeAll();
   // The hosts must have the disconnect before this process exits, or they take it for a crash.
   const terminalsLeft =
     terminals === "drop"

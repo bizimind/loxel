@@ -114,13 +114,6 @@ export class OpenInbox {
     return this.entries.length < MAX_ENTRIES;
   }
 
-  /** Whether a request waits for a window to show the terminal `id`. */
-  holdsTerminal(id: string): boolean {
-    return this.entries.some(
-      ({ message }) => message.type === "open_terminal" && message.data.terminalId === id,
-    );
-  }
-
   /** Every request still current, oldest first. */
   list(): readonly InboxEntry[] {
     this.expire();

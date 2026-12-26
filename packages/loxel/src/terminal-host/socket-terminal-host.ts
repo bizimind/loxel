@@ -198,6 +198,11 @@ export class SocketTerminalHost implements TerminalHost {
     return this.hello;
   }
 
+  /** The host's process number. Undefined until it is known. */
+  get pid(): number | undefined {
+    return this.hello?.pid ?? this.options.pid;
+  }
+
   /**
    * Whether both this server and the host have `capability`, so its messages may be sent. False
    * until the first handshake. A capability's caller checks it and falls back without it, so a
@@ -379,7 +384,7 @@ export class SocketTerminalHost implements TerminalHost {
     // Connected, or restoring a connection that has done its handshake.
     const connection = this.connection;
     const attempt = this.connectAttempt;
-    const pid = this.hello?.pid ?? this.options.pid;
+    const { pid } = this;
     this.finish();
     if (connection) return this.leaveOver(connection, message, ends ? pid : undefined);
     // A host still starting has no sessions yet, and exits once its first connection closes.
@@ -677,7 +682,7 @@ export class SocketTerminalHost implements TerminalHost {
    * {@link RECONNECT_REPORT_INTERVAL_MS}, so a host that never answers does not flood the log.
    */
   private async reconnect(): Promise<void> {
-    const pid = this.hello?.pid ?? this.options.pid;
+    const { pid } = this;
     const isAlive = this.options.isProcessAlive ?? isProcessRunning;
     let failures = 0;
     let reportedAt = 0;
@@ -890,7 +895,7 @@ export class SocketTerminalHost implements TerminalHost {
     const confirmed = [...this.sessions].filter(([, known]) => known.confirmed);
     this.log.error(`The terminal host is not responding: ${reason}; new terminals go to another`, {
       hostBuildId: this.hello?.hostBuildId,
-      pid: this.hello?.pid ?? this.options.pid,
+      pid: this.pid,
       sessions: confirmed.length,
     });
     for (const [id, known] of confirmed)

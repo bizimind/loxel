@@ -59,18 +59,6 @@ describe("OpenInbox", () => {
     expect(inbox.list().map((entry) => entry.message.data.focus)).toEqual([false, false]);
   });
 
-  test("holds a queued terminal until its panel is placed", () => {
-    const inbox = new OpenInbox({ now: clock });
-    inbox.add(terminal("t1"), "/wt");
-
-    expect(inbox.holdsTerminal("t1")).toBe(true);
-    expect(inbox.holdsTerminal("t2")).toBe(false);
-    inbox.markDelivered(inbox.list().map((entry) => entry.id));
-    expect(inbox.holdsTerminal("t1")).toBe(true);
-    inbox.remove(inbox.list()[0]!.id);
-    expect(inbox.holdsTerminal("t1")).toBe(false);
-  });
-
   test("refuses requests past its limit", () => {
     const inbox = new OpenInbox({ now: clock });
     for (let i = 0; i < 100; i++) expect(inbox.add(file(`/wt/${i}`), "/wt")).toBe(true);
@@ -92,7 +80,6 @@ describe("OpenInbox", () => {
 
     now += 60 * 24 * HOUR;
     expect(messages()).toEqual([terminal("t1")]);
-    expect(inbox.holdsTerminal("t1")).toBe(true);
   });
 
   test("drops what matches", () => {
@@ -116,7 +103,6 @@ describe("OpenInbox", () => {
     first.close();
 
     const second = new OpenInbox({ path, now: clock });
-    expect(second.holdsTerminal("t1")).toBe(true);
     expect(second.list().map((entry) => [entry.message, entry.delivered])).toEqual([
       [terminal("t1", "claude"), true],
       [page("http://localhost:5173/"), undefined],

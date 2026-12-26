@@ -57,8 +57,6 @@ export async function revertToHead(cwd: string, files: string[]): Promise<void> 
       "git restore",
       [
         "--literal-pathspecs",
-        "-C",
-        cwd,
         "restore",
         "--source=HEAD",
         "--staged",
@@ -66,20 +64,15 @@ export async function revertToHead(cwd: string, files: string[]): Promise<void> 
         "--pathspec-from-file=-",
         "--pathspec-file-nul",
       ],
-      { stdin: tracked.join("\0") },
+      { cwd, stdin: tracked.join("\0") },
     );
   }
   if (untracked.length > 0) {
-    await runNamedGit("git clean", [
-      "--literal-pathspecs",
-      "-C",
-      cwd,
-      "clean",
-      "--force",
-      "--quiet",
-      "--",
-      ...untracked,
-    ]);
+    await runNamedGit(
+      "git clean",
+      ["--literal-pathspecs", "clean", "--force", "--quiet", "--", ...untracked],
+      { cwd },
+    );
   }
 }
 

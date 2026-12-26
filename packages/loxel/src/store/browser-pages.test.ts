@@ -4,6 +4,7 @@ import type { DockviewPanelApi } from "dockview-react";
 
 import { localRef } from "@/api/local-server";
 import { toServerId, worktreeRef } from "@/api/worktree-ref";
+import { WINDOW_ID } from "@/lib/window-id";
 import { stubElectronAPI } from "@/test/electron-api-stub";
 
 import { layoutKeyOf } from "./active-worktree";
@@ -92,6 +93,17 @@ describe("browser pages", () => {
     show("p1");
     expect(background()).toEqual([]);
     expect(useBrowserPages.getState().pages.p1?.slot?.element).toBe(slots.get("p1"));
+  });
+
+  test("tells main which tab each page is in", () => {
+    const setBrowserPagePlace = jest.fn();
+    window.electronAPI = stubElectronAPI({ setBrowserPagePlace });
+    show("p1");
+    setBrowserPageWebContents("p1", 7);
+    setBrowserPageWebContents("p1", 7);
+    expect(setBrowserPagePlace.mock.calls).toEqual([
+      [7, { worktreePath: "/wt/a", windowId: WINDOW_ID, panelId: "p1" }],
+    ]);
   });
 
   test("a stale slot's detach leaves the page shown in its new slot", () => {

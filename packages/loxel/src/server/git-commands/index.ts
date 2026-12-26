@@ -7,6 +7,7 @@ export {
   writeWorkingTreeFileContent,
 } from "./file-content";
 export { FSMONITOR_OFF, readOnlyGitEnv } from "./git-env";
+export { gitSubcommand } from "./git-exec";
 export { getBranchCommits, getLog } from "./log";
 export {
   checkout,
