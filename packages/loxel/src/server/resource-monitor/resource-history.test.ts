@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -232,6 +233,17 @@ describe("ResourceHistory", () => {
   test("starts again when its file is broken", async () => {
     history.close();
     writeFileSync(path, "not a database, ".repeat(100));
+    history = open();
+    await record(sampleOf(START + 30_000, [proc("bun", TERMINAL, 10)]));
+    expect(find(all(), { kind: "terminal" })?.cpu).toBe(10);
+  });
+
+  test("starts again when its file has the tables of another version", async () => {
+    history.close();
+    rmSync(path);
+    const old = new Database(path);
+    old.exec("CREATE TABLE entities (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE)");
+    old.close();
     history = open();
     await record(sampleOf(START + 30_000, [proc("bun", TERMINAL, 10)]));
     expect(find(all(), { kind: "terminal" })?.cpu).toBe(10);

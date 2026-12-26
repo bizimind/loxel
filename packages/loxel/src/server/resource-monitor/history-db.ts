@@ -24,8 +24,11 @@ const MAX_BYTES = 100 * 1024 ** 2;
 /** The part of the slots that is then deleted. */
 const DROPPED_SHARE = 0.25;
 
+/** Raise it with every change to {@link SCHEMA}. A file of another version starts empty. */
+const SCHEMA_VERSION = 1;
+
 const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS points (
+  CREATE TABLE points (
     at INTEGER PRIMARY KEY,
     duration_ms REAL NOT NULL,
     machine_cpu REAL,
@@ -33,14 +36,14 @@ const SCHEMA = `
     machine_memory REAL,
     loxel_memory REAL NOT NULL
   );
-  CREATE TABLE IF NOT EXISTS entities (
+  CREATE TABLE entities (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,
     worktree_path TEXT,
     last_seen INTEGER NOT NULL
   );
   -- cpu and memory are multiplied by the ms they lasted, so that slots can be added up.
-  CREATE TABLE IF NOT EXISTS uses (
+  CREATE TABLE uses (
     slot INTEGER NOT NULL,
     entity INTEGER NOT NULL,
     cpu REAL NOT NULL,
@@ -115,7 +118,7 @@ export class HistoryDb {
       this.db.exec("PRAGMA busy_timeout = 5000");
       // A power loss may cost the last samples. A crash of Loxel loses nothing.
       this.db.exec("PRAGMA synchronous = NORMAL");
-      this.db.exec(SCHEMA);
+      this.createTables();
     } catch (err) {
       this.db.close();
       throw err;
@@ -244,6 +247,19 @@ export class HistoryDb {
           .run(moved, to, key);
       }
       this.deleteWorktree(from);
+    })();
+  }
+
+  /** Nothing is migrated, since all of it is deleted after a day anyway. */
+  private createTables(): void {
+    this.db.transaction(() => {
+      const version = this.numberOf("SELECT user_version AS value FROM pragma_user_version");
+      if (version === SCHEMA_VERSION) return;
+      for (const table of ["points", "entities", "uses"]) {
+        this.db.exec(`DROP TABLE IF EXISTS ${table}`);
+      }
+      this.db.exec(SCHEMA);
+      this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     })();
   }
 
