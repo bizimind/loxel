@@ -14,6 +14,7 @@ import type { NodeModulesChanges } from "./node-modules-changes";
 import type { ProjectFilesService } from "./project-files-service";
 import type { RegisteredWorktrees } from "./registered-worktrees";
 import type { ReviewDb } from "./review-db";
+import type { RunningLanguageServer } from "./stdio-lsp-manager";
 import type { TerminalSink } from "./terminal-fanout";
 import type { WorktreeStatusTracker } from "./worktree-status-tracker";
 
@@ -165,6 +166,10 @@ export interface WorktreeLspServer {
   forgetWorktree?(wtPath: string): void;
   /** Stop the servers of `wtPath` kept for a new socket after theirs went: the worktree is gone. */
   stopWaitingSessions?(wtPath: string): void;
+  /** The running server processes. Managers that only run a tool per check do not have this. */
+  runningServers?(): RunningLanguageServer[];
+  /** Restart the server of `worktreePath`, or every server if it is not given. */
+  restartSessions?(reason: string, worktreePath?: string): void;
   /** May settle once its processes have exited; server shutdown waits for that. */
   destroy(): void | Promise<void>;
 }

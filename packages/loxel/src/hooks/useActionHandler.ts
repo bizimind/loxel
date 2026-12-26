@@ -45,6 +45,7 @@ import {
 } from "@/store/panel-config";
 import { usePanelNotificationStore } from "@/store/panel-notifications";
 import { projectOf, projectRef, useProjectStore } from "@/store/projects";
+import { useResourceMonitorStore } from "@/store/resource-monitor";
 import { useSearchStore } from "@/store/search";
 import { useSettingsStore } from "@/store/settings-store";
 import { useSymbolSearchStore } from "@/store/symbol-search";
@@ -465,6 +466,9 @@ export function useActionHandler(): (actionId: ActionId) => void {
       // -- App --
       case "app.settings":
         useSettingsStore.getState().openSettings();
+        break;
+      case "app.resourceMonitor":
+        useResourceMonitorStore.getState().open();
         break;
       case "app.quitKeepingTerminals":
         window.electronAPI?.quitKeepingTerminals();

@@ -1,0 +1,51 @@
+---
+title: Resource Monitor
+description: See which project, worktree and tab is using your CPU and memory, go straight to it, or end what is running away.
+section: "Agents"
+order: 3
+---
+
+With many agents at work, each starting builds, tests and dev servers of its own, a slow computer doesn't tell you which of them is to blame. The Resource Monitor does. Press `Cmd+Alt+U`, or run **Open Resource Monitor** from the command palette (`Cmd+Shift+P`).
+
+It covers everything Loxel runs, in every project and window. Other apps aren't listed, but the bars at the top show your computer's total use and Loxel's share of it.
+
+## Find what's heavy
+
+**By Worktree** shows a tree: project, worktree, then its terminals and language servers. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU** or **Memory** to sort by own use instead, or drag the line beside its name to resize it.
+
+| Column        | What it shows                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| **CPU**       | Use by the row and everything below it. 100% is one core, so a busy build can go well past that          |
+| **Memory**    | Memory held by the row and everything below it, including what your computer compressed or moved to disk |
+| **Linked to** | The tabs that use a language server. Click one to go to it                                               |
+
+A process that started others has a second, smaller number: what it uses itself. In the bar behind the numbers, the strong color is its own use and the light color is everything below it. A mostly light bar means the load comes from something it started. The bars compare each row with the heaviest one.
+
+A terminal you haven't used for a while says when it was last active, which helps to spot sessions you've forgotten. Right-click **Name** to sort by it.
+
+**All Processes** lists every process on its own, with the worktree and tab it's in. The one that uses the most itself comes first, so you see at once which one is doing the work.
+
+When a command starts many copies of itself, they share one row with a count, like `git ×608`.
+
+Type in the filter to find a process by its name or command.
+
+**Show** picks what is listed: terminals, language servers, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors, browser pages and diffs are hidden at first: editors and diffs have no process of their own, and browser pages are counted under **Loxel itself**.
+
+## Go to it, or stop it
+
+Right-click a row for its actions:
+
+- **Go to Tab** closes the monitor and takes you to the tab, switching worktrees if needed.
+- **End Process** ends a process and everything it started. It's asked to exit first, and stopped if it's still running 3 seconds later.
+- **Close Terminal** ends a terminal's shell with everything running in it, and closes its tab.
+- **Restart** gives a worktree a fresh language server.
+
+Anything that stops something asks you first.
+
+## Detached processes
+
+Some processes outlive the terminal they were started in, like a dev server left behind after its agent finished. They're listed under **Detached**, with the worktree they came from, so you can end the ones you no longer need. Loxel can't always tell where such a process came from, so the list may miss some.
+
+## Loxel itself
+
+**Loxel itself** is the app, its server, and the processes that keep your terminals running across restarts. Browser tabs are counted here too, not under their worktrees.

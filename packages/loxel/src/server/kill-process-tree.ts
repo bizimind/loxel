@@ -8,9 +8,20 @@ const MAX_FREEZE_ROUNDS = 5;
 /** How often a {@link ProcessTreeRecord} looks at its root's tree again. */
 const RECORD_INTERVAL_MS = 5000;
 
+/** Time between SIGTERM and SIGKILL for processes the user ends. */
+const END_GRACE_MS = 3000;
+
+/** Time after SIGKILL before giving up. A process of another user, for example, cannot be ended. */
+const FORCED_END_GRACE_MS = 3000;
+
+/** How often {@link endProcessTrees} looks at what is still running. */
+const END_POLL_MS = 200;
+
 /** The system's `ps` whatever `PATH` holds: each process's number, parent, group, state and start. */
 const PS_COMMAND = ["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,lstart="];
-const PS_OPTIONS = { env: { PATH: "/bin:/usr/bin" }, stdin: "ignore", stderr: "ignore" } as const;
+/** The environment for `ps`. UTC makes the start times independent of the time zone. */
+export const PS_ENV = { PATH: "/bin:/usr/bin", TZ: "UTC" } as const;
+const PS_OPTIONS = { env: PS_ENV, stdin: "ignore", stderr: "ignore" } as const;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -22,21 +33,21 @@ interface ProcessEntry {
   started: number;
 }
 
-/** A `ps` start time (`Tue Nov  3 22:01:13 2026`, local time) in seconds, or NaN. */
-function parseStart(lstart: string): number {
+/** A start time `ps` printed with {@link PS_ENV} (`Tue Nov  3 22:01:13 2026`), in seconds, or NaN. */
+export function parseProcessStart(lstart: string): number {
   const match = /^\w+\s+(\w+)\s+(\d+)\s+(\d+):(\d+):(\d+)\s+(\d+)$/.exec(lstart.trim());
   if (!match) return Number.NaN;
   const [, month = "", day, hours, minutes, seconds, year] = match;
   const fields = [year, day, hours, minutes, seconds].map(Number);
   const [y = 0, d = 0, h = 0, m = 0, sec = 0] = fields;
-  return new Date(y, MONTHS.indexOf(month), d, h, m, sec).getTime() / 1000;
+  return Date.UTC(y, MONTHS.indexOf(month), d, h, m, sec) / 1000;
 }
 
 /**
  * Whether two `ps` start times are the same process's. Within a second: procps can work its start
  * times out from the uptime, which moves the second between runs.
  */
-function sameStart(a: number, b: number): boolean {
+export function sameStart(a: number, b: number): boolean {
   return Math.abs(a - b) <= 1;
 }
 
@@ -50,7 +61,7 @@ function parseProcesses(stdout: string): Map<number, ProcessEntry> {
       parent: Number(parent),
       group: Number(group),
       zombie: state.startsWith("Z"),
-      started: parseStart(lstart),
+      started: parseProcessStart(lstart),
     });
   }
   return processes;
@@ -59,6 +70,13 @@ function parseProcesses(stdout: string): Map<number, ProcessEntry> {
 function listProcesses(): Map<number, ProcessEntry> {
   const { stdout, success } = Bun.spawnSync(PS_COMMAND, PS_OPTIONS);
   return success ? parseProcesses(stdout.toString()) : new Map();
+}
+
+async function listProcessesAsync(): Promise<Map<number, ProcessEntry>> {
+  const ps = Bun.spawn(PS_COMMAND, { ...PS_OPTIONS, stdout: "pipe" });
+  const [stdout, exitCode] = await Promise.all([new Response(ps.stdout).text(), ps.exited]);
+  if (exitCode !== 0) throw new Error(`ps exited with code ${exitCode}`);
+  return parseProcesses(stdout);
 }
 
 function descendantsOf(
@@ -114,6 +132,61 @@ export function killProcessTrees(roots: readonly number[]): void {
     log.warn("Could not list a process tree", { error: err });
   }
   for (const pid of frozen) signalIfAlive(pid, "SIGKILL");
+}
+
+/**
+ * End `roots` and everything below them. They get SIGTERM first, and SIGKILL after `graceMs`.
+ * Rejects if some cannot be ended. A process that reuses the number of an ended root is left alone.
+ *
+ * Processes started meanwhile are ended too. If their parent has already exited, they are found by
+ * their process group. This stops commands that keep restarting themselves.
+ */
+export async function endProcessTrees(
+  roots: readonly { pid: number; started: number }[],
+  graceMs: number = END_GRACE_MS,
+): Promise<void> {
+  const began = Date.now();
+  /** The processes to end, with their start times. */
+  const ending = new Map(roots.map(({ pid, started }) => [pid, started]));
+  const asked = new Set<number>();
+  /** The processes that were there at the start. Start times are not exact enough to tell. */
+  let before: ReadonlyMap<number, ProcessEntry> | null = null;
+  for (;;) {
+    const processes = await listProcessesAsync();
+    before ??= processes;
+    const isNew = (pid: number, { started }: ProcessEntry) => {
+      const then = before?.get(pid);
+      return !then || !sameStart(then.started, started);
+    };
+    // Forget numbers that another process has now.
+    for (const [pid, started] of ending) {
+      const now = processes.get(pid);
+      if (now && !sameStart(now.started, started)) ending.delete(pid);
+    }
+    const top = [...processes].flatMap(([pid, entry]) =>
+      ending.has(pid) || (ending.has(entry.group) && isNew(pid, entry)) ? [pid] : [],
+    );
+    const running = [...new Set([...top, ...descendantsOf(top, processes)])].filter((pid) => {
+      const entry = processes.get(pid);
+      if (!entry || entry.zombie) return false;
+      ending.set(pid, entry.started);
+      return true;
+    });
+    if (running.length === 0) return;
+    const waited = Date.now() - began;
+    if (waited >= graceMs + FORCED_END_GRACE_MS) {
+      throw new Error(`Processes ${running.join(", ")} could not be ended`);
+    }
+    if (waited >= graceMs) {
+      killProcessTrees(running);
+    } else {
+      for (const pid of running) {
+        if (!asked.has(pid)) signalIfAlive(pid, "SIGTERM");
+        asked.add(pid);
+      }
+    }
+    await Bun.sleep(END_POLL_MS);
+  }
 }
 
 /**

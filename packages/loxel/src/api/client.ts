@@ -35,6 +35,11 @@ import type {
   ScanSuggestionsResult,
   WorktreeBasePlan,
 } from "./project-model";
+import {
+  type ProcessIdentity,
+  type ResourceUsage,
+  ResourceUsageSchema,
+} from "./resource-usage-model";
 import type {
   Comment,
   CommentThread,
@@ -57,6 +62,13 @@ import {
   ServerConnection,
   socketUrl,
 } from "./server-connection";
+import {
+  type TabsCommand,
+  type TabsCommandBody,
+  type TabsCommandResult,
+  TabsCommandResultSchema,
+} from "./tabs-command-model";
+import { type WorktreeTabs, WorktreeTabsSchema } from "./tabs-model";
 import { BIN_MSG_OUTPUT, encodeInputFrame, parseOutputFrame } from "./terminal-stream";
 import {
   type ServerId,
@@ -1567,6 +1579,51 @@ export async function getRunningTerminals(
     { signal: AbortSignal.timeout(RUNNING_TERMINALS_TIMEOUT_MS) },
   );
   return RunningTerminalsSchema.parse(raw).terminals;
+}
+
+/** CPU and memory of the processes Loxel runs on `server`. */
+export async function getResourceUsage(server: ServerId): Promise<ResourceUsage> {
+  return ResourceUsageSchema.parse(
+    await connectionOf(server).fetchJson<unknown>("/resource-usage"),
+  );
+}
+
+/** End processes and everything below them. `ending` is how many of them could be ended. */
+export async function endProcesses(server: ServerId, processes: readonly ProcessIdentity[]) {
+  return connectionOf(server).fetchJson<{ ending: number }>("/resource-usage/end", {
+    method: "POST",
+    body: JSON.stringify({ processes }),
+  });
+}
+
+/** Restart a language server. `worktreePath` is null for one that all worktrees share. */
+export async function restartLanguageServer(
+  server: ServerId,
+  name: string,
+  worktreePath: string | null,
+) {
+  return connectionOf(server).fetchJson<{ ok: true }>("/resource-usage/restart-language-server", {
+    method: "POST",
+    body: JSON.stringify({ name, worktreePath }),
+  });
+}
+
+/** The tabs a window has open in a worktree. Another window answers if `windowId` is closed. */
+export async function getWorktreeTabs(wt: WorktreeRef, windowId: string): Promise<WorktreeTabs> {
+  const query = new URLSearchParams({ worktree: wt.path, windowId });
+  return WorktreeTabsSchema.parse(await on(wt).fetchJson<unknown>(`/tabs?${query.toString()}`));
+}
+
+/** Change the tabs {@link getWorktreeTabs} lists. */
+export async function postTabsCommand(
+  wt: WorktreeRef,
+  windowId: string,
+  command: TabsCommand,
+): Promise<TabsCommandResult> {
+  const body: TabsCommandBody = { worktree: wt.path, windowId, command };
+  return TabsCommandResultSchema.parse(
+    await on(wt).fetchJson<unknown>("/tabs", { method: "POST", body: JSON.stringify(body) }),
+  );
 }
 
 type VersionResponse = { version: string; isDev: boolean } & ServerIdentity;

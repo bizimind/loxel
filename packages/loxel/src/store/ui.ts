@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import type { LogLevel } from "@/api/log-entry-model";
 import { STORAGE_PREFIX } from "@/lib/env";
+import { DEFAULT_HIDDEN_GROUPS, type ResourceGroup } from "@/lib/resource-tree";
 import { toggleSet } from "@/lib/set-utils";
 import { readCachedDarkMode } from "@/lib/theme-cache";
 
@@ -46,6 +47,14 @@ interface UIState {
   /** Free-text filter applied to the logs panel. Empty = no text filter. */
   logTextFilter: string;
   setLogTextFilter: (value: string) => void;
+
+  /** What the Resource Monitor leaves out. */
+  resourceMonitorHidden: readonly ResourceGroup[];
+  setResourceMonitorHidden: (hidden: readonly ResourceGroup[]) => void;
+  /** Column widths of the Resource Monitor in px. Columns the user did not resize are left out. */
+  resourceMonitorColumns: Record<string, number>;
+  /** Set a column's width, or go back to the default with null. */
+  setResourceMonitorColumn: (column: string, width: number | null) => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -77,6 +86,17 @@ export const useUIStore = create<UIState>()(
       setLogFilterSidebarOpen: (open) => set({ logFilterSidebarOpen: open }),
       logTextFilter: "",
       setLogTextFilter: (value) => set({ logTextFilter: value }),
+
+      resourceMonitorHidden: DEFAULT_HIDDEN_GROUPS,
+      setResourceMonitorHidden: (hidden) => set({ resourceMonitorHidden: hidden }),
+      resourceMonitorColumns: {},
+      setResourceMonitorColumn: (column, width) =>
+        set((s) => {
+          const { [column]: _previous, ...others } = s.resourceMonitorColumns;
+          return {
+            resourceMonitorColumns: width === null ? others : { ...others, [column]: width },
+          };
+        }),
     }),
     {
       name: `${STORAGE_PREFIX}-ui`,
@@ -90,6 +110,8 @@ export const useUIStore = create<UIState>()(
         logExcludedCategories: Array.from(state.logExcludedCategories),
         logFilterSidebarOpen: state.logFilterSidebarOpen,
         logTextFilter: state.logTextFilter,
+        resourceMonitorHidden: state.resourceMonitorHidden,
+        resourceMonitorColumns: state.resourceMonitorColumns,
       }),
       merge: (persisted, current) => ({
         ...current,

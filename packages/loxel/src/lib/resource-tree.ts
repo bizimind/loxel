@@ -1,0 +1,619 @@
+/**
+ * Builds the Resource Monitor's rows from the server's report (`api/resource-usage-model.ts`):
+ * project > worktree > terminal or language server > processes. Each process is counted once. A
+ * language server's row links to the tabs that use it, and they get none of its use.
+ */
+import type {
+  ProcessIdentity,
+  ProcessUsage,
+  ResourceUsage,
+  TerminalUsage,
+} from "@/api/resource-usage-model";
+
+/** This many processes of one name, side by side or nested in a chain, share one row. */
+const MIN_GROUP_SIZE = 4;
+/** Rows and dialogs show this much of a command line. */
+const MAX_DETAIL_LENGTH = 400;
+/** The most processes the tree lists for a group, which can have thousands. */
+export const MAX_GROUP_ROWS = 50;
+
+export interface Usage {
+  /** Percent of one core. Null if not measured yet. */
+  cpu: number | null;
+  memory: number;
+}
+
+/** What the user can hide from the monitor. */
+export const RESOURCE_GROUPS = [
+  { id: "terminals", label: "Terminals" },
+  { id: "languageServers", label: "Language Servers" },
+  { id: "editors", label: "Editors" },
+  { id: "browserPages", label: "Browser Pages" },
+  { id: "diffs", label: "Diffs" },
+  { id: "detached", label: "Detached Processes" },
+  { id: "loxel", label: "Loxel Itself" },
+] as const;
+export type ResourceGroup = (typeof RESOURCE_GROUPS)[number]["id"];
+/** Hidden until the user shows them: these tabs have no process of their own. */
+export const DEFAULT_HIDDEN_GROUPS: readonly ResourceGroup[] = ["editors", "browserPages", "diffs"];
+
+/** A tab open in one of Loxel's windows. */
+export interface MonitorTab {
+  /** Null for a Home tab. */
+  worktreePath: string | null;
+  windowId: string;
+  /** Its id in that window's layout. */
+  id: string;
+  title: string;
+  group: ResourceGroup;
+  terminalId?: string;
+  /** The language of the file it edits. */
+  language?: string;
+}
+
+export type ResourceNodeKind =
+  | "project"
+  | "worktree"
+  | "terminal"
+  | "languageServer"
+  | "tab"
+  | "process"
+  | "group"
+  | "loxel"
+  | "detached";
+
+export type Avatar =
+  | { kind: "project"; id: string; name: string }
+  | { kind: "worktree"; name: string };
+
+export interface ResourceNode {
+  id: string;
+  kind: ResourceNodeKind;
+  label: string;
+  /** Muted text after the label, such as the command line. */
+  detail?: string;
+  /** The command line of a process. `detail` is shortened for display. */
+  command?: string;
+  /** The row and everything below it. */
+  total: Usage;
+  /** The row alone. Null if the row is not a process. */
+  own: Usage | null;
+  children: ResourceNode[];
+  /** The tab that "Go to tab" shows. */
+  tab?: MonitorTab;
+  /** The tabs that use it. */
+  usedBy?: MonitorTab[];
+  /** The language servers a tab uses. `id` is the server's row, `name` its name on the server. */
+  uses?: { id: string; label: string; name: string }[];
+  /** The number of processes in a group. */
+  count?: number;
+  /** The number of processes in the row and below it. */
+  size: number;
+  /** The processes that "End Process" ends. Unset if the row cannot be ended. */
+  processes?: ProcessIdentity[];
+  /** What the sidebar's icon of a project or worktree is made from. */
+  avatar?: Avatar;
+  terminalId?: string;
+  /** Whether a window has the terminal open. */
+  isShown?: boolean;
+  languageServer?: { name: string; worktreePath: string | null };
+  lastActiveAt?: number | null;
+}
+
+export interface WorktreeNames {
+  projectId: string;
+  project: string;
+  label: string;
+  projectAvatar: Avatar;
+  avatar: Avatar;
+}
+
+/** Looks up the names to show for paths and server names. */
+export interface ResourceNames {
+  /** Null if the worktree is in no known project. */
+  worktree: (path: string) => WorktreeNames | null;
+  languageServer: (name: string) => { name: string; languageIds: readonly string[] } | undefined;
+}
+
+export interface ResourceTreeOptions {
+  names: ResourceNames;
+  tabs: readonly MonitorTab[];
+  /** The groups to leave out. */
+  hidden: ReadonlySet<ResourceGroup>;
+}
+
+const NOTHING: Usage = { cpu: null, memory: 0 };
+
+function add(a: Usage, b: Usage): Usage {
+  return {
+    cpu: a.cpu === null && b.cpu === null ? null : (a.cpu ?? 0) + (b.cpu ?? 0),
+    memory: a.memory + b.memory,
+  };
+}
+
+function sumUsage(usages: readonly Usage[]): Usage {
+  return usages.reduce(add, NOTHING);
+}
+
+const ownUsage = ({ cpuPercent, memoryBytes }: ProcessUsage): Usage => ({
+  cpu: cpuPercent,
+  memory: memoryBytes,
+});
+
+const sizeOf = (nodes: readonly ResourceNode[]) =>
+  nodes.reduce((count, { size }) => count + size, 0);
+
+function container(
+  node: Pick<ResourceNode, "id" | "kind" | "label"> & Partial<ResourceNode>,
+  children: ResourceNode[],
+): ResourceNode {
+  return {
+    own: null,
+    ...node,
+    children,
+    total: sumUsage(children.map(({ total }) => total)),
+    size: sizeOf(children),
+  };
+}
+
+// -- Processes --
+
+/** Leaves out the start time, because it can vary by a second between samples on Linux. */
+const processId = ({ pid }: ProcessIdentity) => `process:${pid}`;
+
+/** Loxel's own processes cannot be ended. Language servers are restarted instead. */
+function canEnd({ owner }: ProcessUsage): boolean {
+  return owner.kind === "terminal" || owner.kind === "detached";
+}
+
+function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceNode {
+  const own = ownUsage(process);
+  const { pid, started, name, command } = process;
+  return {
+    id: processId(process),
+    kind: "process",
+    label: name,
+    ...(command && command !== name ? { detail: command.slice(0, MAX_DETAIL_LENGTH) } : {}),
+    command,
+    own,
+    total: add(own, sumUsage(children.map(({ total }) => total))),
+    children,
+    size: 1 + sizeOf(children),
+    ...(canEnd(process) ? { processes: [{ pid, started }] } : {}),
+  };
+}
+
+/** The processes of one owner, as trees. */
+class ProcessForest {
+  private readonly childrenOf = new Map<number, ProcessUsage[]>();
+  readonly tops: ProcessUsage[] = [];
+
+  constructor(processes: readonly ProcessUsage[]) {
+    const listed = new Set(processes.map(({ pid }) => pid));
+    for (const process of processes) {
+      if (process.parent === null || !listed.has(process.parent)) {
+        this.tops.push(process);
+        continue;
+      }
+      const siblings = this.childrenOf.get(process.parent);
+      if (siblings) siblings.push(process);
+      else this.childrenOf.set(process.parent, [process]);
+    }
+  }
+
+  children(process: ProcessUsage): ResourceNode[] {
+    return this.nodes(this.childrenOf.get(process.pid) ?? [], String(process.pid));
+  }
+
+  /** Rows for `siblings`, grouped by name. `parentId` keeps the ids of groups unique. */
+  nodes(siblings: readonly ProcessUsage[], parentId: string): ResourceNode[] {
+    const byName = Map.groupBy(siblings, ({ name }) => name);
+    return [...byName].flatMap(([name, named]) => {
+      if (named.length >= MIN_GROUP_SIZE) {
+        const members = named.map((process) => processNode(process, this.children(process)));
+        return [groupNode(`group:${parentId}:${name}`, name, named, members)];
+      }
+      return named.map((process) => {
+        const chain = this.chain(process);
+        if (chain.length < MIN_GROUP_SIZE) return processNode(process, this.children(process));
+        // The chain becomes a flat list. Other children stay below their parent.
+        const members = chain.map((link, index) => {
+          const others = (this.childrenOf.get(link.pid) ?? []).filter(
+            (child) => child !== chain[index + 1],
+          );
+          return processNode(link, this.nodes(others, String(link.pid)));
+        });
+        return groupNode(`group:${processId(process)}`, name, [process], members);
+      });
+    });
+  }
+
+  /** `process` and its descendants of the same name, while each has only one such child. */
+  private chain(process: ProcessUsage): ProcessUsage[] {
+    const chain = [process];
+    for (let next: ProcessUsage | undefined = process; next;) {
+      const same: ProcessUsage[] = (this.childrenOf.get(next.pid) ?? []).filter(
+        ({ name }) => name === process.name,
+      );
+      next = same.length === 1 ? same[0] : undefined;
+      if (next) chain.push(next);
+    }
+    return chain;
+  }
+}
+
+/** One row for `members`. Ending `tops` ends them all. */
+function groupNode(
+  id: string,
+  name: string,
+  tops: readonly ProcessUsage[],
+  members: ResourceNode[],
+): ResourceNode {
+  const [first] = tops;
+  return {
+    id,
+    kind: "group",
+    label: name,
+    count: members.length,
+    ...(members.length > MAX_GROUP_ROWS ? { detail: `first ${MAX_GROUP_ROWS} listed` } : {}),
+    own: sumUsage(members.map(({ own }) => own ?? NOTHING)),
+    total: sumUsage(members.map(({ total }) => total)),
+    children: members,
+    size: sizeOf(members),
+    ...(first && canEnd(first)
+      ? { processes: tops.map(({ pid, started }) => ({ pid, started })) }
+      : {}),
+  };
+}
+
+// -- The tree --
+
+/** The rows of each worktree. The key is null for Home. */
+type Places = Map<string | null, ResourceNode[]>;
+
+function placed(places: Places, path: string | null, node: ResourceNode): void {
+  const nodes = places.get(path);
+  if (nodes) nodes.push(node);
+  else places.set(path, [node]);
+}
+
+export function buildResourceTree(
+  usage: ResourceUsage,
+  { names, tabs, hidden }: ResourceTreeOptions,
+): ResourceNode[] {
+  const places: Places = new Map();
+  const tabOfTerminal = terminalTabs(tabs);
+
+  const byTerminal = Map.groupBy(usage.processes, ({ owner }) =>
+    owner.kind === "terminal" ? owner.terminalId : null,
+  );
+  for (const terminal of hidden.has("terminals") ? [] : usage.terminals) {
+    const processes = byTerminal.get(terminal.id) ?? [];
+    placed(places, terminal.worktreePath, terminalNode(terminal, processes, tabOfTerminal));
+  }
+
+  const servers = languageServerNodes(usage.processes, names, tabs);
+  const listed = hidden.has("languageServers") ? [] : servers;
+  for (const node of listed) {
+    const path = node.languageServer?.worktreePath;
+    if (typeof path === "string") placed(places, path, node);
+  }
+
+  for (const tab of tabs) {
+    if (tab.terminalId !== undefined || hidden.has(tab.group)) continue;
+    placed(places, tab.worktreePath, tabNode(tab, servers));
+  }
+
+  const shared = listed.filter(({ languageServer }) => languageServer?.worktreePath === null);
+  const detached = detachedNode(usage.processes, names, tabOfTerminal);
+  return [
+    ...projectNodes(places, names),
+    ...(detached && !hidden.has("detached") ? [detached] : []),
+    ...(hidden.has("loxel") ? [] : [loxelNode(usage.processes, shared)]),
+  ];
+}
+
+/** The use of Loxel and everything it runs, hidden or not. */
+export function totalUsage({ processes }: ResourceUsage): Usage {
+  return sumUsage(processes.map(ownUsage));
+}
+
+function terminalTabs(tabs: readonly MonitorTab[]): Map<string, MonitorTab> {
+  return new Map(
+    tabs.flatMap((tab) => (tab.terminalId === undefined ? [] : [[tab.terminalId, tab] as const])),
+  );
+}
+
+/** The row of a terminal. It stands for the shell too. */
+function terminalNode(
+  { id, isShown, lastActiveAt }: TerminalUsage,
+  processes: readonly ProcessUsage[],
+  tabOfTerminal: ReadonlyMap<string, MonitorTab>,
+): ResourceNode {
+  const forest = new ProcessForest(processes);
+  const shell = forest.tops.find(({ parent }) => parent === null);
+  // The parent of these exited while the processes were being listed.
+  const orphans = forest.tops.filter((process) => process !== shell);
+  const children = [
+    ...(shell ? forest.children(shell) : []),
+    ...forest.nodes(orphans, `terminal:${id}`),
+  ];
+  const own = shell ? ownUsage(shell) : NOTHING;
+  const tab = tabOfTerminal.get(id);
+  return {
+    id: `terminal:${id}`,
+    kind: "terminal",
+    label: tab?.title || "Terminal",
+    ...(shell ? { detail: shell.name } : {}),
+    own,
+    total: add(own, sumUsage(children.map(({ total }) => total))),
+    children,
+    size: sizeOf(children) + (shell ? 1 : 0),
+    terminalId: id,
+    isShown,
+    lastActiveAt,
+    ...(tab ? { tab } : {}),
+  };
+}
+
+function languageServerNodes(
+  processes: readonly ProcessUsage[],
+  names: ResourceNames,
+  tabs: readonly MonitorTab[],
+): ResourceNode[] {
+  const servers = processes.filter(({ owner }) => owner.kind === "languageServer");
+  const forest = new ProcessForest(servers);
+  return forest.tops.flatMap((process) => {
+    const { owner } = process;
+    if (owner.kind !== "languageServer") return [];
+    const { name, worktreePath } = owner;
+    const known = names.languageServer(name);
+    const usedBy = tabs.filter(
+      (tab) =>
+        tab.language !== undefined &&
+        known?.languageIds.includes(tab.language) &&
+        (worktreePath === null || tab.worktreePath === worktreePath),
+    );
+    return [
+      {
+        ...processNode(process, forest.children(process)),
+        kind: "languageServer" as const,
+        label: known?.name ?? name,
+        // The command line is a long path that does not help the user.
+        detail: undefined,
+        languageServer: { name, worktreePath },
+        usedBy,
+      },
+    ];
+  });
+}
+
+function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {
+  const uses = servers.flatMap(({ id, label, languageServer, usedBy }) =>
+    languageServer && usedBy?.includes(tab) ? [{ id, label, name: languageServer.name }] : [],
+  );
+  return {
+    id: `tab:${tab.windowId}:${tab.worktreePath ?? ""}:${tab.id}`,
+    kind: "tab",
+    label: tab.title,
+    own: null,
+    total: NOTHING,
+    children: [],
+    size: 0,
+    tab,
+    uses,
+  };
+}
+
+function folderName(path: string): string {
+  return path.split("/").findLast(Boolean) ?? path;
+}
+
+function projectNodes(places: Places, names: ResourceNames): ResourceNode[] {
+  const projects = new Map<
+    string,
+    { label: string; avatar: Avatar | undefined; worktrees: ResourceNode[] }
+  >();
+  const home: ResourceNode[] = [];
+  for (const [path, children] of places) {
+    if (path === null) {
+      home.push(container({ id: "home", kind: "project", label: "Home" }, children));
+      continue;
+    }
+    const known = names.worktree(path);
+    const projectId = known?.projectId ?? "";
+    const project = projects.get(projectId) ?? {
+      label: known?.project ?? "Other folders",
+      avatar: known?.projectAvatar,
+      worktrees: [],
+    };
+    projects.set(projectId, project);
+    const label = known?.label ?? folderName(path);
+    project.worktrees.push(
+      container(
+        {
+          id: `worktree:${path}`,
+          kind: "worktree",
+          label,
+          ...(known ? { avatar: known.avatar } : {}),
+        },
+        children,
+      ),
+    );
+  }
+  return [
+    ...[...projects].map(([id, { label, avatar, worktrees }]) =>
+      container(
+        { id: `project:${id}`, kind: "project", label, ...(avatar ? { avatar } : {}) },
+        worktrees,
+      ),
+    ),
+    ...home,
+  ];
+}
+
+/** The row for processes that left their terminal. Null if there are none. */
+function detachedNode(
+  processes: readonly ProcessUsage[],
+  names: ResourceNames,
+  tabOfTerminal: ReadonlyMap<string, MonitorTab>,
+): ResourceNode | null {
+  const forest = new ProcessForest(processes.filter(({ owner }) => owner.kind === "detached"));
+  if (forest.tops.length === 0) return null;
+  const children = forest.tops.map((process): ResourceNode => {
+    const node = processNode(process, forest.children(process));
+    if (process.owner.kind !== "detached") return node;
+    const { terminalId, worktreePath } = process.owner;
+    const tab = terminalId === null ? undefined : tabOfTerminal.get(terminalId);
+    const worktree =
+      worktreePath && (names.worktree(worktreePath)?.label ?? folderName(worktreePath));
+    return {
+      ...node,
+      detail: [worktree && `from ${worktree}`, node.detail].filter(Boolean).join(" · "),
+      ...(tab ? { tab } : {}),
+    };
+  });
+  return container({ id: "detached", kind: "detached", label: "Detached" }, children);
+}
+
+const LOXEL_PARTS = [
+  ["app", "App"],
+  ["server", "Server"],
+  ["terminalHost", "Terminal hosts"],
+] as const;
+
+function loxelNode(
+  processes: readonly ProcessUsage[],
+  sharedServers: readonly ResourceNode[],
+): ResourceNode {
+  const parts = LOXEL_PARTS.flatMap(([part, label]): ResourceNode[] => {
+    const forest = new ProcessForest(
+      processes.filter(({ owner }) => owner.kind === "loxel" && owner.part === part),
+    );
+    const [only, ...others] = forest.tops;
+    if (!only) return [];
+    if (others.length === 0) {
+      return [
+        {
+          ...processNode(only, forest.children(only)),
+          id: `loxel:${part}`,
+          label,
+          detail: undefined,
+        },
+      ];
+    }
+    const members = forest.tops.map((top) => processNode(top, forest.children(top)));
+    return [{ ...groupNode(`loxel:${part}`, label, forest.tops, members), label }];
+  });
+  return container({ id: "loxel", kind: "loxel", label: "Loxel itself" }, [
+    ...parts,
+    ...sharedServers,
+  ]);
+}
+
+// -- The flat list --
+
+/** A row of the flat list. */
+export interface ProcessRow {
+  node: ResourceNode;
+  /** The avatar of the worktree the process is in. */
+  avatar?: Avatar;
+  /** The worktree and tab the process is in. */
+  place: string;
+}
+
+/** Every process in `tree` as a flat list. A group is one row. */
+export function flattenProcesses(tree: readonly ResourceNode[]): ProcessRow[] {
+  const rows: ProcessRow[] = [];
+  const visit = (
+    node: ResourceNode,
+    place: readonly string[],
+    tab: MonitorTab | undefined,
+    above: Avatar | undefined,
+  ) => {
+    const nearestTab = node.tab ?? tab;
+    const avatar = node.kind === "worktree" ? node.avatar : above;
+    if (node.own) {
+      rows.push({
+        node: nearestTab && !node.tab ? { ...node, tab: nearestTab } : node,
+        place: place.join(" › "),
+        ...(avatar ? { avatar } : {}),
+      });
+    }
+    // The group's row covers its members, so only their children are listed.
+    const below = node.kind === "group" ? node.children.flatMap((m) => m.children) : node.children;
+    const isPlace = node.kind !== "process" && node.kind !== "group" && node.kind !== "project";
+    const inside = isPlace ? [...place, node.label] : place;
+    for (const child of below) visit(child, inside, nearestTab, avatar);
+  };
+  for (const node of tree) visit(node, [], undefined, undefined);
+  return rows;
+}
+
+// -- Filter --
+
+/** Whether the row itself contains `query`, which must be in lower case. */
+export function matchesQuery({ label, detail = "" }: ResourceNode, query: string): boolean {
+  return label.toLowerCase().includes(query) || detail.toLowerCase().includes(query);
+}
+
+/** The rows that match `query`, with everything above and below them. Their numbers do not change. */
+export function filterTree(nodes: readonly ResourceNode[], query: string): ResourceNode[] {
+  return nodes.flatMap((node) => {
+    if (matchesQuery(node, query)) return [node];
+    const children = filterTree(node.children, query);
+    return children.length > 0 ? [{ ...node, children }] : [];
+  });
+}
+
+// -- Order --
+
+export type SortColumn = "cpu" | "ownCpu" | "memory" | "ownMemory" | "lastActive" | "name";
+export interface Sort {
+  column: SortColumn;
+  descending: boolean;
+}
+
+/** The value a column sorts by. Null sorts last. */
+function sortValue(node: ResourceNode, column: SortColumn): number | string | null {
+  switch (column) {
+    case "cpu":
+      return node.total.cpu;
+    case "ownCpu":
+      return node.own?.cpu ?? null;
+    case "memory":
+      return node.total.memory;
+    case "ownMemory":
+      return node.own?.memory ?? null;
+    case "lastActive":
+      return node.lastActiveAt ?? null;
+    case "name":
+      return node.label;
+    default: {
+      const _exhaustive: never = column;
+      throw new Error(`Unknown column: ${String(_exhaustive)}`);
+    }
+  }
+}
+
+/** These rows come last in every order. */
+const LAST_KINDS: readonly ResourceNodeKind[] = ["detached", "loxel"];
+
+export function compareNodes(a: ResourceNode, b: ResourceNode, sort: Sort): number {
+  const rank = LAST_KINDS.indexOf(a.kind) - LAST_KINDS.indexOf(b.kind);
+  if (rank !== 0) return rank;
+  // Projects and worktrees have no use of their own, so they are sorted by their total.
+  if (a.own === null && b.own === null) {
+    if (sort.column === "ownCpu") return compareNodes(a, b, { ...sort, column: "cpu" });
+    if (sort.column === "ownMemory") return compareNodes(a, b, { ...sort, column: "memory" });
+  }
+  const [x, y] = [sortValue(a, sort.column), sortValue(b, sort.column)];
+  if (x === null || y === null) return Number(x === null) - Number(y === null);
+  const order =
+    typeof x === "string" && typeof y === "string" ? x.localeCompare(y) : Number(x) - Number(y);
+  return (
+    (sort.descending ? -order : order) ||
+    b.total.memory - a.total.memory ||
+    a.label.localeCompare(b.label)
+  );
+}
