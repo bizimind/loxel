@@ -43,4 +43,6 @@ Rows keep their places while the pointer is on the table, so that a refresh cann
 
 Columns are resized by their left edges, because the first column takes the remaining space. The handle and the drag are shared with the commit graph ([column-resize-handle.tsx](../src/components/ui/column-resize-handle.tsx)). The widths are kept in the UI store. Rows use the sidebar's avatars and the explorer's file icons; a new language server needs an entry in [ResourceIcon.tsx](../src/components/resource-monitor/ResourceIcon.tsx).
 
-A cell shows the total, and the own use only where it differs, because most processes have nothing below them. Each view keeps its own sort order: the tree starts with the total and the flat list with the own use. The menu that picks between them is rendered inside the dialog (`container` of [context-menu.tsx](../src/components/ui/context-menu.tsx)), since a modal dialog covers everything outside it.
+A cell shows the total, and beside it a smaller number for the own use where it differs, because most processes have nothing below them. Each view keeps its own sort order: the tree starts with the total and the flat list with the own use.
+
+A row's actions are in its context menu ([RowMenu.tsx](../src/components/resource-monitor/RowMenu.tsx)), and a header's menu picks what the column sorts by. Both menus are rendered inside the dialog (`container` of [context-menu.tsx](../src/components/ui/context-menu.tsx)), since a modal dialog covers everything outside it. The order of the rows stays fixed while a row's menu is open.

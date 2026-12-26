@@ -13,14 +13,15 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 
 **By Worktree** shows a tree: project, worktree, then its terminals and language servers. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU** or **Memory** to sort by own use instead, or drag the line beside its name to resize it.
 
-| Column          | What it shows                                                                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------- |
-| **CPU**         | Use by the row and everything below it. 100% is one core, so a busy build can go well past that          |
-| **Memory**      | Memory held by the row and everything below it, including what your computer compressed or moved to disk |
-| **Last active** | When a terminal last printed something or took input: a quick way to spot sessions you've forgotten      |
-| **Linked to**   | The tabs that use a language server. Click one to go to it                                               |
+| Column        | What it shows                                                                                            |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| **CPU**       | Use by the row and everything below it. 100% is one core, so a busy build can go well past that          |
+| **Memory**    | Memory held by the row and everything below it, including what your computer compressed or moved to disk |
+| **Linked to** | The tabs that use a language server. Click one to go to it                                               |
 
-A process that started others also shows its **own** use, the part it needs itself. In the bar behind the numbers, the strong color is its own use and the light color is everything below it. A mostly light bar means the load comes from something it started. The bars compare each row with the heaviest one.
+A process that started others has a second, smaller number: what it uses itself. In the bar behind the numbers, the strong color is its own use and the light color is everything below it. A mostly light bar means the load comes from something it started. The bars compare each row with the heaviest one.
+
+A terminal you haven't used for a while says when it was last active, which helps to spot sessions you've forgotten. Right-click **Name** to sort by it.
 
 **All Processes** lists every process on its own, with the worktree and tab it's in. The one that uses the most itself comes first, so you see at once which one is doing the work.
 
@@ -32,9 +33,9 @@ Type in the filter to find a process by its name or command.
 
 ## Go to it, or stop it
 
-Point at a row for its actions:
+Right-click a row for its actions:
 
-- **Go to tab** closes the monitor and takes you to the tab, switching worktrees if needed.
+- **Go to Tab** closes the monitor and takes you to the tab, switching worktrees if needed.
 - **End Process** ends a process and everything it started. It's asked to exit first, and stopped if it's still running 3 seconds later.
 - **Close Terminal** ends a terminal's shell with everything running in it, and closes its tab.
 - **Restart** gives a worktree a fresh language server.

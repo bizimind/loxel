@@ -55,6 +55,8 @@ export interface ResourceNode {
   label: string;
   /** Muted text after the label, such as the command line. */
   detail?: string;
+  /** The full command line of a process. */
+  command?: string;
   /** The row and everything below it. */
   total: Usage;
   /** The row alone. Null if the row is not a process. */
@@ -155,6 +157,7 @@ function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceN
     kind: "process",
     label: name,
     ...(command && command !== name ? { detail: command } : {}),
+    command,
     own,
     total: add(own, sumUsage(children.map(({ total }) => total))),
     children,

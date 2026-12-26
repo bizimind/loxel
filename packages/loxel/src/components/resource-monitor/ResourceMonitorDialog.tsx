@@ -13,7 +13,7 @@ export function ResourceMonitorDialog() {
     <DialogShell
       open={isOpen}
       onCancel={close}
-      className="h-[85vh] w-full max-w-[min(calc(100%-2rem),1200px)] overflow-hidden"
+      className="h-[85vh] w-full max-w-[min(calc(100%-2rem),1000px)] overflow-hidden"
     >
       {isOpen && (
         <div className="flex h-full flex-col">

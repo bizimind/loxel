@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -20,6 +20,7 @@ import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
 
 import { type StopKind, showMonitorTab, stopNode } from "./resource-actions";
 import { type ResourceRowData, ResourceTable } from "./ResourceTable";
+import { hasRowMenu, RowMenu, type RowMenuState } from "./RowMenu";
 import { UsageSummary } from "./UsageSummary";
 import { useResourceNames } from "./use-resource-names";
 
@@ -64,9 +65,11 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   /** Rows the user expanded or collapsed. */
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [highlighted, setHighlighted] = useState<string | null>(null);
+  const [menu, setMenu] = useState<RowMenuState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   /** True while the pointer is on the rows. The order is then fixed, so a click hits the right row. */
   const [isHeld, setIsHeld] = useState(false);
+  const isFixed = isHeld || menu !== null;
   const places = useRef(new Map<string, number>());
 
   const tree = useMemo(
@@ -77,7 +80,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const loxel = useMemo(() => sumUsage(tree.map(({ total }) => total)), [tree]);
 
   const rows = useMemo(() => {
-    const held = isHeld ? places.current : null;
+    const held = isFixed ? places.current : null;
     const inOrder = (nodes: readonly ResourceNode[]) => {
       const sorted = nodes.toSorted((a, b) => compareNodes(a, b, sort));
       if (!held) return sorted;
@@ -116,15 +119,15 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     };
     visit(query === "" ? tree : filterTree(tree, query), 0);
     return visible;
-  }, [tree, view, sort, toggled, isHeld, query]);
+  }, [tree, view, sort, toggled, isFixed, query]);
 
   // Fix the place of rows that appeared while the order is fixed.
   useEffect(() => {
-    if (!isHeld) return;
+    if (!isFixed) return;
     for (const { node } of rows) {
       if (!places.current.has(node.id)) places.current.set(node.id, places.current.size);
     }
-  }, [rows, isHeld]);
+  }, [rows, isFixed]);
 
   const hold = useCallback(
     (held: boolean) => {
@@ -153,6 +156,12 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     },
     [view],
   );
+
+  const openMenu = useCallback((e: MouseEvent, node: ResourceNode) => {
+    e.preventDefault();
+    if (!hasRowMenu(node)) return;
+    setMenu({ node, x: e.clientX, y: e.clientY, dialog: e.currentTarget.closest("dialog") });
+  }, []);
 
   const show = useCallback(
     (tab: MonitorTab) => {
@@ -226,13 +235,15 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           onSort={sortBy}
           onToggle={toggle}
           onShowTab={show}
-          onStop={stop}
+          menuRow={menu?.node.id ?? null}
+          onMenu={openMenu}
           onHighlight={setHighlighted}
           onHold={hold}
         />
       ) : (
         <p className="text-muted-foreground p-5 text-xs">Reading processes…</p>
       )}
+      {menu && <RowMenu menu={menu} onClose={() => setMenu(null)} onShowTab={show} onStop={stop} />}
     </>
   );
 }

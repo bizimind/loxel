@@ -136,11 +136,17 @@ const cells = (row: HTMLElement) =>
     .slice(1, 3)
     .map((cell) => cell.textContent);
 
+/** Choose `item` in the menu of the row that starts with `label`. */
+async function choose(label: string, item: string) {
+  fireEvent.contextMenu(rowOf(label));
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
 describe("ResourceMonitor", () => {
   test("shows the total, and the own use only where it differs", () => {
     const headers = screen.getAllByRole("columnheader").map((header) => header.textContent);
-    expect(headers.slice(0, 4)).toEqual(["Name", "CPU", "Memory", "Last active"]);
-    expect(cells(rowOf("claude"))).toEqual(["own 0%152%", "own 1 MB3 MB"]);
+    expect(headers.slice(0, 4)).toEqual(["Name", "CPU", "Memory", "Linked to"]);
+    expect(cells(rowOf("claude"))).toEqual(["0%152%", "1 MB3 MB"]);
     expect(cells(rowOf("Task"))).toEqual(["157%", "4 MB"]);
     expect(cells(rowOf("TypeScript"))).toEqual(["5.0%", "1 MB"]);
   });
@@ -200,10 +206,7 @@ describe("ResourceMonitor", () => {
     expect(screen.getByRole("columnheader", { name: /CPU$/ }).textContent).toBe("CPU");
   });
 
-  test("opens a row on a click anywhere on it, but not on its buttons", () => {
-    fireEvent.click(
-      within(rowOf("claude")).getByRole("button", { name: "Close Terminal: claude" }),
-    );
+  test("opens a row on a click anywhere on it", () => {
     expect(bodyRows().filter((row) => row.textContent?.startsWith("claude"))).toHaveLength(1);
     fireEvent.click(within(rowOf("claude")).getAllByRole("cell")[1]!);
     expect(bodyRows().filter((row) => row.textContent?.startsWith("claude"))).toHaveLength(2);
@@ -243,7 +246,7 @@ describe("ResourceMonitor", () => {
 
   test("ends a process once the user agrees", async () => {
     fireEvent.click(screen.getByRole("button", { name: "All Processes" }));
-    fireEvent.click(screen.getByRole("button", { name: "End Process: bun" }));
+    await choose("bun", "End Process…");
     expect(endProcesses).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "End Process", hidden: true }));
     await waitFor(() => expect(endProcesses).toHaveBeenCalledTimes(1));
@@ -253,32 +256,48 @@ describe("ResourceMonitor", () => {
   test("says so when a process could not be ended", async () => {
     endProcesses.mockResolvedValueOnce({ ending: 0 });
     fireEvent.click(screen.getByRole("button", { name: "All Processes" }));
-    fireEvent.click(screen.getByRole("button", { name: "End Process: bun" }));
+    await choose("bun", "End Process…");
     fireEvent.click(await screen.findByRole("button", { name: "End Process", hidden: true }));
     expect((await screen.findByRole("alert")).textContent).toContain("bun was not ended");
   });
 
   test("closes a terminal's tab once the user agrees", async () => {
-    fireEvent.click(
-      within(rowOf("claude")).getByRole("button", { name: "Close Terminal: claude" }),
-    );
+    await choose("claude", "Close Terminal…");
     expect(closeTabsNow).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Close Terminal", hidden: true }));
     await waitFor(() => expect(closeTabsNow).toHaveBeenCalledTimes(1));
     expect(closeTabsNow.mock.calls[0]?.[1]).toEqual(["terminal-t1"]);
   });
 
-  test("does not offer to close a terminal that only another window has open", () => {
+  test("goes to a tab from its row's menu", async () => {
+    await choose("claude", "Go to Tab");
+    await waitFor(() => expect(goToTab).toHaveBeenCalledTimes(1));
+    expect(onLeave).toHaveBeenCalledTimes(1);
+  });
+
+  test("has no menu for a terminal that only another window has open, or a worktree", () => {
     cleanup();
     tabs = [];
     render(monitor());
-    expect(screen.queryByRole("button", { name: /^Close Terminal/ })).toBeNull();
+    for (const label of ["Terminal", "Task"]) {
+      fireEvent.contextMenu(rowOf(label));
+      expect(screen.queryByRole("menuitem")).toBeNull();
+    }
+  });
+
+  test("says when an idle terminal was last active, and sorts by it from the name's menu", async () => {
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    current = { ...usage, terminals: [{ ...usage.terminals[0]!, lastActiveAt: dayAgo }] };
+    rerender(monitor());
+    expect(rowOf("claude").textContent).toContain("a day ago");
+    const header = screen.getByRole("columnheader", { name: /^Name/ });
+    fireEvent.contextMenu(header);
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Sort by last active" }));
+    await waitFor(() => expect(header.textContent).toBe("Name (last active)"));
   });
 
   test("restarts a worktree's language server once the user agrees", async () => {
-    fireEvent.click(
-      within(rowOf("TypeScript")).getByRole("button", { name: "Restart: TypeScript" }),
-    );
+    await choose("TypeScript", "Restart…");
     fireEvent.click(await screen.findByRole("button", { name: "Restart", hidden: true }));
     await waitFor(() => expect(restartLanguageServer).toHaveBeenCalledTimes(1));
     expect(restartLanguageServer.mock.calls[0]?.slice(1)).toEqual(["ts-lsp", "/w/task"]);

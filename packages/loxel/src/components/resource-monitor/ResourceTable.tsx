@@ -1,13 +1,5 @@
-import {
-  ArrowDownIcon,
-  ArrowRightIcon,
-  ArrowUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  RotateCwIcon,
-  XIcon,
-} from "lucide-react";
-import { type MouseEvent, type ReactNode, type TouchEvent, useState } from "react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { type MouseEvent, type TouchEvent, useState } from "react";
 
 import { ColumnResizeHandle, startLeftEdgeResize } from "@/components/ui/column-resize-handle";
 import { ContextMenu, ContextMenuCheckboxItem } from "@/components/ui/context-menu";
@@ -18,7 +10,6 @@ import type { Avatar, MonitorTab, ResourceNode, Sort, SortColumn } from "@/lib/r
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui";
 
-import { STOP_LABELS, type StopKind, stopKind } from "./resource-actions";
 import { ResourceAvatar, ResourceIcon, serverIconFile } from "./ResourceIcon";
 
 export interface ResourceRowData {
@@ -40,13 +31,15 @@ interface ResourceTableProps {
   onSort: (column: SortColumn) => void;
   onToggle: (id: string) => void;
   onShowTab: (tab: MonitorTab) => void;
-  onStop: (node: ResourceNode, kind: StopKind) => void;
+  /** The row whose menu is open. */
+  menuRow: string | null;
+  onMenu: (e: MouseEvent, node: ResourceNode) => void;
   onHighlight: (key: string | null) => void;
   /** Called with true when the pointer enters the rows, and false when it leaves. */
   onHold: (held: boolean) => void;
 }
 
-/** A terminal active within this time shows "now". */
+/** A terminal active within this time counts as in use. */
 const ACTIVE_NOW_MS = 60_000;
 /** Further tags are shown as "+N". */
 const MAX_TAGS = 2;
@@ -56,56 +49,67 @@ const MIN_FULL_BAR_CPU = 100;
 const HIGH_CPU_PERCENT = 80;
 const HIGH_MEMORY_BYTES = 1024 ** 3;
 
+interface ColumnSort {
+  column: SortColumn;
+  text: string;
+  /** Shown in the header while this order is used. */
+  suffix?: string;
+}
+
 interface Column {
   id: string;
   label: string;
   title?: string;
-  /** What a click on the header sorts by. */
-  sort?: SortColumn;
-  /** What the header's menu also sorts by: the use of the process alone. */
-  ownSort?: SortColumn;
+  /** What the header sorts by. A click uses the first, and a menu offers them all. */
+  sorts?: readonly ColumnSort[];
   align: "left" | "right";
   /** The width in px until the user changes it. */
   width: number;
   minWidth: number;
 }
 
+const NO_SORTS: readonly ColumnSort[] = [];
+
 /** Takes the space the other columns leave. */
-const NAME_COLUMN = { label: "Name", sort: "name", align: "left" } as const;
+const NAME_COLUMN = {
+  label: "Name",
+  title: "Right-click to sort by when terminals were last active.",
+  sorts: [
+    { column: "name", text: "Sort by name" },
+    { column: "lastActive", text: "Sort by last active", suffix: "last active" },
+  ],
+  align: "left",
+} satisfies Pick<Column, "label" | "title" | "sorts" | "align">;
 const MIN_NAME_WIDTH = 240;
 
 const COLUMNS: readonly Column[] = [
   {
     id: "cpu",
     label: "CPU",
-    title: "In percent of one core. Right-click to sort by own use.",
-    sort: "cpu",
-    ownSort: "ownCpu",
+    title:
+      "In percent of one core. The small number is the process alone. Right-click to sort by it.",
+    sorts: [
+      { column: "cpu", text: "Sort by total" },
+      { column: "ownCpu", text: "Sort by own", suffix: "own" },
+    ],
     align: "right",
-    width: 128,
+    width: 112,
     minWidth: 60,
   },
   {
     id: "memory",
     label: "Memory",
-    title: "Includes compressed and swapped memory. Right-click to sort by own use.",
-    sort: "memory",
-    ownSort: "ownMemory",
+    title:
+      "Includes compressed and swapped memory. The small number is the process alone. Right-click to sort by it.",
+    sorts: [
+      { column: "memory", text: "Sort by total" },
+      { column: "ownMemory", text: "Sort by own", suffix: "own" },
+    ],
     align: "right",
-    width: 152,
+    width: 140,
     minWidth: 72,
   },
-  {
-    id: "lastActive",
-    label: "Last active",
-    title: "When a terminal last took input or printed",
-    sort: "lastActive",
-    align: "right",
-    width: 104,
-    minWidth: 56,
-  },
-  { id: "links", label: "Linked to", align: "left", width: 224, minWidth: 72 },
-  { id: "actions", label: "", align: "left", width: 72, minWidth: 64 },
+  { id: "links", label: "Linked to", align: "left", width: 200, minWidth: 72 },
 ];
 
 /** How far each level is indented, in px. */
@@ -129,7 +133,8 @@ export function ResourceTable({
   onSort,
   onToggle,
   onShowTab,
-  onStop,
+  menuRow,
+  onMenu,
   onHighlight,
   onHold,
 }: ResourceTableProps) {
@@ -183,7 +188,8 @@ export function ResourceTable({
               highlighted={highlighted}
               onToggle={onToggle}
               onShowTab={onShowTab}
-              onStop={onStop}
+              isMenuOpen={row.node.id === menuRow}
+              onMenu={onMenu}
               onHighlight={onHighlight}
             />
           ))}
@@ -194,7 +200,7 @@ export function ResourceTable({
 }
 
 interface HeaderCellProps {
-  column: Pick<Column, "label" | "title" | "sort" | "ownSort" | "align">;
+  column: Pick<Column, "label" | "title" | "sorts" | "align">;
   sort: Sort;
   onSort: (column: SortColumn) => void;
   onResizeStart?: (e: MouseEvent | TouchEvent) => void;
@@ -202,7 +208,7 @@ interface HeaderCellProps {
 }
 
 function HeaderCell({
-  column: { label, title, sort: totalSort, ownSort, align },
+  column: { label, title, sorts = NO_SORTS, align },
   sort,
   onSort,
   onResizeStart,
@@ -211,76 +217,70 @@ function HeaderCell({
   const [menu, setMenu] = useState<{ x: number; y: number; dialog: HTMLElement | null } | null>(
     null,
   );
-  const isOwn = ownSort !== undefined && sort.column === ownSort;
-  const isSorted = isOwn || (totalSort !== undefined && sort.column === totalSort);
+  const [firstSort] = sorts;
+  const active = sorts.find(({ column }) => column === sort.column);
   const Arrow = sort.descending ? ArrowDownIcon : ArrowUpIcon;
   const direction = sort.descending ? "descending" : "ascending";
   const layout = cn(
-    "flex min-w-0 flex-1 items-center gap-1 overflow-hidden py-2 pr-2 whitespace-nowrap",
-    align === "right" && "justify-end",
+    "flex min-w-0 items-center gap-1 overflow-hidden py-2 pr-2 whitespace-nowrap",
+    align === "right" && "flex-1 justify-end",
   );
   const openMenu = (e: MouseEvent, position: { x: number; y: number }) => {
     e.preventDefault();
     setMenu({ ...position, dialog: e.currentTarget.closest("dialog") });
   };
+  const menuButton = firstSort && (
+    <button
+      type="button"
+      aria-label={`Sort ${label} by`}
+      aria-haspopup="menu"
+      onClick={(e) => {
+        const { left, bottom } = e.currentTarget.getBoundingClientRect();
+        openMenu(e, { x: left, y: bottom });
+      }}
+      className={cn(
+        "hover:text-foreground hover:bg-foreground/10 shrink-0 rounded p-0.5 opacity-0",
+        "group-hover/header:opacity-100 focus-visible:opacity-100",
+        menu && "opacity-100",
+      )}
+    >
+      <ChevronDownIcon className="size-3" />
+    </button>
+  );
   return (
     <th
-      aria-sort={isSorted ? direction : undefined}
+      aria-sort={active ? direction : undefined}
       className="group/header relative p-0 font-medium"
-      onContextMenu={ownSort && ((e) => openMenu(e, { x: e.clientX, y: e.clientY }))}
+      onContextMenu={firstSort && ((e) => openMenu(e, { x: e.clientX, y: e.clientY }))}
     >
-      <div className={cn("flex items-center", ownSort ? "pl-1" : "pl-2")}>
-        {ownSort && (
-          <button
-            type="button"
-            aria-label={`Sort ${label} by`}
-            aria-haspopup="menu"
-            onClick={(e) => {
-              const { left, bottom } = e.currentTarget.getBoundingClientRect();
-              openMenu(e, { x: left, y: bottom });
-            }}
-            className={cn(
-              "hover:text-foreground hover:bg-foreground/10 shrink-0 rounded p-0.5 opacity-0",
-              "group-hover/header:opacity-100 focus-visible:opacity-100",
-              menu && "opacity-100",
-            )}
-          >
-            <ChevronDownIcon className="size-3" />
-          </button>
-        )}
-        {totalSort ? (
+      <div className={cn("flex items-center", align === "left" ? "pl-3" : "pl-1")}>
+        {align === "right" && menuButton}
+        {firstSort ? (
           <button
             type="button"
             title={title}
-            onClick={() => onSort(totalSort)}
-            className={cn(
-              layout,
-              "hover:text-foreground",
-              totalSort === "name" && "pl-3",
-              isSorted && "text-foreground",
-            )}
+            onClick={() => onSort(firstSort.column)}
+            className={cn(layout, "hover:text-foreground", active && "text-foreground")}
           >
             <span className="truncate">
               {label}
-              {isOwn && " (own)"}
+              {active?.suffix && ` (${active.suffix})`}
             </span>
-            {isSorted && <Arrow className="size-3 shrink-0" aria-hidden />}
+            {active && <Arrow className="size-3 shrink-0" aria-hidden />}
           </button>
         ) : (
           <div className={layout}>{label}</div>
         )}
+        {align === "left" && menuButton}
       </div>
-      {totalSort && ownSort && menu && (
+      {menu && (
         <ContextMenu
           open
           onOpenChange={(open) => !open && setMenu(null)}
           position={menu}
           container={menu.dialog}
         >
-          {[
-            { column: totalSort, text: "Sort by total" },
-            { column: ownSort, text: "Sort by own" },
-          ].map(({ column, text }) => (
+          {sorts.map(({ column, text }) => (
             <ContextMenuCheckboxItem
               key={column}
               checked={sort.column === column}
@@ -311,7 +311,8 @@ type ResourceRowProps = {
   sortColumn: SortColumn;
   /** The highest numbers in the table, which the bars are relative to. */
   heaviest: { cpu: number; memory: number };
-} & Pick<ResourceTableProps, "highlighted" | "onToggle" | "onShowTab" | "onStop" | "onHighlight">;
+  isMenuOpen: boolean;
+} & Pick<ResourceTableProps, "highlighted" | "onToggle" | "onShowTab" | "onMenu" | "onHighlight">;
 
 function ResourceRow({
   row: { node, depth, isOpen, place, avatar },
@@ -320,10 +321,10 @@ function ResourceRow({
   highlighted,
   onToggle,
   onShowTab,
-  onStop,
+  isMenuOpen,
+  onMenu,
   onHighlight,
 }: ResourceRowProps) {
-  const stop = stopKind(node);
   const key = rowKey(node);
   const total = node.kind === "tab" ? undefined : node.total;
   const isTop = depth === 0 && node.own === null;
@@ -336,8 +337,9 @@ function ResourceRow({
         isTop && "border-border border-y",
         isOpen !== null && "cursor-pointer",
         "hover:bg-link/15",
-        key !== null && key === highlighted && "bg-link/20 even:bg-link/20",
+        ((key !== null && key === highlighted) || isMenuOpen) && "bg-link/20 even:bg-link/20",
       )}
+      onContextMenu={(e) => onMenu(e, node)}
       onClick={(e) => {
         const isControl = e.target instanceof Element && e.target.closest("button") !== null;
         if (isOpen !== null && !isControl) onToggle(node.id);
@@ -389,6 +391,7 @@ function ResourceRow({
               {place || node.detail}
             </span>
           )}
+          {node.lastActiveAt ? <LastActive at={node.lastActiveAt} /> : null}
         </div>
       </td>
       <UsageCell
@@ -407,9 +410,6 @@ function ResourceRow({
         format={formatBytes}
         isOwnFirst={sortColumn === "ownMemory"}
       />
-      <td className={cn(NUMBER_CELL, "text-muted-foreground")}>
-        {node.lastActiveAt ? <LastActive at={node.lastActiveAt} /> : null}
-      </td>
       <td className="px-2">
         <Links
           node={node}
@@ -418,55 +418,7 @@ function ResourceRow({
           onHighlight={onHighlight}
         />
       </td>
-      <td className="pr-3">
-        <div className="flex justify-end gap-0.5 opacity-40 group-focus-within:opacity-100 group-hover:opacity-100">
-          {node.tab && (
-            <RowButton label={`Go to ${node.tab.title}`} onClick={onShowTab} value={node.tab}>
-              <ArrowRightIcon className="size-3.5" />
-            </RowButton>
-          )}
-          {stop && (
-            <button
-              type="button"
-              title={STOP_LABELS[stop]}
-              aria-label={`${STOP_LABELS[stop]}: ${node.label}`}
-              onClick={() => onStop(node, stop)}
-              className="text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded p-1"
-            >
-              {stop === "restart" ? (
-                <RotateCwIcon className="size-3.5" />
-              ) : (
-                <XIcon className="size-3.5" />
-              )}
-            </button>
-          )}
-        </div>
-      </td>
     </tr>
-  );
-}
-
-function RowButton<T>({
-  label,
-  value,
-  onClick,
-  children,
-}: {
-  label: string;
-  value: T;
-  onClick: (value: T) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      onClick={() => onClick(value)}
-      className="text-muted-foreground hover:text-foreground hover:bg-foreground/10 rounded p-1"
-    >
-      {children}
-    </button>
   );
 }
 
@@ -525,7 +477,7 @@ function UsageCell({ total, own, full, high, format, isOwnFirst }: UsageCellProp
               own && own >= high && "text-warning",
             )}
           >
-            own {ownText}
+            {ownText}
           </span>
         )}
         <span
@@ -542,10 +494,18 @@ function UsageCell({ total, own, full, high, format, isOwnFirst }: UsageCellProp
   );
 }
 
+/** When a terminal was last active. Terminals in use show nothing. */
 function LastActive({ at }: { at: number }) {
+  if (Date.now() - at < ACTIVE_NOW_MS) return null;
   const time = dayjs(at);
-  const isNow = Date.now() - at < ACTIVE_NOW_MS;
-  return <span title={time.format("YYYY-MM-DD HH:mm")}>{isNow ? "now" : time.fromNow()}</span>;
+  return (
+    <span
+      className="text-muted-foreground shrink-0"
+      title={`Last active ${time.format("YYYY-MM-DD HH:mm")}`}
+    >
+      · {time.fromNow()}
+    </span>
+  );
 }
 
 type LinksProps = { node: ResourceNode } & Pick<
