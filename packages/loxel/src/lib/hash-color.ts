@@ -1,4 +1,4 @@
-/** DJB2-style hash — converts a string to a 64-bit BigInt. */
+/** DJB2-style hash — converts a string to a 64-bit BigInt. Same algorithm as SessionAvatar. */
 export function hashStringToBigInt(str: string): bigint {
   let hash = 0n;
   for (let i = 0; i < str.length; i++) {

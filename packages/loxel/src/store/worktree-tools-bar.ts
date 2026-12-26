@@ -35,13 +35,16 @@ interface WorktreeToolsBarState {
   sidebarSizes: SidebarSizes;
 }
 
-export const { useStore: useWorktreeToolsBar, getCurrent: getCurrentWorktreeToolsBar } =
-  createWorktreeStore<WorktreeToolsBarState>(() => ({
-    ...DEFAULT_TOOLBAR_ENTRIES,
+export const {
+  useStore: useWorktreeToolsBar,
+  getCurrent: getCurrentWorktreeToolsBar,
+  purge: purgeToolsBarWorktree,
+} = createWorktreeStore<WorktreeToolsBarState>(() => ({
+  ...DEFAULT_TOOLBAR_ENTRIES,
 
-    activeLeftPanel: DEFAULT_ACTIVE_LEFT,
-    activeBottomPanel: DEFAULT_ACTIVE_BOTTOM,
-    activeRightPanel: DEFAULT_ACTIVE_RIGHT,
+  activeLeftPanel: DEFAULT_ACTIVE_LEFT,
+  activeBottomPanel: DEFAULT_ACTIVE_BOTTOM,
+  activeRightPanel: DEFAULT_ACTIVE_RIGHT,
 
-    sidebarSizes: { ...ZONE_INITIAL_SIZES },
-  }));
+  sidebarSizes: { ...ZONE_INITIAL_SIZES },
+}));

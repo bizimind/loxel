@@ -30,6 +30,7 @@ describe("browser control routes", () => {
     showsWorktree = false;
     ended = [];
     ctx = {
+      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: (windowId, msg) => {

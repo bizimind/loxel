@@ -1,6 +1,8 @@
 export {
   createVersionCommand,
   formatVersionResult,
+  printVersionHuman,
+  printVersionJson,
   runVersionCommand,
   type VersionOptions,
   type VersionResult,
@@ -9,6 +11,8 @@ export {
 export {
   createUpdateCommand,
   formatUpdateResult,
+  printUpdateHuman,
+  printUpdateJson,
   runUpdateCommand,
   type UpdateOptions,
   type UpdateResult,

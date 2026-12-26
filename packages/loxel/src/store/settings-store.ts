@@ -206,7 +206,7 @@ export interface EditorSettings {
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   indentation: { tabSize: 2, insertSpaces: true },
-  // On, as in VS Code.
+  // On, as in VS Code, and what every language server that emits hints has shown until now.
   inlayHints: "on",
   overrides: [],
   formatting: structuredClone(DEFAULT_FORMATTING_SETTINGS),
@@ -678,6 +678,7 @@ export interface SettingsState {
   removeTheme: (themeId: string) => void;
 
   // Layout actions
+  updateLayout: (partial: Partial<LayoutSettings>) => void;
   setZoneDefault: (zone: SidebarZone, value: ZoneDefault | false) => void;
   movePanel: (panelId: SidebarPanelId, targetZone: SidebarZone, insertIndex: number) => void;
 
@@ -744,6 +745,8 @@ export interface SettingsState {
   setLocalNetworkSite: (origin: string, decision: SiteDecision | null) => void;
   /** Set how much background browser pages may cost before they are frozen or unloaded. */
   setBackgroundTabs: (mode: BackgroundTabsMode) => void;
+
+  // Wt config actions
 
   // UI actions
   openSettings: (section?: SettingsSection) => void;
@@ -916,6 +919,8 @@ export const useSettingsStore = create<SettingsState>()(
         }),
 
       // -- Layout --
+
+      updateLayout: (partial) => set((s) => ({ layout: { ...s.layout, ...partial } })),
 
       setZoneDefault: (zone, value) =>
         set((s) => ({
@@ -1417,3 +1422,5 @@ export function buildToolbarEntries(zonePanelOrder: Record<SidebarZone, SidebarP
     rightEntries: zonePanelOrder.right.map((panelId) => ({ panelId })),
   };
 }
+
+export { ZONE_INITIAL_SIZES as ZONE_FALLBACK_SIZES } from "./panel-config";

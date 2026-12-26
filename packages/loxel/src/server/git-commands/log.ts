@@ -9,15 +9,22 @@ import { validateRefName } from "./validation";
 
 export async function getLog(
   cwd: string,
-  options: { limit?: number; all?: boolean; branches?: string[] } = {},
+  options: { limit?: number; all?: boolean; branches?: string[]; since?: string } = {},
 ) {
-  const { limit = 100, all = false, branches = [] } = options;
+  const { limit = 100, all = false, branches = [], since } = options;
 
   for (const branch of branches) {
     validateRefName(branch);
   }
 
   const args: string[] = ["log", `--format=${LOG_FORMAT}`, `-n`, String(limit)];
+
+  if (since) {
+    if (!/^[\d.a-zA-Z-]+$/.test(since)) {
+      throw new Error(`Invalid since format: ${since}`);
+    }
+    args.push(`--since=${since}`);
+  }
 
   args.push("--topo-order");
 

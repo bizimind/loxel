@@ -29,6 +29,7 @@ export const loxelDark: ThemeRegistrationRaw = {
 
     // Strings
     { scope: ["string", "punctuation.definition.string"], settings: { foreground: "#cf7c7c" } },
+    // { scope: ["string", "punctuation.definition.string"], settings: { foreground: "#F68383" } },
     {
       scope: [
         "keyword.operator",
@@ -106,6 +107,12 @@ export const loxelDark: ThemeRegistrationRaw = {
       scope: ["string.quoted.double.html", "meta.embedded.line", "meta.tag"],
       settings: { foreground: "#BCBEC4" },
     },
+
+    // // HTML/JSX attribute values
+    // {
+    //   scope: ["string.quoted.double.html", "meta.embedded.line"],
+    //   settings: { foreground: "#6AAB73" },
+    // },
 
     // Import/export
     {

@@ -6,17 +6,18 @@ import { join } from "node:path";
 
 import type { AgentTerminalPolicy, AgentTerminalsState } from "@/api/agent-terminal-model";
 import { createNoopLogger } from "@/api/log-entry-model";
-import type { InboxOpenMessage, WsMessage } from "@/api/ws-protocol";
+import type { WsMessage } from "@/api/ws-protocol";
 import { InProcessTerminalHost } from "@/terminal-host";
 import { until } from "@/test/until";
 
 import { AgentTerminals } from "./agent-terminals";
+import type { InboxMessage } from "./open-inbox";
 import type { ActiveWindow, RouteContext } from "./routes";
 import { handleRequest } from "./routes";
 import { TerminalManager } from "./terminal-manager";
 
 type StartedTerminal = Parameters<RouteContext["startTerminal"]>[0];
-type QueuedOpen = { message: InboxOpenMessage; worktreePath: string | null | undefined };
+type QueuedOpen = { message: InboxMessage; worktreePath: string | null | undefined };
 
 function git(cwd: string, ...args: string[]): void {
   const result = Bun.spawnSync(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
@@ -48,6 +49,7 @@ describe("POST /api/open terminals and placement", () => {
     policy = "run";
     agentState = { asks: [], alwaysWorktrees: [] };
     ctx = {
+      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: (windowId, msg) => {

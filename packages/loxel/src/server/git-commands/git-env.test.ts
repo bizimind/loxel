@@ -7,7 +7,7 @@ import path, { join } from "node:path";
 import { $ } from "bun";
 
 import { setRepoTrusted } from "../repo-trust";
-import { getWorkingTreeDiff } from "./diff";
+import { getUnstagedDiff, getWorkingTreeDiff } from "./diff";
 import { readOnlyGitEnv, worktreeReadEnv } from "./git-env";
 import { getStatus } from "./status";
 import { commit, createRepo, writeFile } from "./test-utils";
@@ -97,6 +97,8 @@ describe("working-tree reads in an untrusted repository", () => {
       expect(status.unstaged).toEqual([]);
 
       await writeFile(repo.path, "a.txt", "b\n");
+      const unstaged = await getUnstagedDiff(repo.path);
+      expect(unstaged.files.map((f) => f.newPath)).toEqual(["a.txt"]);
       await writeFile(repo.path, "new.txt", "new\n");
       const working = await getWorkingTreeDiff(repo.path, repo.path);
       expect(working.files.map((f) => f.newPath).toSorted()).toEqual(["a.txt", "new.txt"]);
@@ -113,7 +115,7 @@ describe("working-tree reads in an untrusted repository", () => {
       setRepoTrusted(repo.path, true);
       await getStatus(repo.path);
       await writeFile(repo.path, "a.txt", "b\n");
-      await getWorkingTreeDiff(repo.path, repo.path);
+      await getUnstagedDiff(repo.path);
       expect(new Set(await programsRan())).toEqual(new Set(["filter", "textconv"]));
     } finally {
       await cleanup();
@@ -128,8 +130,7 @@ describe("working-tree reads in an untrusted repository", () => {
       await commit(repo.path, "init", { "a.txt": "a\n" });
       await writeFile(repo.path, "a.txt", "b\n");
       expect((await getStatus(repo.path)).unstaged.map((file) => file.path)).toEqual(["a.txt"]);
-      const working = await getWorkingTreeDiff(repo.path, repo.path);
-      expect(working.files.map((f) => f.newPath)).toEqual(["a.txt"]);
+      expect((await getUnstagedDiff(repo.path)).files.map((f) => f.newPath)).toEqual(["a.txt"]);
     } finally {
       if (savedTrace === undefined) delete process.env.GIT_TRACE;
       else process.env.GIT_TRACE = savedTrace;

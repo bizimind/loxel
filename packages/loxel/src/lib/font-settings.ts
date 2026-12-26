@@ -1,5 +1,5 @@
 /**
- * The fonts the user picks in Settings > Appearance. A family is only a name: settings move between
+ * The fonts the user picks in Settings > Fonts. A family is only a name: settings move between
  * machines, so every stack is built here at runtime with the bundled font and a generic family
  * behind the user's choice, which covers a font missing on this machine and glyphs it lacks.
  */

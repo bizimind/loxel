@@ -54,13 +54,13 @@ function useWorktreeMutation<TVariables, TData>(
 const refreshStatus = (qc: QueryClient, { project, wt }: MutationScope) =>
   qc.invalidateQueries({ queryKey: queryKeys.status(project, wt) });
 
-/** Status and every diff: discarding changes what the diffs compare. */
+/** Status and every diff: staging or discarding changes what the diffs compare. */
 function refreshStatusAndDiffs(qc: QueryClient, scope: MutationScope): void {
   void refreshStatus(qc, scope);
   void qc.invalidateQueries({ queryKey: queryKeys.diffAll() });
 }
 
-/** The commit graphs and the status: a cherry-pick or a reset moves HEAD. */
+/** The commit graphs and the status: a new commit or a reset moves HEAD. */
 function refreshCommitsAndStatus(qc: QueryClient, scope: MutationScope): void {
   void qc.invalidateQueries({ queryKey: queryKeys.commitsAll() });
   void refreshStatus(qc, scope);
@@ -70,6 +70,20 @@ function refreshCommitsAndStatus(qc: QueryClient, scope: MutationScope): void {
 function refreshCommitsAndBranches(qc: QueryClient, { project }: MutationScope): void {
   void qc.invalidateQueries({ queryKey: queryKeys.commitsAll() });
   void qc.invalidateQueries({ queryKey: queryKeys.branches(project) });
+}
+
+export function useStageFilesMutation() {
+  return useWorktreeMutation(
+    (wt, files: string[]) => api.stageFiles(wt, files),
+    refreshStatusAndDiffs,
+  );
+}
+
+export function useUnstageFilesMutation() {
+  return useWorktreeMutation(
+    (wt, files: string[]) => api.unstageFiles(wt, files),
+    refreshStatusAndDiffs,
+  );
 }
 
 export function useDiscardChangesMutation() {
@@ -116,6 +130,13 @@ export function useResetMutation() {
   );
 }
 
+export function useCreateCommitMutation() {
+  return useWorktreeMutation(
+    (wt, message: string) => api.createCommit(wt, message),
+    refreshCommitsAndStatus,
+  );
+}
+
 export function useCreateBranchMutation() {
   return useWorktreeMutation(
     (wt, { name, startPoint }: { name: string; startPoint?: string }) =>
@@ -150,5 +171,19 @@ export function useRenameBranchMutation() {
     (wt, { oldName, newName }: { oldName: string; newName: string }) =>
       api.renameBranch(wt, oldName, newName),
     (qc, { project }) => void qc.invalidateQueries({ queryKey: queryKeys.branches(project) }),
+  );
+}
+
+export function useStageHunkMutation() {
+  return useWorktreeMutation(
+    (wt, patch: string) => api.stageHunk(wt, patch),
+    refreshStatusAndDiffs,
+  );
+}
+
+export function useUnstageHunkMutation() {
+  return useWorktreeMutation(
+    (wt, patch: string) => api.unstageHunk(wt, patch),
+    refreshStatusAndDiffs,
   );
 }

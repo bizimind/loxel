@@ -3,8 +3,16 @@ import { useQuery } from "@tanstack/react-query";
 
 import * as api from "@/api/client";
 import type { DiffInfo } from "@/api/diff-model";
-import type { CommitInfo, RefInfo } from "@/api/git-models";
+import type {
+  BranchInfo,
+  CommitInfo,
+  GraphData,
+  RefInfo,
+  StatusInfo,
+  WorktreeStatusInfo,
+} from "@/api/git-models";
 import type { WorktreeRef } from "@/api/worktree-ref";
+import { toAbsoluteDir } from "@/lib/detached-path";
 import { type LoxelQueryKey, queryKeys } from "@/queries/query-keys";
 import { useQueryScope } from "@/queries/use-scope";
 import type { DiffSource } from "@/store/worktree-repository";
@@ -54,6 +62,12 @@ async function fetchDiff(wt: WorktreeRef, source: DiffSource | null): Promise<Di
   if (source.type === "uncommitted" && source.worktree) {
     return api.getDiff(wt, { worktree: source.worktree, base: source.base });
   }
+  if (source.type === "staged") {
+    return api.getDiff(wt, { staged: true });
+  }
+  if (source.type === "unstaged") {
+    return api.getDiff(wt, { staged: false });
+  }
   if (source.type === "commit" && source.commit) {
     return api.getDiff(wt, { commit: source.commit });
   }
@@ -62,6 +76,12 @@ async function fetchDiff(wt: WorktreeRef, source: DiffSource | null): Promise<Di
   }
   return { files: [], baseRef: null };
 }
+
+export type CommitsQueryData = GraphData;
+export type StatusQueryData = StatusInfo;
+export type BranchesQueryData = BranchInfo[];
+export type WorktreeStatusesQueryData = WorktreeStatusInfo[];
+export type DiffQueryData = DiffInfo;
 
 // ---------------------------------------------------------------------------
 // Scoped query factory — injects active project/worktree scope into every query.
@@ -126,6 +146,15 @@ export function useDiffQuery(source: DiffSource | null) {
     queryKey: (pp) => queryKeys.diff(pp, source),
     queryFn: (wt) => fetchDiff(wt, source),
     extraEnabled: source !== null,
+  });
+}
+
+export function useDirContentsQuery(dir: string, enabled: boolean) {
+  return useScopedQuery({
+    queryKey: (pp, wt) => queryKeys.dirContents(pp, toAbsoluteDir(dir, wt?.path ?? null)),
+    queryFn: (wt) => api.getDirContents(wt, dir),
+    extraEnabled: enabled,
+    staleTime: Infinity, // WebSocket bridge handles updates via files_dir_changed
   });
 }
 

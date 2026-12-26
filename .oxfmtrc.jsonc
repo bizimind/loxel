@@ -9,5 +9,6 @@
   "insertFinalNewline": true,
   "experimentalTailwindcss": { "functions": ["cn"] },
   "experimentalSortImports": {},
+  "ignorePatterns": ["bun.lock", "**/*.schema.json", "**/_generated/"],
   "objectWrap": "collapse",
 }

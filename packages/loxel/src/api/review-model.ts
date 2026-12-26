@@ -114,7 +114,10 @@ export const CreateReviewRequestSchema = z.object({
 export type CreateReviewRequest = z.infer<typeof CreateReviewRequestSchema>;
 
 /** PATCH /api/reviews/:id request body */
-export const UpdateReviewRequestSchema = z.object({ name: z.string().min(1) });
+export const UpdateReviewRequestSchema = z.object({
+  name: z.string().min(1).optional(),
+  context: ReviewContextSchema.optional(),
+});
 
 export type UpdateReviewRequest = z.infer<typeof UpdateReviewRequestSchema>;
 

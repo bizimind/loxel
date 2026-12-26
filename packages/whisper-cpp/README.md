@@ -69,6 +69,8 @@ Exported from `src/index.ts`; result and option types are in `src/types.ts`.
 
 ### `WhisperContext.create(modelPath, options?)`
 
+`createContext(modelPath, options?)` is an alias.
+
 | Option     | Type      | Default | Description                   |
 | ---------- | --------- | ------- | ----------------------------- |
 | `useGpu`   | `boolean` | `true`  | Enable Metal GPU acceleration |

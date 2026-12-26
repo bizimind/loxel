@@ -25,7 +25,7 @@ Some global stores are keyed internally by worktree or session rather than using
 
 ### Per-worktree
 
-[worktree-store.ts](../src/store/worktree-store.ts) provides `createWorktreeStore(stateCreator)`, which keeps one vanilla zustand store per worktree, keyed by its `WorktreeRef` in string form (`formatWorktreeRef`, see [Query keys](ARCHITECTURE.md#query-keys)), so the same path on two servers gets two instances. It returns `{ useStore, getStore, getCurrent }`:
+[worktree-store.ts](../src/store/worktree-store.ts) provides `createWorktreeStore(stateCreator)`, which keeps one vanilla zustand store per worktree, keyed by its `WorktreeRef` in string form (`formatWorktreeRef`, see [Query keys](ARCHITECTURE.md#query-keys)), so the same path on two servers gets two instances. It returns `{ useStore, getStore, getCurrent, purge }`:
 
 - `getStore(ref)` takes a `WorktreeRef`, never a bare path; `getStore(null)` is Home's own instance, which holds Home's closed tabs.
 - `useStore(selector)` subscribes to the instance of the active worktree from `useQueryScope` ([use-scope.ts](../src/queries/use-scope.ts)), so a worktree switch re-renders components against the new instance.

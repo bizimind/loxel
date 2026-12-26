@@ -72,6 +72,22 @@ export function formatVersionResult(packageName: string, result: VersionResult):
 }
 
 /**
+ * Print version result in human-readable format.
+ * @deprecated Use createVersionCommand with runAction pattern instead.
+ */
+export function printVersionHuman(packageName: string, result: VersionResult): void {
+  process.stdout.write(formatVersionResult(packageName, result) + "\n");
+}
+
+/**
+ * Print version result as JSON.
+ * @deprecated Use createVersionCommand with runAction pattern instead.
+ */
+export function printVersionJson(result: VersionResult): void {
+  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+}
+
+/**
  * Create a version command for Commander.
  */
 export function createVersionCommand(config: UpdateConfig): Command {

@@ -1,8 +1,15 @@
 import { logger } from "../logger";
-import { runGit } from "./run-git";
+import { gitText, runGit } from "./run-git";
 import { validateCommitHash, validateRefName } from "./validation";
 
 const log = logger.child("git");
+
+export async function createCommit(cwd: string, message: string): Promise<string> {
+  log.debug(`Creating commit (${message.length} char message)`);
+  await runGit(["commit", "-m", message], { cwd });
+  const result = await gitText(["rev-parse", "HEAD"], { cwd });
+  return result.trim();
+}
 
 export async function checkout(cwd: string, ref: string): Promise<void> {
   validateRefName(ref);
@@ -63,4 +70,24 @@ export async function renameBranch(cwd: string, oldName: string, newName: string
   validateRefName(oldName);
   validateRefName(newName);
   await runGit(["branch", "-m", "--end-of-options", oldName, newName], { cwd });
+}
+
+export async function stash(cwd: string, message?: string): Promise<void> {
+  if (message) {
+    await runGit(["stash", "push", "-m", message], { cwd });
+  } else {
+    await runGit(["stash", "push"], { cwd });
+  }
+}
+
+export async function stashApply(cwd: string, index: number): Promise<void> {
+  await runGit(["stash", "apply", `stash@{${index}}`], { cwd });
+}
+
+export async function stashPop(cwd: string, index: number): Promise<void> {
+  await runGit(["stash", "pop", `stash@{${index}}`], { cwd });
+}
+
+export async function stashDrop(cwd: string, index: number): Promise<void> {
+  await runGit(["stash", "drop", `stash@{${index}}`], { cwd });
 }

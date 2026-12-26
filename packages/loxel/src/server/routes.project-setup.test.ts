@@ -75,6 +75,7 @@ describe("project conversion preflight", () => {
     }),
   ): RouteContext {
     return {
+      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,

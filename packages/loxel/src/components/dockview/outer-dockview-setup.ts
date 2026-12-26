@@ -33,7 +33,7 @@ import { setOuterSwapping } from "./PersistedLayout";
 export function setupOuterDockview(api: DockviewApi): void {
   setDockviewApi(api);
 
-  // Derive toolbar entries from the outer layout on first load
+  // Derive toolbar entries from the outer layout on first load from localStorage
   syncSidebarFromLayout(api);
 
   // Lock centerHost group — it should never accept drops or show tabs

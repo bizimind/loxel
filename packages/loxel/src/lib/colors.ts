@@ -32,3 +32,10 @@ export function getBranchColor(branchName: string): string {
   colorCache.set(branchName, color);
   return color;
 }
+
+/**
+ * Get a color for a lane index.
+ */
+export function getLaneColor(laneIndex: number): string {
+  return getColor(laneIndex);
+}

@@ -396,6 +396,12 @@
   --color-ref-local-bg: var(--ref-local-bg);
   --color-ref-remote-bg: var(--ref-remote-bg);
   --color-ref-tag-bg: var(--ref-tag-bg);
+  --color-branch-1: var(--branch-1);
+  --color-branch-2: var(--branch-2);
+  --color-branch-3: var(--branch-3);
+  --color-branch-4: var(--branch-4);
+  --color-branch-5: var(--branch-5);
+  --color-branch-6: var(--branch-6);
   --color-diff-modify-bg: var(--diff-modify-bg);
   --color-diff-modify-gutter: var(--diff-modify-gutter);
   --color-diff-modify-text: var(--diff-modify-text);
@@ -411,10 +417,12 @@
   --color-editor-line-number: var(--editor-line-number);
   --color-editor-line-number-active: var(--editor-line-number-active);
   --color-comment-bg: var(--comment-bg);
+  --color-comment-bg-resolved: var(--comment-bg-resolved);
   --color-comment-marker: var(--comment-marker);
   /* Fill colors for SVG elements */
   --fill-diff-add-gutter: var(--diff-add-gutter);
   --fill-diff-del-gutter: var(--diff-del-gutter);
+  --fill-diff-modify-gutter: var(--diff-modify-gutter);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -469,6 +477,10 @@
 }
 .diff-line-modify {
   background-color: var(--diff-modify-bg);
+}
+.diff-gutter-modify {
+  background-color: var(--diff-modify-gutter);
+  color: var(--diff-modify-text);
 }
 /* Light split diffs tint a modified line by its side, removed red and added green, and so does the
  * gutter connector between the sides (DiffGutter). Dark tints both with the modify color. */

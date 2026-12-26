@@ -1,6 +1,6 @@
 /**
  * Canonical action registry — single source of truth for all app actions.
- * Used by the keybinding system, command palette, and toolbar buttons.
+ * Used by the keybinding system, future command palette, and toolbar buttons.
  */
 
 import { SPLIT_DIRECTIONS } from "@/api/panel-placement-model";
@@ -503,6 +503,10 @@ export function getActionDef(id: ActionId): ActionDef | undefined {
 /** Whether one of the two actions declares that they may hold the same key. */
 export function canShareBinding(a: ActionId, b: ActionId): boolean {
   return getActionDef(a)?.sharesKeyWith === b || getActionDef(b)?.sharesKeyWith === a;
+}
+
+export function getActionsByCategory(category: ActionCategory): ActionDef[] {
+  return ACTIONS.filter((a) => a.category === category);
 }
 
 /** All action IDs as a set, for fast membership checks. */

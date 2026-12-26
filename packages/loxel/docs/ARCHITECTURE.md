@@ -44,7 +44,7 @@ Request bodies are validated on the server: [review-routes.ts](../src/server/rev
 - **Scope.** Worktree- or project-scoped endpoints take `?wt=<worktree path>` or `?project=<path>` (or a `worktreePath` body field); `resolveWorktreeFromReq` / `resolveProjectFromReq` / `resolveProjectFromBody` map that to a `ProjectState` via `findProjectForPath`.
 - **Responses.** Handlers return `json(data)` or `error(message, status)` from [response-helpers.ts](../src/server/response-helpers.ts); `error` keeps only the first line of the message, and the client throws `new Error(body.error)`. Exceptions thrown by a static-table handler become a 500 with the error message. [error-message.ts](../src/server/error-message.ts) `describeError` builds a message from an error's cause chain and the failed command's stderr, for failures from Git and `wt`.
 - **Dependency injection.** `RouteContext` (defined in `routes.ts`) carries the broadcast functions, project and worktree lookups, lifecycle hooks and formatter/schema services that server.ts owns, which lets route tests build a fake context (for example [routes.detached.test.ts](../src/server/routes.detached.test.ts)).
-- **Naming trap.** `POST /api/log` ingests a log entry and `GET /api/logs` returns server log history; the Git log is `GET /api/graph`.
+- **Naming trap.** `GET /api/log` is the Git log, `POST /api/log` ingests a log entry, and `GET /api/logs` returns server log history.
 
 ### Server connections
 

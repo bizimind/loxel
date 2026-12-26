@@ -44,6 +44,7 @@ function themeChromeColors(theme: LoxelTheme): Record<string, string> {
 // type without a rule keeps its TextMate color (see `SEMANTIC_TOKEN_STYLING`).
 const DARK_SEMANTIC_RULES: monaco.editor.ITokenThemeRule[] = [
   { token: "function", foreground: "659488" }, // #659488
+  // { token: "function", foreground: "57A8F5" },
   { token: "member", foreground: "659488" }, // #659488
   { token: "method", foreground: "659488" }, // #659488
   { token: "decorator", foreground: "659488" }, // #659488

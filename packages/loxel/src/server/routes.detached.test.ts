@@ -32,6 +32,7 @@ describe("detached file project destinations", () => {
     const resources = { detachedFilesService: service } as WorktreeResources;
 
     ctx = {
+      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,
@@ -77,7 +78,7 @@ describe("detached file project destinations", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  test("Home's drafts are created, listed, renamed and deleted under the Home key", async () => {
+  test("Home's drafts are created, listed, read, renamed and deleted under the Home key", async () => {
     const created = await post("/api/detached-file-create", {
       wt: "home",
       prefix: "Note",
@@ -89,6 +90,8 @@ describe("detached file project destinations", () => {
 
     const listed = await get(`/api/detached-files?wt=home`);
     expect(((await listed.json()) as { name: string }[]).map((e) => e.name)).toEqual([name]);
+    const read = await get(`/api/detached-file-content?wt=home&name=${name}`);
+    expect(read.status).toBe(200);
 
     const renamed = await post("/api/detached-file-rename", {
       wt: "home",
@@ -98,20 +101,13 @@ describe("detached file project destinations", () => {
     expect(((await renamed.json()) as { path: string }).path).toBe(
       join(root, "home-drafts", "Plan.md"),
     );
-    const deleted = await post("/api/detached-file-delete", {
-      wt: "home",
-      path: join(root, "home-drafts", "Plan.md"),
-    });
+    const deleted = await post("/api/detached-file-delete", { wt: "home", name: "Plan.md" });
     expect(deleted.status).toBe(200);
   });
 
   test("Home's drafts can't move or copy into a project, which they have none of", async () => {
     for (const route of ["/api/detached-file-move", "/api/detached-file-copy-to-project"]) {
-      const res = await post(route, {
-        wt: "home",
-        path: join(root, "home-drafts", "Draft.md"),
-        destPath: "src",
-      });
+      const res = await post(route, { wt: "home", name: "Draft.md", destPath: "src" });
       expect(res.status).toBe(400);
     }
   });

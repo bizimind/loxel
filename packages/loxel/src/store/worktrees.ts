@@ -344,8 +344,9 @@ export interface WorktreeState {
   refreshProjectWorktrees: (project: WorktreeRef) => Promise<void>;
 
   /**
-   * Switch to a worktree, or a regular repo's root checkout. This only changes the window's state:
-   * the server serves every project at once, and `useWsSubscription` follows the active worktree.
+   * Switch to a worktree, or a regular repo's root checkout. Server supports multiple concurrent
+   * projects, so no project switch is needed. All state updates are optimistic (before API calls)
+   * to prevent WS race conditions.
    */
   switchWorktree: (wt: WorktreeRef) => Promise<void>;
 
@@ -580,8 +581,14 @@ export const useWorktreeStore = create<WorktreeState>()(
         },
 
         switchWorktree: async (wt) => {
+          // 1. Set the active worktree OPTIMISTICALLY (before API calls)
           set((s) => activeWorktreeChange(s, wt));
+
+          // 2. Transition worktree state (clears comments)
           transitionWorktreeState();
+
+          // 3. No server API call needed — server supports concurrent projects.
+          // WebSocket subscription is handled by the subscription lifecycle in App.tsx.
         },
 
         showHome: () => {

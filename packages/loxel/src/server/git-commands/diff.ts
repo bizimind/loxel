@@ -52,6 +52,32 @@ export async function resolveMergeBase(
   return result.trim() || null;
 }
 
+export async function getStagedDiff(cwd: string): Promise<DiffInfo> {
+  const baseRef = await resolveCommit(cwd, "HEAD");
+  const result = baseRef
+    ? await gitText(["diff", ...diffProgramArgs(cwd), "--cached", baseRef], {
+        cwd,
+        env: readOnlyGitEnv(cwd),
+      })
+    : await gitText(["diff", ...diffProgramArgs(cwd), "--cached"], {
+        cwd,
+        env: readOnlyGitEnv(cwd),
+      });
+  return { files: parseDiffOutput(result), baseRef };
+}
+
+export async function getUnstagedDiff(cwd: string): Promise<DiffInfo> {
+  const args = [
+    ...SUBMODULE_GITLINK_ONLY,
+    "diff",
+    ...diffProgramArgs(cwd),
+    ...untrustedSubmoduleArgs(cwd),
+  ];
+  const result = await gitText(args, { cwd, env: await worktreeReadEnv(cwd) });
+  // The old side here is the index, which is not a commit and has no SHA to name.
+  return { files: parseDiffOutput(result), baseRef: null };
+}
+
 export async function getCommitDiff(cwd: string, commit: string): Promise<DiffInfo> {
   validateCommitHash(commit);
   const result = await gitText(["diff-tree", "-p", "--root", commit], {

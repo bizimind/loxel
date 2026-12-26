@@ -113,11 +113,15 @@ export class DetachedFilesService {
     return Bun.file(join(this.dir, name)).text();
   }
 
-  /** Write file content with nonce tracking for echo detection. */
-  async writeFileContent(name: string, content: string, nonce: string): Promise<void> {
-    await this.syncService.writeWithNonce(name, nonce, () =>
-      Bun.write(join(this.dir, name), content).then(() => {}),
-    );
+  /** Write file content, optionally with nonce tracking for echo detection. */
+  async writeFileContent(name: string, content: string, nonce?: string): Promise<void> {
+    if (nonce) {
+      await this.syncService.writeWithNonce(name, nonce, () =>
+        Bun.write(join(this.dir, name), content).then(() => {}),
+      );
+    } else {
+      await Bun.write(join(this.dir, name), content);
+    }
   }
 
   async renameFile(oldName: string, newName: string): Promise<void> {

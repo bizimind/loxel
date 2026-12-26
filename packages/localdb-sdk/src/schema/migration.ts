@@ -1,6 +1,11 @@
 import type { ColumnDef } from "../column-types/column-def.ts";
 
-export type MigrationStepKind = "rewrite_table" | "backfill";
+export type MigrationStepKind =
+  | "add_column"
+  | "drop_column"
+  | "rename_column"
+  | "rewrite_table"
+  | "backfill";
 
 export interface MigrationStep {
   kind: MigrationStepKind;

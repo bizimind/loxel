@@ -35,7 +35,7 @@ export function purgeWorktreeStores(worktree: WorktreeRef): void {
  * Creates a worktree store factory that manages per-worktree Zustand store instances.
  *
  * @param stateCreator - Zustand state creator function (same as `create((set, get) => ({...}))`)
- * @returns Hook and imperative accessors
+ * @returns Hook, imperative accessor, and lifecycle methods
  */
 export function createWorktreeStore<T>(stateCreator: StateCreator<T>) {
   /** By `formatWorktreeRef`. */
@@ -102,5 +102,5 @@ export function createWorktreeStore<T>(stateCreator: StateCreator<T>) {
 
   registry.push({ purge });
 
-  return { useStore: usePerWorktreeStore, getStore, getCurrent };
+  return { useStore: usePerWorktreeStore, getStore, getCurrent, purge };
 }

@@ -232,7 +232,7 @@ monaco.json.jsonDefaults.setDiagnosticsOptions({
   schemas: [],
 });
 
-// Trigger initial schema sync after settings hydrate
+// Trigger initial schema sync after settings hydrate from localStorage
 import { initSchemaSync } from "./schema-sync";
 initSchemaSync();
 

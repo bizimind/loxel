@@ -33,10 +33,10 @@ function query(params: Record<string, string>): string {
   return new URLSearchParams({ wt: repo.path, ...params }).toString();
 }
 
-describe("GET /api/graph", () => {
+describe("GET /api/log", () => {
   test("takes the branch list as a JSON array, keeping each name whole", async () => {
-    const [status, { commits }] = await get<{ commits: { message: string }[] }>(
-      `/api/graph?${query({ branches: JSON.stringify(["topic,with,commas"]) })}`,
+    const [status, commits] = await get<{ message: string }[]>(
+      `/api/log?${query({ branches: JSON.stringify(["topic,with,commas"]) })}`,
     );
     expect(status).toBe(200);
     expect(commits.map((c) => c.message)).toEqual(["on the comma branch", "init"]);
@@ -45,21 +45,14 @@ describe("GET /api/graph", () => {
   test.each([JSON.stringify("main"), "main,other", JSON.stringify([1])])(
     "refuses a branch list that is not a JSON array of strings: %s",
     async (branches) => {
-      const [status] = await get(`/api/graph?${query({ branches })}`);
+      const [status] = await get(`/api/log?${query({ branches })}`);
       expect(status).toBe(400);
     },
   );
 
   test("refuses a branch name that starts with a dash", async () => {
-    const [status] = await get(`/api/graph?${query({ branches: JSON.stringify(["-n", "1"]) })}`);
+    const [status] = await get(`/api/log?${query({ branches: JSON.stringify(["-n", "1"]) })}`);
     expect(status).not.toBe(200);
-  });
-});
-
-describe("GET /api/diff", () => {
-  test("refuses a request that names no worktree, commit or range", async () => {
-    const [status] = await get(`/api/diff?${query({})}`);
-    expect(status).toBe(400);
   });
 });
 

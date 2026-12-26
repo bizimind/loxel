@@ -270,6 +270,9 @@
         const res = await fetch(url).catch(() => null);
         return res?.ok ? res.json() : null;
       }
+      async function loadData() {
+        return window.__TREEMAP_DATA__ ?? (await loadJson("/data.json"));
+      }
 
       function renderFatal(message, detail) {
         document.body.innerHTML = "";
@@ -290,13 +293,10 @@
         document.body.append(box);
       }
 
-      const [rawData, configFile] = await Promise.all([
-        loadJson("/data.json"),
-        loadJson("/config.json"),
-      ]);
+      const [rawData, configFile] = await Promise.all([loadData(), loadJson("/config.json")]);
       if (!Array.isArray(rawData) || rawData.length === 0) {
         renderFatal(
-          "The server returned no edge records from /data.json: the plugin found nothing to show.",
+          "Pipe a JSON array of edge records into vite on stdin, or place `data.json` next to index.html.",
           'Each record needs `source` and `target` fields.\nExample: [{"source":"src/a.ts","target":"src/b.ts"}]',
         );
         throw new Error("network-graph: no data available");

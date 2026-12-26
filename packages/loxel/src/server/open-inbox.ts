@@ -12,6 +12,9 @@ import type { InboxOpenMessage } from "@/api/ws-protocol";
 
 import { PersistedList } from "./persisted-list";
 
+/** The requests the inbox holds; see `InboxOpenMessage`. */
+export type InboxMessage = InboxOpenMessage;
+
 /**
  * Enough for a burst of agents' requests over a night away, while a runaway loop cannot grow the
  * inbox, or the panels a window gets on connecting, without bound.
@@ -51,14 +54,14 @@ const InboxMessageSchema = z.discriminatedUnion("type", [
     wtPath: z.string().nullable(),
     data: z.object({ url: z.string(), ...openOptions }),
   }),
-]) satisfies z.ZodType<InboxOpenMessage>;
+]) satisfies z.ZodType<InboxMessage>;
 
 /**
  * Both ways: a field added to the messages must be added here too, or a restart would strip it from
  * the requests read back.
  */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-const schemaMatchesMessages: Same<z.output<typeof InboxMessageSchema>, InboxOpenMessage> = true;
+const schemaMatchesMessages: Same<z.output<typeof InboxMessageSchema>, InboxMessage> = true;
 void schemaMatchesMessages;
 
 const InboxEntrySchema = z.object({
@@ -95,7 +98,7 @@ export class OpenInbox {
    * looking at it, so it waits in its worktree, with a notification, and switches no window there.
    * Returns false, queueing nothing, when the inbox is full.
    */
-  add(message: InboxOpenMessage, worktreePath: string | null | undefined): boolean {
+  add(message: InboxMessage, worktreePath: string | null | undefined): boolean {
     if (!this.hasRoom()) return false;
     const entry: InboxEntry = {
       id: crypto.randomUUID(),
@@ -162,7 +165,7 @@ export class OpenInbox {
   }
 }
 
-function unfocused(message: InboxOpenMessage): InboxOpenMessage {
+function unfocused(message: InboxMessage): InboxMessage {
   switch (message.type) {
     case "open_file":
       return { ...message, data: { ...message.data, focus: false } };
@@ -180,7 +183,7 @@ function unfocused(message: InboxOpenMessage): InboxOpenMessage {
 /** What a request opens, for the notification that says it did. */
 type OpenKind = "terminal" | "file" | "page";
 
-function openKind(message: InboxOpenMessage): OpenKind {
+function openKind(message: InboxMessage): OpenKind {
   switch (message.type) {
     case "open_terminal":
       return "terminal";
@@ -196,7 +199,7 @@ function openKind(message: InboxOpenMessage): OpenKind {
 }
 
 /** A short name for what a request opens: a terminal's title, a file's name, a page's host. */
-function openName(message: InboxOpenMessage): string | null {
+function openName(message: InboxMessage): string | null {
   switch (message.type) {
     case "open_terminal":
       return message.data.title ?? null;

@@ -138,9 +138,10 @@ export class DataLayer {
     const formulaCols = columns.filter(({ def }) => isFormula(def)) as Array<{
       name: string;
       def: FormulaColumnDef;
+      id: number;
     }>;
 
-    for (const { name, def } of columns) {
+    for (const { name, def, id: colId } of columns) {
       if (isFormula(def)) continue;
       const raw = row[name];
       if (raw === null || raw === undefined) continue;
@@ -156,6 +157,8 @@ export class DataLayer {
       } else if (hasInlineOptions(def)) {
         result[name] = this.optionsMgr.resolveIdToOption(raw as number);
       }
+
+      void colId; // colId used in serializeRow; kept for symmetry
     }
 
     for (const { name, def } of formulaCols) {

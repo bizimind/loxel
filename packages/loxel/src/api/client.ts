@@ -10,7 +10,9 @@ import type { EditorConfigResponse } from "./editorconfig-model";
 import type {
   BranchCommits,
   BranchInfo,
+  CommitInfo,
   GraphData,
+  RefInfo,
   StatusInfo,
   WorktreeStatusInfo,
 } from "./git-models";
@@ -46,7 +48,6 @@ import type {
   DiffFileContext,
   PlacedThread,
   Review,
-  UpdateReviewRequest,
 } from "./review-model";
 import type { RunningTerminal } from "./running-terminals-model";
 import { RunningTerminalsSchema } from "./running-terminals-model";
@@ -84,10 +85,11 @@ import type {
 import type { ServerIdentity, WsClientMessage, WsMessage } from "./ws-protocol";
 import { type ConnectionState, reconnectDelay, sentAfterReconnect } from "./ws-reconnect";
 
-/** Append the wt scope param to a URL path. */
-export function withScope(path: string, scope: { wt: string }): string {
+/** Append wt or project scope param to a URL path. */
+export function withScope(path: string, scope: { wt?: string; project?: string }): string {
   const url = new URL(`http://x${path}`);
-  url.searchParams.set("wt", scope.wt);
+  if (scope.wt) url.searchParams.set("wt", scope.wt);
+  if (scope.project) url.searchParams.set("project", scope.project);
   return `${url.pathname}${url.search}`;
 }
 
@@ -128,13 +130,14 @@ export async function putStore(
 }
 
 // GET endpoints
-type LogQueryOptions = { limit?: number; all?: boolean; branches?: string[] };
+type LogQueryOptions = { limit?: number; all?: boolean; branches?: string[]; since?: string };
 
 function buildLogParams(options?: LogQueryOptions): string {
   const params = new URLSearchParams();
   if (options?.limit) params.set("limit", String(options.limit));
   if (options?.all) params.set("all", "true");
   if (options?.branches?.length) params.set("branches", JSON.stringify(options.branches));
+  if (options?.since) params.set("since", options.since);
   const query = params.toString();
   return query ? `?${query}` : "";
 }
@@ -168,6 +171,12 @@ export async function getLogs(options?: {
   return windowFetchJson(`/logs${query ? `?${query}` : ""}`);
 }
 
+export async function getLog(wt: WorktreeRef, options?: LogQueryOptions) {
+  return on(wt).fetchJson<CommitInfo[]>(
+    withScope(`/log${buildLogParams(options)}`, { wt: wt.path }),
+  );
+}
+
 export async function getGraph(wt: WorktreeRef, options?: LogQueryOptions) {
   return on(wt).fetchJson<GraphData>(
     withScope(`/graph${buildLogParams(options)}`, { wt: wt.path }),
@@ -187,10 +196,11 @@ export async function getStatus(wt: WorktreeRef) {
 
 export async function getDiff(
   wt: WorktreeRef,
-  options?: { commit?: string; range?: string; worktree?: string; base?: string },
+  options?: { staged?: boolean; commit?: string; range?: string; worktree?: string; base?: string },
 ) {
   const params = new URLSearchParams();
   params.set("wt", wt.path);
+  if (options?.staged) params.set("staged", "true");
   if (options?.commit) params.set("commit", options.commit);
   if (options?.range) params.set("range", options.range);
   if (options?.worktree) params.set("worktree", options.worktree);
@@ -206,6 +216,10 @@ export async function getBranches(wt: WorktreeRef) {
 
 export async function getRecentBranchNames(wt: WorktreeRef, days: number) {
   return on(wt).fetchJson<string[]>(withScope(`/branches/recent?days=${days}`, { wt: wt.path }));
+}
+
+export async function getRefs(wt: WorktreeRef) {
+  return on(wt).fetchJson<RefInfo[]>(withScope("/refs", { wt: wt.path }));
 }
 
 export async function getFileLines(
@@ -525,6 +539,27 @@ export async function getDiagnostics(wt: WorktreeRef, ref?: string, worktree?: s
 }
 
 // POST endpoints — all accept worktreePath to identify scope
+export async function stageFiles(wt: WorktreeRef, files: string[]) {
+  return on(wt).fetchJson<{ success: boolean }>("/stage", {
+    method: "POST",
+    body: JSON.stringify({ worktreePath: wt.path, files }),
+  });
+}
+
+export async function unstageFiles(wt: WorktreeRef, files: string[]) {
+  return on(wt).fetchJson<{ success: boolean }>("/unstage", {
+    method: "POST",
+    body: JSON.stringify({ worktreePath: wt.path, files }),
+  });
+}
+
+export async function createCommit(wt: WorktreeRef, message: string) {
+  return on(wt).fetchJson<{ commit: string }>("/commit", {
+    method: "POST",
+    body: JSON.stringify({ worktreePath: wt.path, message }),
+  });
+}
+
 export async function checkout(wt: WorktreeRef, ref: string) {
   return on(wt).fetchJson<{ success: boolean }>("/checkout", {
     method: "POST",
@@ -589,6 +624,20 @@ export async function revertToHead(wt: WorktreeRef, files: string[]) {
   });
 }
 
+export async function stageHunk(wt: WorktreeRef, patch: string) {
+  return on(wt).fetchJson<{ success: boolean }>("/stage-hunk", {
+    method: "POST",
+    body: JSON.stringify({ worktreePath: wt.path, patch }),
+  });
+}
+
+export async function unstageHunk(wt: WorktreeRef, patch: string) {
+  return on(wt).fetchJson<{ success: boolean }>("/unstage-hunk", {
+    method: "POST",
+    body: JSON.stringify({ worktreePath: wt.path, patch }),
+  });
+}
+
 // --- Project API ---
 
 export async function getProjects(server: ServerId) {
@@ -626,6 +675,8 @@ export async function browse(server: ServerId, path?: string) {
   const params = path ? `?path=${encodeURIComponent(path)}` : "";
   return connectionOf(server).fetchJson<{ path: string; dirs: BrowseEntry[] }>(`/browse${params}`);
 }
+
+export type { BrowseEntry };
 
 // --- Add Project Wizard API ---
 
@@ -758,8 +809,11 @@ export async function answerBrowserControl(
 
 // --- Worktree API ---
 
-export type { AddPlan as AddWorktreePlan } from "@bizimind/wt/lib";
-export type { InitAction as WorktreeMetadataAction } from "@bizimind/wt/lib";
+export type { AddPlan as AddWorktreePlan, AddResult as AddWorktreeResult } from "@bizimind/wt/lib";
+export type {
+  InitAction as WorktreeMetadataAction,
+  RemoveResult as RemoveWorktreeResult,
+} from "@bizimind/wt/lib";
 
 /** `projectId` is the project's id on `server`. */
 export async function getProjectWorktrees(server: ServerId, projectId: string) {
@@ -965,7 +1019,7 @@ export async function createReview(wt: WorktreeRef, data: CreateReviewRequest) {
   });
 }
 
-export async function updateReview(wt: WorktreeRef, id: string, updates: UpdateReviewRequest) {
+export async function updateReview(wt: WorktreeRef, id: string, updates: { name?: string }) {
   return on(wt).fetchJson<Review>(withScope(`/reviews/${id}`, { wt: wt.path }), {
     method: "PATCH",
     body: JSON.stringify(updates),

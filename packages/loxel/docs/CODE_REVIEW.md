@@ -49,7 +49,7 @@ Request body schemas (`CreateThreadRequestSchema`, `CreateReviewRequestSchema`, 
 | ----------------------------------------- | ----------------------------------------------- |
 | `GET /api/reviews`                        | All reviews in the repo with `threadCount`      |
 | `POST /api/reviews`                       | Create (name trimmed)                           |
-| `PATCH /api/reviews/:id`                  | Rename                                          |
+| `PATCH /api/reviews/:id`                  | Rename and/or replace context                   |
 | `DELETE /api/reviews/:id`                 | Delete; threads and comments cascade            |
 | `POST /api/placed-threads`                | Relocate threads of `reviewIds` against `files` |
 | `POST /api/comments/threads`              | Create thread with first comment                |

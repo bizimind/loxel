@@ -3,7 +3,7 @@ export interface DiffInfo {
   files: FileDiff[];
   /**
    * The old side of the diff, as a fully resolved commit SHA, or null when it
-   * has none (a root commit).
+   * has none (a root commit, or an unstaged diff whose old side is the index).
    *
    * Always resolved by the server, in the repository the diff was computed in.
    * A symbolic ref like `HEAD` cannot be sent to the client, because it means

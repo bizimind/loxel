@@ -135,7 +135,7 @@ export function syncActiveFromStore(api: DockviewApi): void {
  *
  * Called after layout restore on app restart. Scoped snapshots (toolbar entries,
  * sidebar sizes) are in-memory and don't survive restart. The dockview layout IS
- * persisted, on the server, so we derive the correct state from it.
+ * persisted to localStorage, so we derive the correct state from it.
  */
 export function syncSidebarFromLayout(api: DockviewApi): void {
   const leftEntries: ToolsBarEntry[] = [];

@@ -1,5 +1,7 @@
 import type { ContentAnchor } from "@/api/comment-model";
 
+export type AnchorStatus = "exact" | "relocated" | "outdated" | "lost";
+
 export type RelocatedAnchor =
   | { status: "exact" | "relocated" | "outdated"; startLine: number; endLine: number }
   | { status: "lost"; startLine: null; endLine: null };

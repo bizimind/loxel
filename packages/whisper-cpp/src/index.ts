@@ -82,3 +82,10 @@ export class WhisperContext {
     }
   }
 }
+
+/**
+ * Helper to create a context (alias for WhisperContext.create)
+ */
+export function createContext(modelPath: string, options?: ContextOptions): WhisperContext {
+  return WhisperContext.create(modelPath, options);
+}

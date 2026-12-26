@@ -73,17 +73,17 @@ describe("queryKeys", () => {
 });
 
 describe("isWorkingTreeDiffKey", () => {
-  const uncommitted = queryKeys.diff(PROJECT, { type: "uncommitted", worktree: WT.path });
+  const staged = queryKeys.diff(PROJECT, { type: "staged", worktree: WT.path });
 
   test("matches a working-tree diff of the project, of the worktree when given", () => {
-    expect(isWorkingTreeDiffKey(uncommitted, PROJECT)).toBe(true);
-    expect(isWorkingTreeDiffKey(uncommitted, PROJECT, WT)).toBe(true);
-    expect(isWorkingTreeDiffKey(uncommitted, PROJECT, localRef("/repo/.worktrees/b"))).toBe(false);
+    expect(isWorkingTreeDiffKey(staged, PROJECT)).toBe(true);
+    expect(isWorkingTreeDiffKey(staged, PROJECT, WT)).toBe(true);
+    expect(isWorkingTreeDiffKey(staged, PROJECT, localRef("/repo/.worktrees/b"))).toBe(false);
     expect(isWorkingTreeDiffKey(queryKeys.diff(PROJECT, { type: "commit" }), PROJECT)).toBe(false);
   });
 
   test("does not match the same project path on another server", () => {
-    expect(isWorkingTreeDiffKey(uncommitted, worktreeRef(ELSEWHERE, "/repo"))).toBe(false);
+    expect(isWorkingTreeDiffKey(staged, worktreeRef(ELSEWHERE, "/repo"))).toBe(false);
   });
 });
 
@@ -105,7 +105,7 @@ describe("keyServer", () => {
     expect(keyServer(queryKeys.repoTrustList(ELSEWHERE))).toBe(ELSEWHERE);
     expect(keyServer(queryKeys.pathExists(ELSEWHERE, "/a"))).toBe(ELSEWHERE);
     expect(keyServer(queryKeys.fileContent(null, "/drafts/a.md"))).toBeNull();
-    expect(keyServer(queryKeys.diff(null, { type: "uncommitted", worktree: "/x" }))).toBeNull();
+    expect(keyServer(queryKeys.diff(null, { type: "staged", worktree: "/x" }))).toBeNull();
   });
 });
 
