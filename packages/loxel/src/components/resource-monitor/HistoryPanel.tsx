@@ -1,0 +1,66 @@
+import { useMemo, useState } from "react";
+
+import type { HistoryTimeline, HistoryUsageRow } from "@/api/resource-history-model";
+import { rangeUntil } from "@/lib/history-graph";
+import {
+  type TimeRange,
+  useResourceHistory,
+  useResourceHistoryUsage,
+} from "@/queries/use-resource-history";
+
+import { DEFAULT_RANGE, HistoryBar, type RangeMs } from "./HistoryBar";
+import { HistoryGraphs } from "./HistoryGraphs";
+
+interface HistoryView {
+  timeline: HistoryTimeline | undefined;
+  rangeMs: RangeMs;
+  setRangeMs: (ms: RangeMs) => void;
+  range: TimeRange;
+  selection: TimeRange | null;
+  select: (selection: TimeRange | null) => void;
+  /** What ran in the selected time, or in all that is shown. Undefined until it is loaded. */
+  rows: readonly HistoryUsageRow[] | undefined;
+}
+
+/** The time the history shows, and its data. Loads nothing unless `enabled`. */
+export function useHistoryView(enabled: boolean): HistoryView {
+  const [rangeMs, setRangeMs] = useState<RangeMs>(DEFAULT_RANGE);
+  const [selection, select] = useState<TimeRange | null>(null);
+  const { data: timeline, dataUpdatedAt } = useResourceHistory(enabled);
+  // Moves on with each refresh.
+  const range = useMemo(
+    () => rangeUntil(dataUpdatedAt || Date.now(), rangeMs),
+    [dataUpdatedAt, rangeMs],
+  );
+  const { data } = useResourceHistoryUsage(selection ?? range, enabled);
+  return {
+    timeline,
+    rangeMs,
+    setRangeMs: (ms) => {
+      setRangeMs(ms);
+      select(null);
+    },
+    range,
+    selection,
+    select,
+    rows: data?.rows,
+  };
+}
+
+/** The graphs of the history, and the bar that says which time is chosen. */
+export function HistoryPanel({ view }: { view: HistoryView }) {
+  const { timeline, range, rangeMs, setRangeMs, selection, select } = view;
+  return (
+    <>
+      {timeline && (
+        <HistoryGraphs history={timeline} range={range} selection={selection} onSelect={select} />
+      )}
+      <HistoryBar
+        rangeMs={rangeMs}
+        onRange={setRangeMs}
+        selection={selection}
+        onClear={() => select(null)}
+      />
+    </>
+  );
+}

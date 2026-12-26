@@ -1,6 +1,6 @@
 ---
 title: Resource Monitor
-description: See which project, worktree and tab is using your CPU, memory and disk, go straight to it, freeze it for a while, or end what is running away.
+description: See which project, worktree and tab is using your CPU, memory and disk, now or earlier today, go straight to it, freeze it for a while, or end what is running away.
 section: "Agents"
 order: 3
 ---
@@ -35,6 +35,21 @@ When a command starts many copies of itself, they share one row with a count, li
 Type in the filter to find a process by its name or command.
 
 **Show** picks what is listed: terminals, language servers, Git and other tools, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors and diffs are hidden at first, because they have no process of their own.
+
+## See what happened earlier
+
+Was your computer slow an hour ago, or overnight? Switch from **Live** to **History**. The bars at the top become graphs of the last 24 hours, and the table shows what used the most in that time, including terminals and programs that have ended since.
+
+Drag over a part of a graph to see only what ran then. **1 h**, **6 h** and **24 h** change how much the graphs show, and pointing at a graph shows the numbers at that moment.
+
+- Each row has its average over the chosen time, and its **peak**: the most it used at once. A short spike hardly shows in the average, so right-click **CPU** or **Memory** to sort by peak.
+- **Ended** marks what is no longer running. Titles of terminals aren't kept, so an ended one is listed as **Terminal** with the names of its heaviest programs.
+- **Short commands** are those that were over too quickly to be listed. A high number there often means that something ran commands in a loop.
+- Striped parts of a graph weren't recorded, because your computer was asleep or Loxel wasn't running.
+
+To make this possible, Loxel takes a quick measurement every 30 seconds, also while the monitor is closed. The history stays on your computer and is deleted after 24 hours. It has the names of programs, but never their command lines, and nothing about single browser pages. When you remove a worktree, its history goes with it.
+
+You can turn the history off in **Settings > General**, or from the **…** menu beside the graphs. That also deletes what was recorded.
 
 ## Browser pages
 

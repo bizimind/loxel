@@ -5,6 +5,7 @@
  * It counts all the time, so it keeps a few numbers per tool and worktree, only for the last minute,
  * and writes nothing to disk. It never gets a tool's arguments.
  */
+import { HISTORY_SAMPLE_MS } from "@/api/resource-history-model";
 import type { ToolUsage } from "@/api/resource-usage-model";
 
 import { cpuSecondsOf } from "./git-commands/git-exec";
@@ -13,8 +14,11 @@ import { cpuSecondsOf } from "./git-commands/git-exec";
 const SLOT_MS = 5000;
 const SLOTS = 12;
 
-/** CPU times of ended runs are kept for the next sample if the last one is not older than this. */
-const SAMPLED_MS = 15_000;
+/**
+ * Two samples further apart are not compared. The history takes one every `HISTORY_SAMPLE_MS`, and a
+ * busy computer can be late. CPU times of ended runs are kept for the next sample for as long.
+ */
+export const MAX_SAMPLE_GAP_MS = 2.5 * HISTORY_SAMPLE_MS;
 
 interface Tool {
   name: string;
@@ -85,7 +89,7 @@ export class ToolRuns {
       run.cpuSeconds = cpuSeconds;
       // Keeps the tool in `counts` if it ran for longer than they cover.
       this.countsOf(run);
-      if (this.now() - this.sampledAt <= SAMPLED_MS) this.ended.push(run);
+      if (this.now() - this.sampledAt <= MAX_SAMPLE_GAP_MS) this.ended.push(run);
       else this.ended = [];
       resolve();
     };

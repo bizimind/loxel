@@ -36,6 +36,12 @@ import type {
   WorktreeBasePlan,
 } from "./project-model";
 import {
+  type HistoryTimeline,
+  HistoryTimelineSchema,
+  type HistoryUsage,
+  HistoryUsageSchema,
+} from "./resource-history-model";
+import {
   type ProcessIdentity,
   type ResourceUsage,
   ResourceUsageSchema,
@@ -1593,6 +1599,24 @@ export async function setTerminalFrozen(server: ServerId, id: string, isFrozen: 
 export async function getResourceUsage(server: ServerId): Promise<ResourceUsage> {
   return ResourceUsageSchema.parse(
     await connectionOf(server).fetchJson<unknown>("/resource-usage"),
+  );
+}
+
+/** What Loxel and the computer used on `server` over the time the history covers. */
+export async function getResourceHistory(server: ServerId): Promise<HistoryTimeline> {
+  return HistoryTimelineSchema.parse(
+    await connectionOf(server).fetchJson<unknown>("/resource-history"),
+  );
+}
+
+/** What used the most between two times, in ms since the epoch. */
+export async function getResourceHistoryUsage(
+  server: ServerId,
+  from: number,
+  to: number,
+): Promise<HistoryUsage> {
+  return HistoryUsageSchema.parse(
+    await connectionOf(server).fetchJson<unknown>(`/resource-history/usage?from=${from}&to=${to}`),
   );
 }
 

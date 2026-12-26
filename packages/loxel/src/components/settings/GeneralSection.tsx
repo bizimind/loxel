@@ -40,6 +40,8 @@ const DOWNLOAD_PAGE_URL = "https://bizimind.io/download";
 export function GeneralSection() {
   const autoReveal = useSettingsStore((s) => s.autoRevealInExplorer);
   const setAutoReveal = useSettingsStore((s) => s.setAutoRevealInExplorer);
+  const resourceHistory = useSettingsStore((s) => s.resourceHistory);
+  const setResourceHistory = useSettingsStore((s) => s.setResourceHistory);
 
   // The version of the app's own server, which an update replaces.
   const { data: versionData } = useQuery({
@@ -71,6 +73,22 @@ export function GeneralSection() {
             (reveal file in tree when switching editor tabs)
           </span>
           <Switch checked={autoReveal} onCheckedChange={setAutoReveal} className="ml-auto" />
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <h4 className="text-foreground text-xs font-medium">Resource Monitor</h4>
+        <div className="flex items-center gap-2">
+          <span className="text-foreground text-xs">Keep a history</span>
+          <span className="text-muted-foreground text-[10px]">
+            (of CPU and memory for 24 hours, on this computer only; turning it off deletes it)
+          </span>
+          <Switch
+            aria-label="Keep a history of CPU and memory"
+            checked={resourceHistory}
+            onCheckedChange={setResourceHistory}
+            className="ml-auto"
+          />
         </div>
       </div>
     </div>

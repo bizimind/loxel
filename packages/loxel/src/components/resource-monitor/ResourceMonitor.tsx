@@ -1,6 +1,7 @@
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
+import { buildHistoryTree } from "@/lib/resource-history-tree";
 import {
   MAX_GROUP_ROWS,
   type MonitorTab,
@@ -9,7 +10,6 @@ import {
   type Resource,
   type ResourceNode,
   type Sort,
-  type SortColumn,
   buildResourceTree,
   compareNodes,
   filterTree,
@@ -19,18 +19,29 @@ import {
   matchesQuery,
   totalUsage,
 } from "@/lib/resource-tree";
-import { cn } from "@/lib/utils";
 import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
+import { useSettingsStore } from "@/store/settings-store";
 import { useUIStore } from "@/store/ui";
 
 import { GroupFilter } from "./GroupFilter";
+import { HistoryOff } from "./HistoryBar";
+import { HistoryPanel, useHistoryView } from "./HistoryPanel";
 import { type StopKind, setNodeFrozen, showMonitorTab, stopNode } from "./resource-actions";
-import { type ResourceRowData, ResourceTable } from "./ResourceTable";
+import { isSameSort, type ResourceRowData, ResourceTable, type SortKey } from "./ResourceTable";
 import { hasRowMenu, RowMenu, type RowMenuState } from "./RowMenu";
+import { Segments } from "./Segments";
 import { UsageSummary } from "./UsageSummary";
 import { useResourceNames } from "./use-resource-names";
 
 type View = "tree" | "processes";
+type Mode = "live" | "history";
+
+const MODES: readonly { id: Mode; label: string }[] = [
+  { id: "live", label: "Live" },
+  { id: "history", label: "History" },
+];
+/** What the history keeps. */
+const HISTORY_RESOURCES: readonly Resource[] = ["cpu", "memory"];
 
 const VIEWS: readonly { id: View; label: string }[] = [
   { id: "tree", label: "By Worktree" },
@@ -38,17 +49,23 @@ const VIEWS: readonly { id: View; label: string }[] = [
 ];
 
 /** Each view keeps its own order. The flat list is for finding a single heavy process. */
-const INITIAL_SORTS: Record<View, Sort> = {
-  tree: { column: "cpu", descending: true },
-  processes: { column: "cpu", own: true, descending: true },
+const INITIAL_SORTS: Record<Mode, Record<View, Sort>> = {
+  live: {
+    tree: { column: "cpu", descending: true },
+    processes: { column: "cpu", own: true, descending: true },
+  },
+  history: {
+    tree: { column: "cpu", descending: true },
+    processes: { column: "cpu", descending: true },
+  },
 };
 
 /** The order of a view. A column that is hidden cannot sort: the user would not see why. */
-function visibleSort(chosen: Sort, view: View, resources: readonly Resource[]): Sort {
+function visibleSort(chosen: Sort, initial: Sort, resources: readonly Resource[]): Sort {
   const { column } = chosen;
   if (column === "name" || column === "lastActive" || resources.includes(column)) return chosen;
   const [first] = resources;
-  return first ? { ...INITIAL_SORTS[view], column: first } : { column: "name", descending: false };
+  return first ? { ...initial, column: first } : { column: "name", descending: false };
 }
 
 /** The most rows the All Processes list shows. */
@@ -75,14 +92,22 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const tabs = useMonitorTabs(usage);
   const names = useResourceNames();
 
+  const [mode, setMode] = useState<Mode>("live");
+  const isHistory = mode === "history";
+  const isRecorded = useSettingsStore((s) => s.resourceHistory);
+  const history = useHistoryView(isHistory && isRecorded);
   const [view, setView] = useState<View>("tree");
   const [sorts, setSorts] = useState(INITIAL_SORTS);
+  const offered = isHistory ? HISTORY_RESOURCES : RESOURCES;
   const shownColumns = useUIStore((s) => s.resourceMonitorShown);
   const resources = useMemo(
-    () => RESOURCES.filter((id) => isColumnShown(shownColumns, id)),
-    [shownColumns],
+    () => offered.filter((id) => isColumnShown(shownColumns, id)),
+    [offered, shownColumns],
   );
-  const sort = useMemo(() => visibleSort(sorts[view], view, resources), [sorts, view, resources]);
+  const sort = useMemo(
+    () => visibleSort(sorts[mode][view], INITIAL_SORTS[mode][view], resources),
+    [sorts, mode, view, resources],
+  );
   const groups = useUIStore((s) => s.resourceMonitorGroups);
   const hidden = useMemo(
     () => new Set(RESOURCE_GROUPS.map(({ id }) => id).filter((id) => !isGroupShown(groups, id))),
@@ -100,10 +125,10 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const isFixed = isHeld || menu !== null;
   const places = useRef(new Map<string, number>());
 
-  const tree = useMemo(
-    () => (usage ? buildResourceTree(usage, { names, tabs, pages: usage.pages, hidden }) : []),
-    [usage, names, tabs, hidden],
-  );
+  const tree = useMemo(() => {
+    if (isHistory) return buildHistoryTree(history.rows ?? [], { names, tabs, hidden });
+    return usage ? buildResourceTree(usage, { names, tabs, pages: usage.pages, hidden }) : [];
+  }, [isHistory, history.rows, usage, names, tabs, hidden]);
 
   const loxel = useMemo(() => usage && totalUsage(usage), [usage]);
 
@@ -134,15 +159,27 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
         }));
     }
     const visible: ResourceRowData[] = [];
-    const visit = (nodes: readonly ResourceNode[], depth: number, limit?: number) => {
-      for (const node of inOrder(nodes).slice(0, limit)) {
+    const visit = (
+      nodes: readonly ResourceNode[],
+      depth: number,
+      parent?: ResourceNode,
+      limit?: number,
+    ) => {
+      for (const listed of inOrder(nodes).slice(0, limit)) {
+        // That a terminal has ended is said once, not again for each program in it.
+        const node = parent?.hasEnded ? { ...listed, hasEnded: false } : listed;
         // A filter opens the rows above its matches.
         const startsOpen =
           OPEN_KINDS.has(node.kind) || (query !== "" && !matchesQuery(node, query));
         const isOpen = startsOpen !== toggled.has(node.id);
         visible.push({ node, depth, isOpen: node.children.length > 0 ? isOpen : null });
         if (isOpen)
-          visit(node.children, depth + 1, node.kind === "group" ? MAX_GROUP_ROWS : undefined);
+          visit(
+            node.children,
+            depth + 1,
+            listed,
+            node.kind === "group" ? MAX_GROUP_ROWS : undefined,
+          );
       }
     };
     visit(query === "" ? tree : filterTree(tree, query), 0);
@@ -174,18 +211,23 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   }, []);
 
   const sortBy = useCallback(
-    (column: SortColumn, own: boolean) => {
+    ({ column, own, peak }: SortKey) => {
       setIsHeld(false);
-      const isSame = sort.column === column && Boolean(sort.own) === own;
+      const isSame = isSameSort(sort, { column, own, peak });
       const descending = isSame ? !sort.descending : column !== "name";
-      setSorts((all) => ({ ...all, [view]: { column, own, descending } }));
+      setSorts((all) => ({
+        ...all,
+        [mode]: { ...all[mode], [view]: { column, own, peak, descending } },
+      }));
     },
-    [view, sort],
+    [mode, view, sort],
   );
 
   const openMenu = useCallback((e: MouseEvent, node: ResourceNode) => {
     e.preventDefault();
-    if (!hasRowMenu(node)) return;
+    // The history only leads to a tab. What still runs is acted on in the live monitor.
+    const { tab } = node;
+    if (!hasRowMenu(node) || (node.peak !== undefined && !tab)) return;
     setMenu({ node, x: e.clientX, y: e.clientY, dialog: e.currentTarget.closest("dialog") });
   }, []);
 
@@ -209,6 +251,8 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     [showFailure],
   );
 
+  const isReady = isHistory ? history.rows !== undefined : usage !== undefined;
+
   const setFrozen = useCallback(
     (node: ResourceNode, isFrozen: boolean) => {
       setFailure(null);
@@ -221,31 +265,17 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   return (
     <>
-      {usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
-      <div className="border-border flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-5 py-2.5 text-xs">
-        <div role="group" aria-label="View" className="bg-foreground/6 flex rounded-md p-0.5">
-          {VIEWS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={view === id}
-              onClick={() => setView(id)}
-              className={cn(
-                "rounded px-2.5 py-1 transition-colors",
-                view === id
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      {isHistory
+        ? isRecorded && <HistoryPanel view={history} />
+        : usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
+      <div className="border-border flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-2.5 text-xs">
+        <Segments label="Time" options={MODES} value={mode} onChange={setMode} />
+        <Segments label="View" options={VIEWS} value={view} onChange={setView} />
         <Input
           type="search"
           autoFocus
           aria-label="Filter"
-          placeholder="Filter by name or command"
+          placeholder={isHistory ? "Filter by name" : "Filter by name or command"}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           className="h-7 w-56 px-2 text-xs"
@@ -257,14 +287,22 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           {failure ?? "Could not read what the processes use. Trying again…"}
         </p>
       )}
-      {usage && rows.length === 0 ? (
+      {isHistory && !isRecorded ? (
+        <HistoryOff />
+      ) : isReady && rows.length === 0 ? (
         <p className="text-muted-foreground p-5 text-xs">
-          {query === "" ? "Everything is filtered out." : `Nothing matches “${filter.trim()}”.`}
+          {query !== ""
+            ? `Nothing matches “${filter.trim()}”.`
+            : isHistory && history.rows?.length === 0
+              ? "Nothing was recorded in this time."
+              : "Everything is filtered out."}
         </p>
-      ) : usage ? (
+      ) : isReady ? (
         <ResourceTable
           rows={rows}
           resources={resources}
+          isHistory={isHistory}
+          offered={offered}
           sort={sort}
           highlighted={highlighted}
           onSort={sortBy}

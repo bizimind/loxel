@@ -1,0 +1,229 @@
+/** The SQLite file of the Resource Monitor's history. See docs/RESOURCE_MONITOR.md#history. */
+import { Database } from "bun:sqlite";
+import { mkdirSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
+
+import { z } from "zod";
+
+import {
+  HISTORY_KEPT_MS,
+  HISTORY_SLOT_MS,
+  type HistoryEntity,
+  HistoryEntitySchema,
+  type HistoryPoint,
+  type HistoryUsageRow,
+} from "@/api/resource-history-model";
+
+import { entityKey, type HistorySample } from "./history-sample";
+
+/** A larger file loses its oldest slots early. A day of 100 busy terminals takes a fraction of it. */
+const MAX_BYTES = 100 * 1024 ** 2;
+/** The part of the slots that is then deleted. */
+const DROPPED_SHARE = 0.25;
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS points (
+    at INTEGER PRIMARY KEY,
+    duration_ms REAL NOT NULL,
+    machine_cpu REAL,
+    loxel_cpu REAL NOT NULL,
+    machine_memory REAL,
+    loxel_memory REAL NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS entities (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL UNIQUE,
+    worktree_path TEXT
+  );
+  -- cpu and memory are multiplied by the ms they lasted, so that slots can be added up.
+  CREATE TABLE IF NOT EXISTS uses (
+    slot INTEGER NOT NULL,
+    entity INTEGER NOT NULL,
+    cpu REAL NOT NULL,
+    cpu_peak REAL NOT NULL,
+    memory REAL NOT NULL,
+    memory_peak REAL NOT NULL,
+    PRIMARY KEY (slot, entity)
+  ) WITHOUT ROWID;
+`;
+
+const PointRowSchema = z.object({
+  at: z.number(),
+  duration_ms: z.number(),
+  machine_cpu: z.number().nullable(),
+  loxel_cpu: z.number(),
+  machine_memory: z.number().nullable(),
+  loxel_memory: z.number(),
+});
+
+const UseRowSchema = z.object({
+  key: z.string(),
+  cpu: z.number(),
+  cpu_peak: z.number(),
+  memory: z.number(),
+  memory_peak: z.number(),
+});
+
+const DurationSchema = z.object({ ms: z.number().nullable() });
+const NumberRowSchema = z.object({ value: z.number().nullable() });
+const PathRowSchema = z.object({ worktree_path: z.string() });
+
+const slotOf = (at: number) => Math.floor(at / HISTORY_SLOT_MS);
+
+/** The reverse of `entityKey`. */
+function parseEntityKey(key: string): HistoryEntity {
+  const parts: unknown = JSON.parse(key);
+  const [kind, worktreePath, name, program] = Array.isArray(parts) ? parts : [];
+  return HistoryEntitySchema.parse({ kind, worktreePath, name, program });
+}
+
+export function deleteHistoryFile(path: string): void {
+  for (const file of [path, `${path}-wal`, `${path}-shm`]) rmSync(file, { force: true });
+}
+
+export class HistoryDb {
+  private readonly db: Database;
+  private readonly ids = new Map<string, number>();
+  /** The slot of the last write. Old data is deleted when a new one starts. */
+  private latestSlot: number | null = null;
+
+  constructor(path: string) {
+    mkdirSync(dirname(path), { recursive: true });
+    this.db = new Database(path);
+    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    // A power loss may cost the last samples. A crash of Loxel loses nothing.
+    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db.exec(SCHEMA);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  write({ point, uses }: HistorySample): void {
+    const slot = slotOf(point.at);
+    this.db.transaction(() => {
+      if (slot !== this.latestSlot) this.deleteOld(point.at);
+      this.latestSlot = slot;
+      this.db
+        .query("INSERT OR REPLACE INTO points VALUES (?, ?, ?, ?, ?, ?)")
+        .run(
+          point.at,
+          point.durationMs,
+          point.machineCpu,
+          point.loxelCpu,
+          point.machineMemory,
+          point.loxelMemory,
+        );
+      const upsert = this.db.query(
+        `INSERT INTO uses VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT DO UPDATE SET
+           cpu = cpu + excluded.cpu,
+           cpu_peak = max(cpu_peak, excluded.cpu_peak),
+           memory = memory + excluded.memory,
+           memory_peak = max(memory_peak, excluded.memory_peak)`,
+      );
+      for (const { entity, cpu, memory } of uses) {
+        const { durationMs } = point;
+        upsert.run(slot, this.idOf(entity), cpu * durationMs, cpu, memory * durationMs, memory);
+      }
+    })();
+  }
+
+  points(since: number): HistoryPoint[] {
+    const rows = this.db.query("SELECT * FROM points WHERE at > ? ORDER BY at").all(since);
+    return rows.map((row) => {
+      const point = PointRowSchema.parse(row);
+      return {
+        at: point.at,
+        durationMs: point.duration_ms,
+        machineCpu: point.machine_cpu,
+        loxelCpu: point.loxel_cpu,
+        machineMemory: point.machine_memory,
+        loxelMemory: point.loxel_memory,
+      };
+    });
+  }
+
+  /** The use of everything in the slots from `from` up to `to`, averaged over the recorded time. */
+  uses(from: number, to: number): Omit<HistoryUsageRow, "isRunning">[] {
+    const [first, end] = [slotOf(from), Math.ceil(to / HISTORY_SLOT_MS)];
+    const { ms } = DurationSchema.parse(
+      this.db
+        .query("SELECT sum(duration_ms) AS ms FROM points WHERE at >= ? AND at < ?")
+        .get(first * HISTORY_SLOT_MS, end * HISTORY_SLOT_MS),
+    );
+    if (!ms) return [];
+    const rows = this.db
+      .query(
+        `SELECT key, sum(cpu) AS cpu, max(cpu_peak) AS cpu_peak,
+           sum(memory) AS memory, max(memory_peak) AS memory_peak
+         FROM uses JOIN entities ON entities.id = uses.entity
+         WHERE slot >= ? AND slot < ? GROUP BY entity`,
+      )
+      .all(first, end);
+    return rows.map((row) => {
+      const use = UseRowSchema.parse(row);
+      return {
+        ...parseEntityKey(use.key),
+        cpu: use.cpu / ms,
+        cpuPeak: use.cpu_peak,
+        memory: use.memory / ms,
+        memoryPeak: use.memory_peak,
+      };
+    });
+  }
+
+  worktreePaths(): string[] {
+    return this.db
+      .query("SELECT DISTINCT worktree_path FROM entities WHERE worktree_path IS NOT NULL")
+      .all()
+      .map((row) => PathRowSchema.parse(row).worktree_path);
+  }
+
+  deleteWorktree(path: string): void {
+    this.db.transaction(() => {
+      this.db
+        .query("DELETE FROM uses WHERE entity IN (SELECT id FROM entities WHERE worktree_path = ?)")
+        .run(path);
+      this.db.query("DELETE FROM entities WHERE worktree_path = ?").run(path);
+    })();
+    this.ids.clear();
+  }
+
+  private idOf(entity: HistoryEntity): number {
+    const key = entityKey(entity);
+    const known = this.ids.get(key);
+    if (known !== undefined) return known;
+    this.db
+      .query("INSERT OR IGNORE INTO entities (key, worktree_path) VALUES (?, ?)")
+      .run(key, entity.worktreePath);
+    const id = this.numberOf("SELECT id AS value FROM entities WHERE key = ?", key) ?? 0;
+    this.ids.set(key, id);
+    return id;
+  }
+
+  private numberOf(sql: string, ...params: string[]): number | null {
+    return NumberRowSchema.parse(this.db.query(sql).get(...params)).value;
+  }
+
+  private deleteOld(now: number): void {
+    this.deleteBefore(slotOf(now - HISTORY_KEPT_MS));
+    const usedPages =
+      (this.numberOf("SELECT page_count AS value FROM pragma_page_count") ?? 0) -
+      (this.numberOf("SELECT freelist_count AS value FROM pragma_freelist_count") ?? 0);
+    const pageSize = this.numberOf("SELECT page_size AS value FROM pragma_page_size") ?? 0;
+    if (usedPages * pageSize <= MAX_BYTES) return;
+    const oldest = this.numberOf("SELECT min(slot) AS value FROM uses");
+    if (oldest === null) return;
+    this.deleteBefore(oldest + Math.ceil((slotOf(now) - oldest) * DROPPED_SHARE));
+  }
+
+  private deleteBefore(slot: number): void {
+    this.db.query("DELETE FROM points WHERE at < ?").run(slot * HISTORY_SLOT_MS);
+    this.db.query("DELETE FROM uses WHERE slot < ?").run(slot);
+    this.db.exec("DELETE FROM entities WHERE id NOT IN (SELECT entity FROM uses)");
+    this.ids.clear();
+  }
+}
