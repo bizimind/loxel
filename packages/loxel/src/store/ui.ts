@@ -77,8 +77,9 @@ function choicesFromHidden(hidden: readonly ResourceGroup[]): GroupChoices {
     if (isShown === hiddenThen.includes(id)) chosen[id] = isShown;
   }
   // The user picked Only Terminals.
-  if (hidden.includes("loxel") && hidden.includes("languageServers")) {
-    chosen.browserPages ??= false;
+  const others = ["languageServers", "detached", "loxel", ...hiddenThen] as const;
+  if (!hidden.includes("terminals") && others.every((id) => hidden.includes(id))) {
+    chosen.browserPages = false;
   }
   return chosen;
 }

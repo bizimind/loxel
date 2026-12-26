@@ -40,7 +40,7 @@ Each browser tab with a loaded page is listed under its worktree, in every windo
 
 Pages sometimes share a process, for example when they embed the same site. Its use can't be told apart by page, so it has a row of its own, such as **Shared by 2 pages**, and **Linked to** shows which pages they are. A page with nothing of its own shows a dash. When the pages are in different worktrees, you find the row under **Shared browser processes**.
 
-Incognito tabs are listed as **Incognito**, without their title or address.
+Incognito tabs are listed as **Incognito**, without their title or address, and **Linked to** leaves them out.
 
 ## Go to it, freeze it, or stop it
 

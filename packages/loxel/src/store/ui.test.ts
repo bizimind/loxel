@@ -15,6 +15,11 @@ test("the Resource Monitor's hidden groups of older versions keep what the user 
     editors: true,
     detached: false,
   });
+  const some = ["editors", "browserPages", "diffs", "languageServers", "loxel"];
+  expect(groupsFrom({ resourceMonitorHidden: some })).toEqual({
+    languageServers: false,
+    loxel: false,
+  });
   // Only Terminals.
   const others = ["languageServers", "editors", "browserPages", "diffs", "detached", "loxel"];
   expect(groupsFrom({ resourceMonitorHidden: others })).toEqual({
