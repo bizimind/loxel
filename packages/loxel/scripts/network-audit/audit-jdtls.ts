@@ -21,7 +21,6 @@
  * up from a daemon, which proves the logger reaches daemons and that the options do the blocking.
  */
 
-import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -531,9 +530,6 @@ public class App implements Shape, Runnable {
 `,
 };
 
-const dekFile = path.join(work, "dek");
-writeFileSync(dekFile, randomBytes(32).toString("base64"));
-
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const server = Bun.spawn([serverPath], {
   stdout: "ignore",
@@ -545,7 +541,6 @@ const server = Bun.spawn([serverPath], {
     // The server finds the audited JDK among the install locations of a home of its own.
     HOME: auditHome,
     JAVA_HOME: "",
-    LOXEL_DEK_FILE: dekFile,
     LOXEL_SERVE_PORT: String(port),
     LOXEL_STATE_DIR: path.join(work, "state"),
     ...(values.trusted

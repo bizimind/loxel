@@ -2,8 +2,8 @@
  * Several windows show one terminal at once: a real server, with one socket per window. Each gets
  * the output, the one its user last typed in (or resized, or attached alone) sets the PTY's size
  * and has its input written, one that opens it meanwhile joins without resizing it, and one
- * leaving, or closing its panel, leaves the shell running for the others. `LOXEL_DEV=1` keeps the server off the keychain, and a temporary state directory and
- * port keep it and its terminal host apart from any real one.
+ * leaving, or closing its panel, leaves the shell running for the others. A temporary
+ * state directory and port keep the server and its terminal host apart from any real one.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";

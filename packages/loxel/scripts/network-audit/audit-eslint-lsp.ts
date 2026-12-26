@@ -11,7 +11,6 @@
  * `--control` adds a project config that connects out. It is the positive control and must fail.
  */
 
-import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -118,8 +117,6 @@ for (const file of [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile"
   writeFileSync(path.join(home, file), `export PATH='${bin}':/usr/bin:/bin\n`);
 }
 
-const dekFile = path.join(work, "dek");
-writeFileSync(dekFile, randomBytes(32).toString("base64"));
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const base = `http://127.0.0.1:${port}`;
 const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
@@ -129,7 +126,6 @@ const server = Bun.spawn([process.execPath, "src/server/index.ts"], {
   env: {
     ...process.env,
     HOME: home,
-    LOXEL_DEK_FILE: dekFile,
     LOXEL_SERVE_PORT: String(port),
     LOXEL_STATE_DIR: path.join(work, "state"),
   },

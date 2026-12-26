@@ -53,7 +53,6 @@ for (const name of ["LOXEL_DEV", "LOXEL_DEMO", "LOXEL_STATIC_DIR", "LOXEL_PARENT
 }
 
 console.log(`[smoke] starting ${serverBinary} on ${baseUrl}, state in ${stateDir}`);
-// No stdin: the server finds no data encryption key, as on a machine without a keychain.
 const server = Bun.spawn([serverBinary], { env, stdio: ["ignore", "inherit", "inherit"] });
 
 try {

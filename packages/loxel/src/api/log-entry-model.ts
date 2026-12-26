@@ -31,8 +31,6 @@ export const LOG_CATEGORIES = [
   "search",
   "format",
   "launch-services",
-  "keychain",
-  "secret-store",
   "perf",
 ] as const;
 

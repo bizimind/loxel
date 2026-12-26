@@ -1,8 +1,8 @@
 /**
  * The open inbox and the notifications across restarts of a real server process, and an agent's
  * terminal waiting for a window to ask in: what `server.ts` wires up around open-inbox.ts,
- * notification-store.ts and agent-terminals.ts. `LOXEL_DEV=1` keeps the server off the
- * keychain, and a temporary state directory off the user's projects.
+ * notification-store.ts and agent-terminals.ts. A temporary state directory keeps the
+ * server off the user's projects.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";

@@ -37,7 +37,6 @@ import {
   setServerStartedByHand,
   whenServerListening,
 } from "./app-server";
-import { getDek, initDek } from "./dek";
 import {
   DEMO_INSTANCE,
   DEMO_WINDOW_SIZE,
@@ -211,9 +210,12 @@ async function isServerRunning(): Promise<boolean> {
   return (await probeServer()) !== null;
 }
 
-/** Stdin for the key, stdout, stderr, and the app's channel to the server (`PARENT_CHANNEL_FD`). */
+/**
+ * No stdin, which the server's children would inherit; stdout, stderr, and the app's channel to the
+ * server (`PARENT_CHANNEL_FD`).
+ */
 function serverStdio(): StdioOptions {
-  return ["pipe", "pipe", "pipe", "pipe"];
+  return ["ignore", "pipe", "pipe", "pipe"];
 }
 
 /** Start the server; resolves once it says it is listening (see `followServerChannel`). */
@@ -239,9 +241,9 @@ function startServer(): Promise<void> {
           env: { ...env, LOXEL_STATIC_DIR: path.join(process.resourcesPath, "renderer") },
           stdio: serverStdio(),
         });
-  const { stdin, stdout, stderr } = child;
+  const { stdout, stderr } = child;
   const channel = child.stdio[PARENT_CHANNEL_FD];
-  if (!stdin || !stdout || !stderr || !(channel instanceof Duplex)) {
+  if (!stdout || !stderr || !(channel instanceof Duplex)) {
     child.kill();
     throw new Error("The server was started without its pipes");
   }
@@ -264,13 +266,6 @@ function startServer(): Promise<void> {
   child.on("error", (err) => {
     console.error("[electron] Could not start the server:", err);
   });
-
-  // The demo server uses a fixed key (it holds no real secrets), so no keychain prompt.
-  const dekBase64 = IS_DEMO ? null : getDek();
-  stdin.on("error", () => {});
-  // Closing stdin without a key tells the server that secret storage is unavailable.
-  if (dekBase64) stdin.write(dekBase64 + "\n");
-  stdin.end();
 
   stdout.on("data", (data: Buffer) => {
     process.stdout.write(data);
@@ -1129,8 +1124,6 @@ app.whenReady().then(async () => {
   });
   try {
     if (await offerMoveToApplications()) return;
-    // Every server spawn reads the key synchronously, so load it before the first one.
-    if (!IS_DEMO) await initDek();
     await startAppServer();
 
     // After `ready`: with a prompt reason, configureWebAuthn writes to Chromium's
