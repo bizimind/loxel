@@ -2,7 +2,7 @@ import {
   ArrowRightIcon,
   CopyIcon,
   type LucideIcon,
-  PauseIcon,
+  OctagonPauseIcon,
   PlayIcon,
   RotateCwIcon,
   XIcon,
@@ -68,7 +68,7 @@ export function RowMenu({
       )}
       {node.terminalId !== undefined && (
         <ContextMenuItem onClick={() => onSetFrozen(node, !node.isFrozen)}>
-          {node.isFrozen ? <PlayIcon /> : <PauseIcon />}
+          {node.isFrozen ? <PlayIcon /> : <OctagonPauseIcon />}
           {node.isFrozen ? "Resume" : "Freeze"}
         </ContextMenuItem>
       )}
