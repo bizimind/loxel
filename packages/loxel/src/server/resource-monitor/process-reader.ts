@@ -14,8 +14,11 @@ const MAX_COMMAND_LENGTH = 10_000;
 export function limitCommand(command: string): string {
   return command.length > MAX_COMMAND_LENGTH ? `${command.slice(0, MAX_COMMAND_LENGTH)}…` : command;
 }
-/** The unit of CPU times in `/proc` (`USER_HZ`). It is 100 on x64 and arm64. */
-const LINUX_TICKS_PER_SECOND = 100;
+/** The flag in `ps` for a process that does not collect its children (`P_NOCLDWAIT`). */
+const MACOS_DISCARDS_CHILDREN = 0x4000_0000;
+
+/** The name of a process that emptied its own command line. */
+const NO_NAME = "(no name)";
 
 export interface ListedProcess {
   pid: number;
@@ -27,22 +30,18 @@ export interface ListedProcess {
   residentBytes: number;
   /** Stopped by a signal: frozen, or suspended with Ctrl+Z. */
   stopped: boolean;
+  /** Has ended, but its parent has not collected it yet. */
+  zombie: boolean;
   name: string;
-}
-
-/** Data a process moved from and to the disk since it started. Reads from the cache do not count. */
-export interface DiskBytes {
-  read: number;
-  written: number;
 }
 
 export interface ProcessDetails {
   command: string;
-  /** CPU time used since it started. */
-  cpuSeconds: number;
   memoryBytes: number;
-  /** Null if it cannot be read, such as for another user's process. */
-  disk: DiskBytes | null;
+  /** Only on macOS, where `ps` can read the CPU time of another user's process and Loxel cannot. */
+  psCpuSeconds?: number;
+  /** It ignores the end of its children. macOS then counts their CPU time twice. */
+  discardsChildren: boolean;
 }
 
 /** The terminal a process was started in, from its environment variables. */
@@ -60,14 +59,13 @@ async function ps(args: readonly string[]): Promise<string> {
 
 export function parseProcessList(stdout: string): ListedProcess[] {
   return stdout.split("\n").flatMap((line) => {
-    // The command comes last because it can contain spaces. `lstart` is always five words.
+    // The command comes last because it can contain spaces. A program can also make it empty. `lstart` is always five words.
     const match =
-      /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(\S.*)$/.exec(
+      /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)(?:\s+(\S.*))?\s*$/.exec(
         line,
       );
     if (!match) return [];
     const [, pid, parent, state = "", tty = "", kilobytes, lstart = "", command = ""] = match;
-    if (state.startsWith("Z")) return [];
     return [
       {
         pid: Number(pid),
@@ -76,8 +74,10 @@ export function parseProcessList(stdout: string): ListedProcess[] {
         tty: /^\?+$|^-$/.test(tty) ? null : tty,
         residentBytes: Number(kilobytes) * 1024,
         stopped: isStoppedState(state),
+        // Linux shows a process as `Zl` if only its first thread has ended. It is still running.
+        zombie: state.startsWith("Z") && !state.includes("l"),
         // macOS prints a path. The name of a login shell starts with a dash.
-        name: (command.trim().split("/").pop() ?? command).replace(/^-/, ""),
+        name: (command.trim().split("/").pop() ?? command).replace(/^-/, "") || NO_NAME,
       },
     ];
   });
@@ -105,20 +105,20 @@ async function readMacDetails(
   processes: readonly ListedProcess[],
 ): Promise<Map<number, ProcessDetails>> {
   const pids = processes.map(({ pid }) => pid).join(",");
-  const stdout = await ps(["-ww", "-o", "pid=,time=,command=", "-p", pids]);
-  const resident = new Map(processes.map(({ pid, residentBytes }) => [pid, residentBytes]));
+  const stdout = await ps(["-ww", "-o", "pid=,time=,flags=,command=", "-p", pids]);
+  const listed = new Map(processes.map((process) => [process.pid, process]));
   const details = new Map<number, ProcessDetails>();
   for (const line of stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\S+)\s+(\S.*)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\S+)\s+([0-9a-f]+)(?:\s+(\S.*))?\s*$/.exec(line);
     if (!match) continue;
-    const [, number, time = "", command = ""] = match;
+    const [, number, time = "", flags = "", command = ""] = match;
     const pid = Number(number);
-    const usage = readMacUsage(pid);
     details.set(pid, {
-      command: limitCommand(command),
-      cpuSeconds: parseCpuTime(time),
-      memoryBytes: usage?.footprintBytes ?? resident.get(pid) ?? 0,
-      disk: usage && { read: usage.diskReadBytes, written: usage.diskWrittenBytes },
+      // For a process without a name, `ps` prints part of its environment, which can hold secrets.
+      command: listed.get(pid)?.name === NO_NAME ? "" : limitCommand(command),
+      memoryBytes: readMacUsage(pid)?.footprintBytes ?? listed.get(pid)?.residentBytes ?? 0,
+      psCpuSeconds: parseCpuTime(time),
+      discardsChildren: (Number.parseInt(flags, 16) & MACOS_DISCARDS_CHILDREN) !== 0,
     });
   }
   return details;
@@ -130,17 +130,15 @@ async function readLinuxDetails(
   const read = await Promise.all(
     processes.map(async ({ pid, name, residentBytes }) => {
       try {
-        const [stat, status, cmdline, io] = await Promise.all([
-          ...["stat", "status", "cmdline"].map((file) => readFile(`/proc/${pid}/${file}`, "utf8")),
-          // Some processes of the same user do not allow this one.
-          readFile(`/proc/${pid}/io`, "utf8").catch(() => ""),
+        const [status, cmdline] = await Promise.all([
+          readFile(`/proc/${pid}/status`, "utf8"),
+          readFile(`/proc/${pid}/cmdline`, "utf8"),
         ]);
-        const command = cmdline?.replaceAll("\0", " ").trim();
+        const command = cmdline.replaceAll("\0", " ").trim();
         const details: ProcessDetails = {
           command: limitCommand(command || name),
-          cpuSeconds: parseLinuxCpuSeconds(stat ?? ""),
-          memoryBytes: parseLinuxMemory(status ?? "") ?? residentBytes,
-          disk: parseLinuxDisk(io ?? ""),
+          memoryBytes: parseLinuxMemory(status) ?? residentBytes,
+          discardsChildren: false,
         };
         return [[pid, details] as const];
       } catch {
@@ -150,12 +148,6 @@ async function readLinuxDetails(
     }),
   );
   return new Map(read.flat());
-}
-
-/** Parses `/proc/<pid>/stat`. The name in the second field can contain spaces and brackets. */
-export function parseLinuxCpuSeconds(stat: string): number {
-  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  return (Number(fields[11]) + Number(fields[12])) / LINUX_TICKS_PER_SECOND;
 }
 
 /**
@@ -169,14 +161,6 @@ export function parseLinuxMemory(status: string): number | null {
   };
   const allocated = kilobytes("RssAnon");
   return allocated === null ? null : (allocated + (kilobytes("VmSwap") ?? 0)) * 1024;
-}
-
-/** Parses `/proc/<pid>/io`. Its `rchar` and `wchar` also count pipes and the cache. */
-export function parseLinuxDisk(io: string): DiskBytes | null {
-  const [, read] = /^read_bytes: (\d+)$/m.exec(io) ?? [];
-  const [, written] = /^write_bytes: (\d+)$/m.exec(io) ?? [];
-  if (read === undefined || written === undefined) return null;
-  return { read: Number(read), written: Number(written) };
 }
 
 const ENV_TERMINAL_ID = /(?:^|\s)LOXEL_TERMINAL_ID=([0-9a-f-]{36})(?=\s|$)/;

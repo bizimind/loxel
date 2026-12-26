@@ -6,7 +6,7 @@ How the Resource Monitor finds the processes Loxel runs, measures them, says wha
 
 The server samples only when a window asks (`GET /api/resource-usage`), and a window asks only while the dialog is mounted ([use-resource-usage.ts](../src/queries/use-resource-usage.ts)), so a closed monitor costs nothing. The server reports each process's own use and its owner ([resource-usage-model.ts](../src/api/resource-usage-model.ts)); the window adds up totals and names projects, worktrees and tabs, which only it knows ([resource-tree.ts](../src/lib/resource-tree.ts), pure and tested without a window).
 
-`ResourceMonitor` in [resource-monitor.ts](../src/server/resource-monitor/resource-monitor.ts) keeps the last sample. CPU and disk use are what a process's counters grew by between two samples (`perSecond`), so the first one has none (`null`, shown as "…"), and one older than `MAX_SAMPLE_GAP_MS` is not compared with. Windows asking close together share a sample.
+`ResourceMonitor` in [resource-monitor.ts](../src/server/resource-monitor/resource-monitor.ts) keeps the last sample. CPU and disk use are what a process's counters grew by between two samples (`perSecond` in [process-counters.ts](../src/server/resource-monitor/process-counters.ts)), so the first one has none (`null`, shown as "…"), and one older than `MAX_SAMPLE_GAP_MS` is not compared with. Windows asking close together share a sample.
 
 ## Whose a process is
 
@@ -26,9 +26,23 @@ Environments hold secrets: `readTerminalMarkers` keeps the marker only, and noth
 [process-reader.ts](../src/server/resource-monitor/process-reader.ts) lists every process with one `ps`, then reads what costs more for Loxel's processes only.
 
 - **Memory** is what only that process holds, with what is compressed or swapped out. An idle process is mostly swapped out, so its resident size says little. On macOS it is the footprint Activity Monitor shows, from `proc_pid_rusage` through `bun:ffi` ([macos-rusage.ts](../src/server/resource-monitor/macos-rusage.ts)); on Linux, `RssAnon` plus `VmSwap`.
-- **CPU** comes from `ps` on macOS and `/proc/<pid>/stat` on Linux, whose `ps` rounds to seconds. A process that starts and ends between two samples is not seen.
-- **Disk** is the data read from and written to the disk, not what the cache answers: from the same `proc_pid_rusage` call on macOS, and `/proc/<pid>/io` on Linux. Linux adds the use of an ended process to its parent, which would then seem to do all of it at once, so `withEndedDisk` takes out what the last sample already counted. That happens once the parent has collected the ended process, which can be later than its end (`unreaped`). What a process does between its last sample and its end counts for its parent on Linux, and is not seen on macOS.
+- **CPU** comes from the same `proc_pid_rusage` call on macOS, or from `ps` for another user's process, and from `/proc/<pid>/stat` on Linux, whose `ps` rounds to seconds. macOS counts it in ticks, whose length differs between Apple Silicon and Intel (`hw.tbfrequency`).
+- **Finished commands** are those that ended since the last sample, most of them too short to be listed. Their CPU time is reported apart (`finishedCpuPercent`) and counts in the total of the process that started them, not in its own use. See [below](#finished-commands).
+- **Disk** is the data read from and written to the disk, not what the cache answers: from the same `proc_pid_rusage` call on macOS, and `/proc/<pid>/io` on Linux. Linux adds the use of an ended process to its parent, like its CPU time, and it is corrected in the same way. What a process does between its last sample and its end counts for its parent on Linux, and is not seen on macOS.
 - **Last active** is the later of the terminal device's modification and access times, which also covers terminals older than the server.
+
+### Finished commands
+
+When a parent collects an ended child, the system adds the child's CPU time, with that of the child's own finished children, to a counter of the parent. That counter covers commands no sample saw. It also gets the whole time of a child that was sampled, however long it ran, so what the last sample had of it is taken off first (`withEnded`). The parent is the real one, whoever owns it: a closed terminal's shell is not counted again for its terminal host. `withoutFinished` is the one place where time is taken off, also for children whose time is reported in another way.
+
+Where the time cannot be told exactly, too little is counted rather than too much:
+
+- **Ended but not collected yet** (a zombie). Its time has not reached the parent, so the last sample's counters are kept until it does.
+- **Collected during a sample.** Its parent may have been read before or after getting the time, so `readTogether` reads all counters again until no process went away meanwhile.
+- **A parent that ends before its child.** The child's time then goes to the system's first process, or on Linux to a process above that takes in orphans, as in a container. If both end between two samples, it is taken off the process above them all the same (on Linux, off every one above), and that sample shows less for them.
+- **A process that ignores the end of its children** (`discardsChildren`). Linux adds nothing, and macOS adds the time twice, so it is left out. One that itself starts and ends between two samples cannot be recognized, and its children count twice on macOS.
+- **`exec`** sets the counter back to zero on macOS, so that sample shows less.
+- **Another user's process**, such as `sudo`, cannot be read on macOS. When it ends, its parent's finished commands are not known for that sample.
 
 ## Stopping things
 
@@ -55,7 +69,7 @@ Rows keep their places while the pointer is on the table, so that a refresh cann
 
 Columns are resized by their left edges, because the first column takes the remaining space. The handle and the drag are shared with the commit graph ([column-resize-handle.tsx](../src/components/ui/column-resize-handle.tsx)). The widths are kept in the UI store. Rows use the sidebar's avatars and the explorer's file icons; a new language server needs an entry in [ResourceIcon.tsx](../src/components/resource-monitor/ResourceIcon.tsx).
 
-A cell shows the total, and beside it a smaller number for the own use where it differs, because most processes have nothing below them. Each view keeps its own sort order (`Sort`, where `own` picks the own use): the tree starts with the total and the flat list with the own use.
+A cell shows the total, and beside it a smaller number for the own use where it differs, because most processes have nothing below them. The tooltip of the CPU cell says how much of the total came from finished commands. Each view keeps its own sort order (`Sort`, where `own` picks the own use): the tree starts with the total and the flat list with the own use.
 
 **Adding a resource**: add it to `ProcessUsageSchema`, then to `RESOURCES`, `Usage` and its sum in [resource-tree.ts](../src/lib/resource-tree.ts), give it an icon in `RESOURCE_ICONS` in [ResourceIcon.tsx](../src/components/resource-monitor/ResourceIcon.tsx), and describe its column in `RESOURCE_COLUMNS` in [ResourceTable.tsx](../src/components/resource-monitor/ResourceTable.tsx). Sorting, bars and widths follow from these. One that is near zero for most rows goes in `DEFAULT_HIDDEN_COLUMNS`, so that its column is hidden until the user shows it.
 

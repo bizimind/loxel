@@ -37,6 +37,8 @@ export function isColumnShown(
 export interface Usage {
   /** Percent of one core. Null if not measured yet. */
   cpu: number | null;
+  /** The part of `cpu` from commands that have ended, most too short to be listed. */
+  finishedCpu: number;
   memory: number;
   /** Bytes per second. Null if not measured yet, or if it cannot be read. */
   disk: { read: number; written: number } | null;
@@ -149,11 +151,12 @@ export interface ResourceTreeOptions {
   hidden: ReadonlySet<ResourceGroup>;
 }
 
-const NOTHING: Usage = { cpu: null, memory: 0, disk: null };
+const NOTHING: Usage = { cpu: null, finishedCpu: 0, memory: 0, disk: null };
 
 function add(a: Usage, b: Usage): Usage {
   return {
     cpu: a.cpu === null && b.cpu === null ? null : (a.cpu ?? 0) + (b.cpu ?? 0),
+    finishedCpu: a.finishedCpu + b.finishedCpu,
     memory: a.memory + b.memory,
     disk:
       a.disk && b.disk
@@ -168,9 +171,17 @@ function sumUsage(usages: readonly Usage[]): Usage {
 
 const ownUsage = ({ cpuPercent, memoryBytes, disk }: ProcessUsage): Usage => ({
   cpu: cpuPercent,
+  finishedCpu: 0,
   memory: memoryBytes,
   disk,
 });
+
+/** The use of `process`, of the commands it started that have ended, and of `children`. */
+function totalOf(process: ProcessUsage, children: readonly ResourceNode[] = []): Usage {
+  const { finishedCpuPercent } = process;
+  const finished = { ...NOTHING, cpu: finishedCpuPercent, finishedCpu: finishedCpuPercent ?? 0 };
+  return sumUsage([ownUsage(process), finished, ...children.map(({ total }) => total)]);
+}
 
 const sizeOf = (nodes: readonly ResourceNode[]) =>
   nodes.reduce((count, { size }) => count + size, 0);
@@ -199,7 +210,6 @@ function canEnd({ owner }: ProcessUsage): boolean {
 }
 
 function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceNode {
-  const own = ownUsage(process);
   const { pid, started, name, command } = process;
   return {
     id: processId(process),
@@ -207,8 +217,8 @@ function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceN
     label: name,
     ...(command && command !== name ? { detail: command.slice(0, MAX_DETAIL_LENGTH) } : {}),
     command,
-    own,
-    total: add(own, sumUsage(children.map(({ total }) => total))),
+    own: ownUsage(process),
+    total: totalOf(process, children),
     children,
     size: 1 + sizeOf(children),
     ...(canEnd(process) ? { processes: [{ pid, started }] } : {}),
@@ -347,7 +357,7 @@ export function buildResourceTree(
 
 /** The use of Loxel and everything it runs, hidden or not. */
 export function totalUsage({ processes }: ResourceUsage): Usage {
-  return sumUsage(processes.map(ownUsage));
+  return sumUsage(processes.map((process) => totalOf(process)));
 }
 
 function terminalTabs(tabs: readonly MonitorTab[]): Map<string, MonitorTab> {
@@ -370,15 +380,14 @@ function terminalNode(
     ...(shell ? forest.children(shell) : []),
     ...forest.nodes(orphans, `terminal:${id}`),
   ];
-  const own = shell ? ownUsage(shell) : NOTHING;
   const tab = tabOfTerminal.get(id);
   return {
     id: `terminal:${id}`,
     kind: "terminal",
     label: tab?.title || "Terminal",
     ...(shell ? { detail: shell.name } : {}),
-    own,
-    total: add(own, sumUsage(children.map(({ total }) => total))),
+    own: shell ? ownUsage(shell) : NOTHING,
+    total: shell ? totalOf(shell, children) : sumUsage(children.map(({ total }) => total)),
     children,
     size: sizeOf(children) + (shell ? 1 : 0),
     terminalId: id,

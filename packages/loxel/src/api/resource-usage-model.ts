@@ -40,6 +40,11 @@ export const ProcessUsageSchema = ProcessIdentitySchema.extend({
   owner: ProcessOwnerSchema,
   /** Percent of one core since the last sample. Null for the first sample. */
   cpuPercent: z.number().nullable(),
+  /**
+   * The same for the commands it started that have ended since the last sample, without what was
+   * already reported of them. Null if it is not known.
+   */
+  finishedCpuPercent: z.number().nullable(),
   /** Memory that belongs to this process alone, including compressed and swapped memory. */
   memoryBytes: z.number(),
   /**

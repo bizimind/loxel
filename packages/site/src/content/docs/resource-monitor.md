@@ -22,7 +22,9 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 
 Right-click any column's name to pick which columns are shown. Your choice is remembered, and **Name** always stays. Point at a number under **Disk** to see how much is read and how much is written.
 
-A process that started others has a second, smaller number: what it uses itself. In the bar behind the numbers, the strong color is its own use and the light color is everything below it. A mostly light bar means the load comes from something it started. The bars compare each row with the heaviest one.
+A process that started others has a second, smaller number: what it uses itself. In the bar behind the numbers, the strong color is its own use and the light color is everything below it. A mostly light bar means the load comes from something it started, including commands that have already ended. The bars compare each row with the heaviest one.
+
+Agents run many commands that are over in a moment, too quickly to get a row. Their CPU use still counts toward whatever started them, so a runaway loop of short `git` commands shows up on its terminal. Point at a number under **CPU** to see how much came from commands that have ended.
 
 A terminal you haven't used for a while says when it was last active, which helps to spot sessions you've forgotten. Right-click **Name** to sort by it.
 

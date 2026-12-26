@@ -41,6 +41,7 @@ function proc(
   name: string,
   owner: ProcessOwner = TERMINAL,
   use: Partial<Usage> = {},
+  finishedCpuPercent: number | null = 0,
 ): ProcessUsage {
   const { cpu = 1, memory = 10, disk = null } = use;
   return {
@@ -51,6 +52,7 @@ function proc(
     command: name,
     owner,
     cpuPercent: cpu,
+    finishedCpuPercent,
     memoryBytes: memory,
     disk,
   };
@@ -121,13 +123,13 @@ describe("buildResourceTree", () => {
       expect.objectContaining({
         kind: "terminal",
         label: "claude",
-        own: { cpu: 1, memory: 10, disk: null },
-        total: { cpu: 6, memory: 20, disk: null },
+        own: { cpu: 1, finishedCpu: 0, memory: 10, disk: null },
+        total: { cpu: 6, finishedCpu: 0, memory: 20, disk: null },
         lastActiveAt: 5,
         tab: terminalTab,
       }),
     ]);
-    expect(project!.total).toEqual({ cpu: 6, memory: 20, disk: null });
+    expect(project!.total).toEqual({ cpu: 6, finishedCpu: 0, memory: 20, disk: null });
   });
 
   test("keeps processes whose parent exited while they were listed", () => {
@@ -204,7 +206,7 @@ describe("buildResourceTree", () => {
       processes: [{ pid: 2, started: 1 }],
     });
     expect(flattenProcesses([group])).toHaveLength(1);
-    expect(find(tree, "terminal:t1").total).toEqual({ cpu: 601, memory: 6010, disk: null });
+    expect(find(tree, "terminal:t1").total).toMatchObject({ cpu: 601, memory: 6010 });
   });
 
   test("keeps what left its terminal apart, with where it was started", () => {
@@ -256,8 +258,27 @@ describe("buildResourceTree", () => {
     });
   });
 
+  test("counts finished commands in the total of what started them, not in its own use", () => {
+    const processes = [
+      proc(1, null, "zsh", TERMINAL, { cpu: 1 }, 5),
+      proc(2, 1, "claude", TERMINAL, { cpu: 2 }, 80),
+      // Not known.
+      proc(3, 1, "sudo", TERMINAL, { cpu: 4 }, null),
+    ];
+    const tree = build(processes);
+    expect(find(tree, "process:2")).toMatchObject({
+      own: { cpu: 2, finishedCpu: 0 },
+      total: { cpu: 82, finishedCpu: 80 },
+    });
+    expect(find(tree, "terminal:t1")).toMatchObject({
+      own: { cpu: 1, finishedCpu: 0 },
+      total: { cpu: 92, finishedCpu: 85 },
+    });
+    expect(totalUsage(usageOf(processes)).cpu).toBe(92);
+  });
+
   test("says that CPU is not measured yet, rather than none", () => {
-    const [project] = build([proc(1, null, "zsh", TERMINAL, { cpu: null })]);
+    const [project] = build([proc(1, null, "zsh", TERMINAL, { cpu: null }, null)]);
     expect(project!.total.cpu).toBeNull();
   });
 });
@@ -337,7 +358,7 @@ describe("compareNodes", () => {
       kind: "worktree",
       label,
       own: null,
-      total: { cpu, memory: 100 - cpu, disk: null },
+      total: { cpu, finishedCpu: 0, memory: 100 - cpu, disk: null },
       size: 1,
       children: [],
     });
