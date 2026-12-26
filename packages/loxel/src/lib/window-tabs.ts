@@ -83,26 +83,48 @@ function panelTab(layout: SerializedDockview, group: SavedGroup, id: string): Wi
   ];
 }
 
-/** The tabs of `worktree` in this window, or of Home for null. */
-export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTabs> {
+/** The layout of `worktree` in this window, and its editor area if it is on screen. */
+async function windowLayout(worktree: WorktreeRef | null) {
   const key = layoutKeyOf(worktree);
   const center = getCenterApiLayoutKey() === key && !isOuterSwapping() ? getCenterApi() : null;
   const layout = center
     ? layoutSnapshot(center)
     : await savedLayout(CENTER_LAYOUT_SCOPE, key, CENTER_LAYOUT_VERSION);
+  return { center, layout };
+}
+
+const layoutTabs = (layout: SerializedDockview): WindowTab[] =>
+  [...gridGroups(layout.grid.root), ...detachedGroups(layout)].flatMap((group) =>
+    group.views.flatMap((id) => panelTab(layout, group, id)),
+  );
+
+/** The tabs of `worktree` in this window, or of Home for null. */
+export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTabs> {
+  const { center, layout } = await windowLayout(worktree);
   const maximized = center?.groups.find((group) => group.api.isMaximized());
   const floating = layout ? detachedGroups(layout) : [];
-  const tabs = layout
-    ? [...gridGroups(layout.grid.root), ...floating].flatMap((group) =>
-        group.views.flatMap((id) => panelTab(layout, group, id)),
-      )
-    : [];
   return {
     shown: center !== null,
     maximized: maximized?.id ?? null,
     layout:
       layout && arrangement(layout.grid.root, layout.grid.orientation !== Orientation.VERTICAL),
     ...(floating.length > 0 ? { floating: floating.map((group) => group.id) } : {}),
-    tabs,
+    tabs: layout ? layoutTabs(layout) : [],
   };
+}
+
+/**
+ * The same tabs with the favicons of browser pages, which `windowTabs` leaves out: scripts read its
+ * answer, and a favicon can be a long `data:` URL.
+ */
+export async function windowTabsWithFavicons(
+  worktree: WorktreeRef | null,
+): Promise<(WindowTab & { faviconUrl?: string })[]> {
+  const { layout } = await windowLayout(worktree);
+  if (!layout) return [];
+  return layoutTabs(layout).map((tab) => {
+    const params = layout.panels[tab.id]?.params;
+    const faviconUrl = isRecord(params) ? params.faviconUrl : undefined;
+    return typeof faviconUrl === "string" ? { ...tab, faviconUrl } : tab;
+  });
 }

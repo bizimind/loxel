@@ -55,7 +55,7 @@ const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktre
 const { restoreLayoutWhenAnotherGroupActivates } = await import("./center-maximize");
 const { focusAreaProps } = await import("./focus-targets");
 const { isPanelFocusHeld, releasePanelFocus } = await import("./focus-hold");
-const { runTabsCommand } = await import("./tabs-command");
+const { runTabsCommand, showAndAskToClose } = await import("./tabs-command");
 const { windowTabs } = await import("./window-tabs");
 
 const SHOWN = localRef("/repo/shown");
@@ -343,6 +343,20 @@ describe("in the shown worktree", () => {
     test("is saved, then closed", async () => {
       await close([file("a")], { answer: "Save and Close" });
       expect(writes).toEqual([{ path: "/a", content: "mine" }]);
+    });
+
+    test("is shown before the question, which can save it", async () => {
+      const message = (isUnsaved: boolean) => (isUnsaved ? "Unsaved!" : "Saved");
+      let closing: ReturnType<typeof showAndAskToClose> | undefined;
+      act(() => {
+        closing = showAndAskToClose(SHOWN, file("a"), message);
+      });
+      expect(await screen.findByText("Unsaved!")).toBeDefined();
+      expect(dv.activePanel?.id).toBe(file("a"));
+      press("Save and Close");
+      expect(await closing).toBe("shown");
+      expect(writes).toEqual([{ path: "/a", content: "mine" }]);
+      expect(await tabsOf()).toEqual(["b c*", "t1 t2*"]);
     });
 
     test("is closed without saving", async () => {

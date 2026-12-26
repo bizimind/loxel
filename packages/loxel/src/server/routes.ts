@@ -62,6 +62,7 @@ import type {
 import type { RepoTrustDecision, RepoTrustListResponse } from "@/api/repo-trust-model";
 import {
   EndProcessesBodySchema,
+  type ResourceUsageAnswer,
   RestartLanguageServerBodySchema,
 } from "@/api/resource-usage-model";
 import { type RunningTerminals, SetTerminalFrozenBodySchema } from "@/api/running-terminals-model";
@@ -263,7 +264,8 @@ export interface RouteContext {
   /** Freeze or resume a terminal. Returns why not, if it cannot be done. */
   setTerminalFrozen: (id: string, isFrozen: boolean) => FreezeRefusal | null;
   /** The Resource Monitor's data and actions. */
-  resourceMonitor: Pick<ResourceMonitor, "usage" | "end"> & {
+  resourceMonitor: Pick<ResourceMonitor, "end"> & {
+    usage: () => Promise<ResourceUsageAnswer>;
     /**
      * Restart a language server. `worktreePath` is null for one that all worktrees share. Returns
      * false if there is no such server.

@@ -37,8 +37,8 @@ import type {
 } from "./project-model";
 import {
   type ProcessIdentity,
-  type ResourceUsage,
-  ResourceUsageSchema,
+  type ResourceUsageAnswer,
+  ResourceUsageAnswerSchema,
 } from "./resource-usage-model";
 import type {
   Comment,
@@ -1590,8 +1590,8 @@ export async function setTerminalFrozen(server: ServerId, id: string, isFrozen: 
 }
 
 /** What the processes Loxel runs use on `server`. */
-export async function getResourceUsage(server: ServerId): Promise<ResourceUsage> {
-  return ResourceUsageSchema.parse(
+export async function getResourceUsage(server: ServerId): Promise<ResourceUsageAnswer> {
+  return ResourceUsageAnswerSchema.parse(
     await connectionOf(server).fetchJson<unknown>("/resource-usage"),
   );
 }

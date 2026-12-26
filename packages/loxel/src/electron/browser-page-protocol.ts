@@ -4,6 +4,8 @@
  */
 import { z } from "zod";
 
+import { isStorableFavicon } from "../url-utils";
+
 /** One page's share of its renderer process. */
 export interface BrowserPageUsage {
   webContentsId: number;
@@ -30,6 +32,8 @@ export const BrowserPagePlaceSchema = z.object({
   windowId: z.string(),
   /** The tab's id in that window's layout. */
   panelId: z.string(),
+  /** The favicon its tab shows. Never set for an incognito page. */
+  faviconUrl: z.string().refine(isStorableFavicon).optional(),
 });
 export type BrowserPagePlace = z.infer<typeof BrowserPagePlaceSchema>;
 
@@ -39,6 +43,8 @@ export interface BrowserPageProcesses {
   worktreePath: string | null;
   /** The page's own process first, then those of frames from other sites. Pages can share them. */
   pids: number[];
+  /** Whether Loxel froze it in the background. */
+  isFrozen: boolean;
   /** Null for an incognito page. */
-  tab: { windowId: string; id: string; title: string } | null;
+  tab: { windowId: string; id: string; title: string; url: string; faviconUrl?: string } | null;
 }

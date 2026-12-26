@@ -19,7 +19,7 @@ export function UsageSummary({ loxel, machine }: UsageSummaryProps) {
   const { cpuPercent, cores, memoryUsedBytes, memoryTotalBytes, swapUsedBytes } = machine;
   const loxelCpu = (loxel.cpu ?? 0) / cores;
   return (
-    <div className="border-border divide-border grid shrink-0 grid-cols-2 divide-x border-b text-xs">
+    <div className="border-border divide-border mt-auto grid shrink-0 cursor-default grid-cols-2 divide-x border-t text-xs select-none">
       <Meter
         icon={RESOURCE_ICONS.cpu}
         label="CPU"

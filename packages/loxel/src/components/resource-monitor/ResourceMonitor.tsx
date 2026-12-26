@@ -1,13 +1,23 @@
-import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { Input } from "@/components/ui/input";
+import { getTreeActionForEvent } from "@/hooks/useTreeKeyboardNav";
 import {
   MAX_GROUP_ROWS,
-  type MonitorTab,
   RESOURCES,
   RESOURCE_GROUPS,
   type Resource,
   type ResourceNode,
+  type RevealTarget,
   type Sort,
   type SortColumn,
   buildResourceTree,
@@ -24,9 +34,9 @@ import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
 import { useUIStore } from "@/store/ui";
 
 import { GroupFilter } from "./GroupFilter";
-import { type StopKind, setNodeFrozen, showMonitorTab, stopNode } from "./resource-actions";
+import { type StopKind, closeNodeTab, reveal, setNodeFrozen, stopNode } from "./resource-actions";
 import { type ResourceRowData, ResourceTable } from "./ResourceTable";
-import { hasRowMenu, RowMenu, type RowMenuState } from "./RowMenu";
+import { RowMenu, type RowMenuState } from "./RowMenu";
 import { UsageSummary } from "./UsageSummary";
 import { useResourceNames } from "./use-resource-names";
 
@@ -54,6 +64,9 @@ function visibleSort(chosen: Sort, view: View, resources: readonly Resource[]): 
 /** The most rows the All Processes list shows. */
 const MAX_FLAT_ROWS = 300;
 
+/** How long the order stays fixed after a key was pressed on a row. */
+export const KEY_HOLD_MS = 3000;
+
 /** The kinds of row that start expanded. */
 const OPEN_KINDS: ReadonlySet<ResourceNode["kind"]> = new Set([
   "project",
@@ -63,7 +76,7 @@ const OPEN_KINDS: ReadonlySet<ResourceNode["kind"]> = new Set([
 ]);
 
 interface ResourceMonitorProps {
-  /** Called when the user goes to a tab. */
+  /** Called when the user goes to a tab or worktree. */
   onLeave: () => void;
 }
 
@@ -72,8 +85,8 @@ interface ResourceMonitorProps {
  */
 export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const { data: usage, error, refetch } = useResourceUsage();
-  const tabs = useMonitorTabs(usage);
   const names = useResourceNames();
+  const tabs = useMonitorTabs(usage, names.worktrees);
 
   const [view, setView] = useState<View>("tree");
   const [sorts, setSorts] = useState(INITIAL_SORTS);
@@ -97,8 +110,13 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const [failure, setFailure] = useState<string | null>(null);
   /** True while the pointer is on the rows. The order is then fixed, so a click hits the right row. */
   const [isHeld, setIsHeld] = useState(false);
-  const isFixed = isHeld || menu !== null;
+  /** True for a moment after a key was pressed on a row, for the same reason. */
+  const [isKeyHeld, setIsKeyHeld] = useState(false);
+  const keyHoldTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const isFixed = isHeld || isKeyHeld || menu !== null;
   const places = useRef(new Map<string, number>());
+  const filterRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
 
   const tree = useMemo(
     () => (usage ? buildResourceTree(usage, { names, tabs, pages: usage.pages, hidden }) : []),
@@ -157,13 +175,42 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     }
   }, [rows, isFixed]);
 
+  const keepPlaces = useCallback(() => {
+    places.current = new Map(rows.map(({ node }, index) => [node.id, index]));
+  }, [rows]);
+
   const hold = useCallback(
     (held: boolean) => {
-      if (held) places.current = new Map(rows.map(({ node }, index) => [node.id, index]));
+      if (held) keepPlaces();
       setIsHeld(held);
     },
-    [rows],
+    [keepPlaces],
   );
+
+  const releaseKeys = useCallback(() => {
+    clearTimeout(keyHoldTimer.current);
+    setIsKeyHeld(false);
+  }, []);
+  const holdForKeys = useCallback(() => {
+    keepPlaces();
+    setIsKeyHeld(true);
+    clearTimeout(keyHoldTimer.current);
+    keyHoldTimer.current = setTimeout(releaseKeys, KEY_HOLD_MS);
+  }, [keepPlaces, releaseKeys]);
+  useEffect(() => () => clearTimeout(keyHoldTimer.current), []);
+
+  // A modal dialog moves the focus when it opens, and only looks for the HTML attribute. React's
+  // autoFocus does not set it.
+  useLayoutEffect(() => filterRef.current?.setAttribute("autofocus", ""), []);
+
+  const enterTable = (e: KeyboardEvent) => {
+    if (getTreeActionForEvent(e) !== "tree.focusNext") return;
+    const first = bodyRef.current?.firstElementChild;
+    if (!(first instanceof HTMLElement)) return;
+    e.preventDefault();
+    holdForKeys();
+    first.focus();
+  };
 
   const toggle = useCallback((id: string) => {
     setToggled((now) => {
@@ -176,23 +223,38 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const sortBy = useCallback(
     (column: SortColumn, own: boolean) => {
       setIsHeld(false);
+      releaseKeys();
       const isSame = sort.column === column && Boolean(sort.own) === own;
       const descending = isSame ? !sort.descending : column !== "name";
       setSorts((all) => ({ ...all, [view]: { column, own, descending } }));
     },
-    [view, sort],
+    [view, sort, releaseKeys],
   );
 
   const openMenu = useCallback((e: MouseEvent, node: ResourceNode) => {
     e.preventDefault();
-    if (!hasRowMenu(node)) return;
     setMenu({ node, x: e.clientX, y: e.clientY, dialog: e.currentTarget.closest("dialog") });
   }, []);
 
+  // A press outside the menu closes it, which gives the focus back to the row. The `mousedown` that
+  // follows would then move the focus to the dialog.
+  const isMenuOpen = menu !== null;
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const keepFocus = () => {
+      window.addEventListener("mousedown", (e) => e.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    };
+    window.addEventListener("pointerdown", keepFocus, true);
+    return () => window.removeEventListener("pointerdown", keepFocus, true);
+  }, [isMenuOpen]);
+
   const show = useCallback(
-    (tab: MonitorTab) => {
+    (target: RevealTarget) => {
       onLeave();
-      void showMonitorTab(tab);
+      void reveal(target);
     },
     [onLeave],
   );
@@ -204,9 +266,14 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const stop = useCallback(
     (node: ResourceNode, kind: StopKind) => {
       setFailure(null);
+      if (kind === "closeTab") {
+        onLeave();
+        void closeNodeTab(node);
+        return;
+      }
       stopNode(node, kind).catch(showFailure);
     },
-    [showFailure],
+    [onLeave, showFailure],
   );
 
   const setFrozen = useCallback(
@@ -221,8 +288,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   return (
     <>
-      {usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
-      <div className="border-border flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 border-b px-5 py-2.5 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3 text-xs">
         <div role="group" aria-label="View" className="bg-foreground/6 flex rounded-md p-0.5">
           {VIEWS.map(({ id, label }) => (
             <button
@@ -242,12 +308,14 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           ))}
         </div>
         <Input
+          ref={filterRef}
           type="search"
           autoFocus
           aria-label="Filter"
           placeholder="Filter by name or command"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={enterTable}
           className="h-7 w-56 px-2 text-xs"
         />
         <GroupFilter className="ml-auto" />
@@ -269,20 +337,25 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
           highlighted={highlighted}
           onSort={sortBy}
           onToggle={toggle}
-          onShowTab={show}
+          onReveal={show}
           menuRow={menu?.node.id ?? null}
           onMenu={openMenu}
           onHighlight={setHighlighted}
           onHold={hold}
+          bodyRef={bodyRef}
+          onRowKey={holdForKeys}
+          onLeaveTop={() => filterRef.current?.focus()}
         />
       ) : (
         <p className="text-muted-foreground p-5 text-xs">Reading processes…</p>
       )}
+      {usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
       {menu && (
         <RowMenu
           menu={menu}
+          resources={resources}
           onClose={() => setMenu(null)}
-          onShowTab={show}
+          onReveal={show}
           onSetFrozen={setFrozen}
           onStop={stop}
         />

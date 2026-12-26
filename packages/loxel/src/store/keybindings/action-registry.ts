@@ -107,6 +107,7 @@ export type ActionId =
   | "tree.toggleExpanded"
   | "tree.open"
   | "tree.rename"
+  | "tree.openMenu"
   | "editor.changeIndentation"
   | "terminal.toggleBidiText"
   | ToolchainSelectActionId
@@ -415,6 +416,7 @@ export const ACTIONS: readonly ActionDef[] = [
   { id: "tree.toggleExpanded", label: "Tree: Toggle Folder", category: "tree", hidden: true },
   { id: "tree.open", label: "Tree: Open", category: "tree", hidden: true },
   { id: "tree.rename", label: "Tree: Rename", category: "tree", hidden: true },
+  { id: "tree.openMenu", label: "Tree: Open Context Menu", category: "tree", hidden: true },
 
   // Editor
   {

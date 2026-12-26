@@ -1,4 +1,4 @@
-/** The question `loxel tabs close` asks before it closes anything. */
+/** The question asked before `loxel tabs close` or the Resource Monitor closes a tab. */
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
@@ -11,6 +11,8 @@ export type CloseTabsAnswer = "close" | "save" | "discard" | "cancel";
 export interface CloseTabsQuestion {
   /** The worktree's folder name. */
   worktree: string;
+  /** What closing the tab means, in place of saying that a command asked for it. */
+  message?: string;
   tabs: Array<{ title: string; isTerminal: boolean; isUnsaved: boolean }>;
 }
 
@@ -39,7 +41,7 @@ export function CloseTabsDialogHost() {
 }
 
 function CloseTabsDialog({ question }: { question: PendingQuestion }) {
-  const { worktree, tabs } = question;
+  const { worktree, message, tabs } = question;
   const [open, setOpen] = useState(true);
   const isAnswered = useRef(false);
 
@@ -64,9 +66,10 @@ function CloseTabsDialog({ question }: { question: PendingQuestion }) {
         <h3 className="text-foreground text-sm font-medium break-words">{title}</h3>
         <div className="text-muted-foreground mt-1 space-y-2 text-xs leading-relaxed">
           <p>
-            A command asked to close {tabs.length === 1 ? "this tab" : "these tabs"} in {worktree}.
+            {message ??
+              `A command asked to close ${tabs.length === 1 ? "this tab" : "these tabs"} in ${worktree}.`}
           </p>
-          {(tabs.length > 1 || isUnsaved) && (
+          {!message && (tabs.length > 1 || isUnsaved) && (
             <ul className="max-h-48 list-disc overflow-y-auto pl-4 break-words">
               {tabs.map((tab, index) => (
                 <li key={index}>
@@ -76,7 +79,7 @@ function CloseTabsDialog({ question }: { question: PendingQuestion }) {
               ))}
             </ul>
           )}
-          {tabs.some((tab) => tab.isTerminal) && (
+          {!message && tabs.some((tab) => tab.isTerminal) && (
             <p>Closing a terminal ends anything running in it.</p>
           )}
         </div>

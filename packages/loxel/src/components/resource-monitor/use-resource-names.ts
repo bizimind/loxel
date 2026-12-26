@@ -12,8 +12,21 @@ import { useWorktreeStore } from "@/store/worktrees";
 export function useResourceNames(): ResourceNames {
   const projects = useProjectStore((s) => s.projects);
   const byProject = useWorktreeStore((s) => s.byProject);
+  const worktrees = useMemo(
+    () =>
+      projects
+        .filter(({ server }) => server === localServerId())
+        .flatMap(
+          (project) =>
+            byProject[formatWorktreeRef(projectRef(project))]?.worktrees ?? project.worktrees,
+        )
+        .filter(({ pending }) => pending === undefined)
+        .map(({ path }) => path),
+    [projects, byProject],
+  );
   return useMemo(
     () => ({
+      worktrees,
       worktree: (path) => {
         const project = projectOf(worktreeRef(localServerId(), path), projects);
         if (!project) return null;
@@ -30,6 +43,6 @@ export function useResourceNames(): ResourceNames {
       },
       languageServer: getLanguageServerInfo,
     }),
-    [projects, byProject],
+    [projects, byProject, worktrees],
   );
 }

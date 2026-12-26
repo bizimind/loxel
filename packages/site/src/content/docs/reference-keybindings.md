@@ -162,3 +162,4 @@ The code action shortcuts work in a code editor whose language server offers tha
 | Toggle expand/collapse    | `Space`                |
 | Open file / toggle folder | `Enter`                |
 | Rename                    | `F2` or `Shift+F6`     |
+| Open context menu         | `Shift+F10`            |

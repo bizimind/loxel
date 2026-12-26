@@ -27,6 +27,7 @@ const TERMINAL: ProcessOwner = { kind: "terminal", terminalId: "t1" };
 const TS_SERVER: ProcessOwner = { kind: "languageServer", name: "ts-lsp", worktreePath: WORKTREE };
 
 const names: ResourceNames = {
+  worktrees: [],
   worktree: (path) =>
     path.startsWith("/repo/")
       ? {
@@ -174,12 +175,14 @@ describe("buildResourceTree", () => {
     const inWorktree = (usage: ResourceUsage) =>
       find(buildResourceTree(usage, options), `worktree:${WORKTREE}`);
     const owner: ProcessOwner = { kind: "tool", name: "git", worktreePath: WORKTREE };
+    const toolRow = (worktree: ResourceNode) =>
+      find([worktree], `internals:${WORKTREE}`).children.find(({ kind }) => kind === "tool");
 
     test("have one row in their worktree, for the runs that ended and those that did not", () => {
       const running = [proc(7, null, "git", owner), proc(8, 7, "ssh", owner)];
       const usage = usageOf(running, [tool()]);
       const worktree = inWorktree(usage);
-      const row = worktree.children.find(({ kind }) => kind === "tool");
+      const row = toolRow(worktree);
       expect(row).toMatchObject({
         label: "git",
         detail: "3 runs in the last minute",
@@ -197,14 +200,12 @@ describe("buildResourceTree", () => {
     });
 
     test("have a row while they run, however long ago they started", () => {
-      const row = inWorktree(usageOf([proc(7, null, "git", owner)])).children.find(
-        ({ kind }) => kind === "tool",
-      );
+      const row = toolRow(inWorktree(usageOf([proc(7, null, "git", owner)])));
       expect(row).toMatchObject({ label: "git", total: { memory: 10 } });
       expect(row!.detail).toBeUndefined();
     });
 
-    test("share a row under Loxel itself for worktrees with nothing else listed", () => {
+    test("share a row under Loxel itself for worktrees with nothing else running", () => {
       const status = (count: number) => [{ name: "status", runs: count }];
       const usage = usageOf(
         [],
@@ -222,7 +223,7 @@ describe("buildResourceTree", () => {
         {
           label: "git",
           detail: "4 runs in the last minute · 2 worktrees",
-          hint: "Includes 2 worktrees with nothing else listed\nstatus: 3\nlog: 1",
+          hint: "Includes 2 worktrees with nothing else running\nstatus: 3\nlog: 1",
           total: { cpu: 15 },
         },
       ]);
@@ -389,7 +390,10 @@ describe("browser pages", () => {
     webContentsId: id,
     worktreePath,
     pids,
-    tab: incognito ? null : { windowId: "w", id: `browser-${id}`, title: `Page ${id}` },
+    isFrozen: false,
+    tab: incognito
+      ? null
+      : { windowId: "w", id: `browser-${id}`, title: `Page ${id}`, url: `https://${id}.test/` },
   });
   const app = [
     proc(1, null, "Loxel", APP),
@@ -462,18 +466,66 @@ describe("browser pages", () => {
   });
 });
 
+test("lists worktrees without tabs, unless they are hidden, and gives them no tool rows", () => {
+  const EMPTY = "/repo/.worktrees/empty";
+  const git = { name: "git", runs: 1, commands: [], cpuPercent: 1 };
+  const usage = usageOf(
+    [proc(1, null, "zsh")],
+    [
+      { ...git, worktreePath: WORKTREE },
+      { ...git, worktreePath: EMPTY },
+    ],
+  );
+  const options = { names: { ...names, worktrees: [WORKTREE, EMPTY] }, tabs: [], pages: [] };
+  const [project, loxel] = buildResourceTree(usage, { ...options, hidden: new Set() });
+  expect(project?.children.map(({ id }) => id)).toEqual([
+    `worktree:${WORKTREE}`,
+    `worktree:${EMPTY}`,
+  ]);
+  expect(project?.children[1]?.children).toEqual([]);
+  expect(loxel?.children.map(({ label }) => label)).toEqual(["git"]);
+  const [listed] = buildResourceTree(usage, { ...options, hidden: new Set(["emptyWorktrees"]) });
+  expect(listed?.children).toHaveLength(1);
+});
+
+test("what Loxel runs for a worktree is in one row, and marked as internal like Loxel itself", () => {
+  const tree = build([
+    proc(1, null, "zsh"),
+    proc(2, null, "tsc", TS_SERVER),
+    proc(3, null, "Loxel", { kind: "loxel", part: "app" }),
+  ]);
+  const internals = find(tree, `internals:${WORKTREE}`);
+  expect(internals.children.map(({ label }) => label)).toEqual(["TypeScript"]);
+  const marked = (id: string) => Boolean(find(tree, id).isInternal);
+  expect([internals.id, "process:2", "loxel", "loxel:app"].map(marked)).toEqual(
+    Array(4).fill(true),
+  );
+  expect([`worktree:${WORKTREE}`, "terminal:t1"].map(marked)).toEqual([false, false]);
+  expect(flattenProcesses(tree).find(({ node }) => node.id === "process:2")).toMatchObject({
+    place: "Task",
+    node: { isInternal: true },
+  });
+});
+
+test("a row's target is its tab, else what it is in, and a project has none", () => {
+  const tree = build([proc(1, null, "zsh"), proc(2, 1, "claude")], [terminalTab]);
+  const tab = { kind: "tab", tab: terminalTab };
+  expect(tree[0]?.target).toBeUndefined();
+  expect(find(tree, `worktree:${WORKTREE}`).target).toEqual({ kind: "worktree", path: WORKTREE });
+  expect(find(tree, "terminal:t1").target).toMatchObject(tab);
+  expect(find(tree, "process:2").target).toMatchObject(tab);
+});
+
 describe("flattenProcesses", () => {
-  test("lists each process once, with where it is and its tab", () => {
+  test("lists each process once, with where it is", () => {
     const tree = build(
       [proc(1, null, "zsh"), proc(2, 1, "claude"), proc(3, 2, "git")],
       [terminalTab],
     );
-    expect(
-      flattenProcesses(tree).map(({ node, place }) => [node.label, place, node.tab?.id]),
-    ).toEqual([
-      ["claude", "Task", "terminal-t1"],
-      ["claude", "Task › claude", "terminal-t1"],
-      ["git", "Task › claude", "terminal-t1"],
+    expect(flattenProcesses(tree).map(({ node, place }) => [node.label, place])).toEqual([
+      ["claude", "Task"],
+      ["claude", "Task › claude"],
+      ["git", "Task › claude"],
     ]);
   });
 });
@@ -494,7 +546,7 @@ describe("filterTree", () => {
 });
 
 describe("compareNodes", () => {
-  test("sorts by the column, with rows that have no value and Loxel itself last", () => {
+  test("sorts by the column, with rows that have no value and what is Loxel's own last", () => {
     const tree = build(
       [
         proc(1, null, "zsh", TERMINAL, { cpu: 1 }),
@@ -509,9 +561,9 @@ describe("compareNodes", () => {
         .toSorted((a, b) => compareNodes(a, b, { column: "cpu", descending: true }))
         .map(({ label }) => label);
     expect(byCpu(find(tree, `worktree:${WORKTREE}`).children)).toEqual([
-      "TypeScript",
       "Terminal",
       "a.ts",
+      "Loxel internals",
     ]);
     expect(byCpu(tree)).toEqual(["repo", "Loxel itself"]);
   });

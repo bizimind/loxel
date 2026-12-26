@@ -1730,7 +1730,8 @@ const routeContext: RouteContext = {
         terminalManager.running().flatMap(({ id, isFrozen }) => (isFrozen ? [id] : [])),
       );
       const terminals = usage.terminals.map((t) => ({ ...t, isFrozen: frozen.has(t.id) }));
-      return { ...usage, terminals };
+      const windows = [...clients.values()].flatMap(({ windowId }) => windowId ?? []);
+      return { ...usage, terminals, windows };
     },
     end: (processes) => resourceMonitor.end(processes),
     restartLanguageServer: (name, worktreePath) => {
