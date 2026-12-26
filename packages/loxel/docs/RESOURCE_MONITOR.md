@@ -41,10 +41,14 @@ Git commands run with `Bun.$` or `spawnSync`, such as cloning a project, are not
 
 ## Measuring
 
-[process-reader.ts](../src/server/resource-monitor/process-reader.ts) lists every process with one `ps`, then reads what costs more for Loxel's processes only.
+[process-reader.ts](../src/server/resource-monitor/process-reader.ts) lists every process, then reads what costs more for Loxel's processes only.
+
+- **On macOS** the list, the command lines and the environments come from `sysctl` ([macos-processes.ts](../src/server/resource-monitor/macos-processes.ts)), because `ps -A` takes about 200 ms of CPU on a computer with 900 processes. The system refuses the command line and environment of another user's process, such as `sudo`, so those are read with `ps`, which is allowed to. If the list itself does not look as expected, all of it comes from `ps`.
+- **On Linux** the list comes from `ps`, and the rest from `/proc`.
+- **Start times** must be the ones `ps` prints, in whole seconds, since [process-tree.ts](../src/lib/process-tree.ts) compares them before a process is ended or frozen. `sysctl` returns the same record of the system that `ps` prints them from.
 
 - **Memory** is what only that process holds, with what is compressed or swapped out. An idle process is mostly swapped out, so its resident size says little. On macOS it is the footprint Activity Monitor shows, from `proc_pid_rusage` through `bun:ffi` ([macos-rusage.ts](../src/server/resource-monitor/macos-rusage.ts)); on Linux, `RssAnon` plus `VmSwap`.
-- **CPU** comes from the same `proc_pid_rusage` call on macOS, or from `ps` for another user's process, and from `/proc/<pid>/stat` on Linux, whose `ps` rounds to seconds. macOS counts it in ticks, whose length differs between Apple Silicon and Intel (`hw.tbfrequency`).
+- **CPU** comes from the same `proc_pid_rusage` call on macOS, from `ps` for another user's process, and from `/proc/<pid>/stat` on Linux, whose `ps` rounds to seconds. macOS counts it in ticks, whose length differs between Apple Silicon and Intel (`hw.tbfrequency`).
 - **Finished commands** are those that ended since the last sample, most of them too short to be listed. Their CPU time is reported apart (`finishedCpuPercent`) and counts in the total of the process that started them, not in its own use. See [below](#finished-commands).
 - **Disk** is the data read from and written to the disk, not what the cache answers: from the same `proc_pid_rusage` call on macOS, and `/proc/<pid>/io` on Linux. Linux adds the use of an ended process to its parent, like its CPU time, and it is corrected in the same way. What a process does between its last sample and its end counts for its parent on Linux, and is not seen on macOS.
 - **Last active** is the later of the terminal device's modification and access times, which also covers terminals older than the server.
@@ -73,10 +77,10 @@ Where the time cannot be told exactly, too little is counted rather than too muc
 **Freeze** and **Resume** post to `/api/terminals/frozen`, and `TerminalManager.freeze` and `resume` in [terminal-manager.ts](../src/server/terminal-manager.ts) stop and continue the shell with everything below it ([process-tree.ts](../src/lib/process-tree.ts), which the terminal host uses too). Only a whole terminal can be frozen, never one Loxel itself runs in, and only if a terminal host is the shell's parent, so that a reused number is not taken for the shell. What has detached from the terminal keeps running.
 
 - **Order.** SIGSTOP goes to the shell first and to its programs after it, and SIGCONT the other way. A shell that sees its program stop treats it as suspended with Ctrl+Z and takes the terminal back. This was tried with zsh, bash 3.2 and 5.3, and fish, also nested, and with vim, less and Claude Code.
-- **Jobs the user had suspended with Ctrl+Z** stay suspended. `ps` shows them like frozen ones, so `suspendedJobs` in the session's meta lists them, which the terminal host keeps across server restarts.
+- **Jobs the user had suspended with Ctrl+Z** stay suspended. The system shows them like frozen ones, so `suspendedJobs` in the session's meta lists them, which the terminal host keeps across server restarts.
 - **Input** to a frozen terminal is dropped. The kernel would keep it for the program, and a Ctrl+C typed while nothing answered would end the program as soon as it is resumed.
 - **Redrawing.** Claude Code draws below its old screen when it is resumed, but clears the screen when the height changes. So a resumed terminal is one row shorter for a moment.
-- **The state** is that of the shell in `ps`. The server reads it when it takes over the terminals after a restart, and again when a sample of the monitor disagrees with it, except just after a freeze or resume, which a busy computer can take a moment to carry out. `GET /api/terminals` reports it as `isFrozen`, and `terminals_changed` announces a change, so tabs show it without the monitor.
+- **The state** is that of the shell in the list of processes. The server reads it when it takes over the terminals after a restart, and again when a sample of the monitor disagrees with it, except just after a freeze or resume, which a busy computer can take a moment to carry out. `GET /api/terminals` reports it as `isFrozen`, and `terminals_changed` announces a change, so tabs show it without the monitor.
 - **Nothing stays frozen without its terminal.** Stopped processes do not act on a hangup. So the manager resumes a frozen terminal before it ends it (its tab closed, its worktree removed, Loxel quit) and when its host is lost, and a host resumes every session it ends, with or without a server. The limit is a shell or host killed from outside: programs in sessions of their own can stay stopped, and are ended from **Detached**. Quit and Keep Terminals, Restart Loxel and an update leave a terminal frozen, and its tab still offers to resume it.
 
 ## Showing it

@@ -202,7 +202,7 @@ export class ResourceMonitor {
       sampled.set(pid, { ...(countersBefore(before, zombie) ?? read), started, parent });
     }
     for (const process of owned) {
-      const { pid, started, parent, name, owner, ownerParent } = process;
+      const { pid, started, parent, owner, ownerParent } = process;
       const read = counters.get(pid);
       if (!read) continue;
       const detail = details.get(pid);
@@ -215,7 +215,7 @@ export class ResourceMonitor {
         cpuSeconds:
           read.cpuSeconds ??
           Math.max(detail.psCpuSeconds ?? 0, countersBefore(before, process)?.cpuSeconds ?? 0),
-        finishedCpuSeconds: detail.discardsChildren ? null : read.finishedCpuSeconds,
+        finishedCpuSeconds: process.discardsChildren ? null : read.finishedCpuSeconds,
         disk: read.disk,
       };
       sampled.set(pid, { ...now, started, parent });
@@ -227,7 +227,7 @@ export class ResourceMonitor {
         pid,
         started,
         parent: ownerParent,
-        name,
+        name: detail.name,
         command: detail.command,
         owner,
         cpuPercent: percent(rate((c) => c.cpuSeconds)),
