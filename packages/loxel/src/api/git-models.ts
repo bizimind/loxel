@@ -77,14 +77,6 @@ export interface FileStatus {
   status: "A" | "M" | "D" | "R" | "C" | "U";
 }
 
-/** Stash entry */
-export interface StashInfo {
-  index: number;
-  message: string;
-  commit: string;
-  date: string;
-}
-
 /** Uncommitted changes metadata attached to a virtual commit */
 export interface UncommittedInfo {
   worktreePath: string;
