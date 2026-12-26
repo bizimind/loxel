@@ -3,8 +3,9 @@
  * shared by every worktree of the repository. Untrusted is the default, and any doubt (a store or
  * folder that cannot be read) counts as untrusted.
  *
- * Trust permits running repository code and nothing else. It never permits downloading or
- * installing anything, which Loxel does not do automatically in any repository.
+ * Trust permits running repository code, and lets Loxel's own Git reads download the content a
+ * partial clone is missing. It never permits installing anything, which Loxel does not do
+ * automatically in any repository.
  */
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
