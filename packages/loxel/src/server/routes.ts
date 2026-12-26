@@ -64,7 +64,7 @@ import {
   EndProcessesBodySchema,
   RestartLanguageServerBodySchema,
 } from "@/api/resource-usage-model";
-import type { RunningTerminals } from "@/api/running-terminals-model";
+import { type RunningTerminals, SetTerminalFrozenBodySchema } from "@/api/running-terminals-model";
 import type { SearchMatch } from "@/api/search-model";
 import {
   type TabsCommand,
@@ -145,6 +145,7 @@ import { buildSpawnEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
 import * as storeDb from "./store-db";
 import { stress } from "./stress-detector";
+import type { FreezeRefusal } from "./terminal-manager";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
 import { fetchRemoteDefault, planWorktreeBase } from "./worktree-base";
@@ -258,6 +259,8 @@ export interface RouteContext {
   ) => Promise<void>;
   /** The terminals the server runs; with `programs`, their foreground programs where known. */
   listTerminals: (options: { programs: boolean }) => Promise<RunningTerminals>;
+  /** Freeze or resume a terminal. Returns why not, if it cannot be done. */
+  setTerminalFrozen: (id: string, isFrozen: boolean) => FreezeRefusal | null;
   /** The Resource Monitor's data and actions. */
   resourceMonitor: Pick<ResourceMonitor, "usage" | "end"> & {
     /**
@@ -3165,6 +3168,16 @@ async function handleListTerminals(req: Request, ctx: RouteContext): Promise<Res
   return json(await ctx.listTerminals({ programs }));
 }
 
+// POST /api/terminals/frozen { id, isFrozen } — freeze everything in a terminal, or resume it
+async function handleSetTerminalFrozen(req: Request, ctx: RouteContext): Promise<Response> {
+  const body = SetTerminalFrozenBodySchema.safeParse(await parseBody(req));
+  if (!body.success) return error(`Invalid terminal: ${body.error.issues[0]?.message}`, 400);
+  const refusal = ctx.setTerminalFrozen(body.data.id, body.data.isFrozen);
+  if (refusal === "runs_loxel") return error("Loxel itself runs in this terminal", 409);
+  if (refusal === "not_running") return error("This terminal is not running", 404);
+  return json({ ok: true });
+}
+
 // GET /api/resource-usage — CPU and memory of the processes Loxel runs. Command lines are private to
 // the user, as in handleListTerminals.
 async function handleResourceUsage(_req: Request, ctx: RouteContext): Promise<Response> {
@@ -4224,6 +4237,7 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/schemas/never-fetch": handleSchemaNeverFetch,
     "/api/open": handleOpen,
     "/api/tabs": handleTabsCommand,
+    "/api/terminals/frozen": handleSetTerminalFrozen,
     "/api/resource-usage/end": handleEndProcesses,
     "/api/resource-usage/restart-language-server": handleRestartLanguageServer,
     "/api/browser-control": handleBrowserControlRequest,

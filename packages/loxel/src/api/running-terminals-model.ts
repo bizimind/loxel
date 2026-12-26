@@ -22,6 +22,8 @@ export const RunningTerminalSchema = z.object({
    * started. A new shell (Restart Terminal) runs in the current one.
    */
   otherHostBuild: z.boolean(),
+  /** Whether everything in it is frozen, until the user resumes it. */
+  isFrozen: z.boolean(),
   /**
    * The program in its foreground, null when the shell is at its prompt. Present only when asked
    * for (`?programs`) and its terminal host can tell (capability `foregroundProcess`).
@@ -29,6 +31,9 @@ export const RunningTerminalSchema = z.object({
   program: z.string().nullable().optional(),
 });
 export type RunningTerminal = z.infer<typeof RunningTerminalSchema>;
+
+/** The body of `POST /api/terminals/frozen`. */
+export const SetTerminalFrozenBodySchema = z.object({ id: z.string(), isFrozen: z.boolean() });
 
 export const RunningTerminalsSchema = z.object({ terminals: z.array(RunningTerminalSchema) });
 export type RunningTerminals = z.infer<typeof RunningTerminalsSchema>;

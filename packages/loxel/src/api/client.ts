@@ -1581,6 +1581,14 @@ export async function getRunningTerminals(
   return RunningTerminalsSchema.parse(raw).terminals;
 }
 
+/** Freeze everything in a terminal, or resume it. */
+export async function setTerminalFrozen(server: ServerId, id: string, isFrozen: boolean) {
+  return connectionOf(server).fetchJson<{ ok: true }>("/terminals/frozen", {
+    method: "POST",
+    body: JSON.stringify({ id, isFrozen }),
+  });
+}
+
 /** CPU and memory of the processes Loxel runs on `server`. */
 export async function getResourceUsage(server: ServerId): Promise<ResourceUsage> {
   return ResourceUsageSchema.parse(

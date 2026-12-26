@@ -33,6 +33,7 @@ import {
   buildFileIndex,
   createFilePathLinkProvider,
 } from "./file-link-provider";
+import { FrozenTerminalBanner } from "./FrozenTerminalBanner";
 import { SEARCH_DECORATIONS } from "./search-decorations";
 import { terminalEndMessage, terminalNoticeMessage } from "./terminal-end-message";
 import { createWebglRenderer } from "./webgl-renderer";
@@ -707,6 +708,7 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
         onMouseDown={handleClick}
       />
       {findBarProps && <FindBar label="Find in terminal" {...findBarProps} />}
+      <FrozenTerminalBanner terminalId={terminalId} />
     </div>
   );
 }

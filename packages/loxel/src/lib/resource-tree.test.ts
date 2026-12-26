@@ -59,7 +59,14 @@ function usageOf(processes: ProcessUsage[]): ResourceUsage {
     machine: { cpuPercent: 1, cores: 8, memoryUsedBytes: 1, memoryTotalBytes: 2, swapUsedBytes: 0 },
     processes,
     terminals: [
-      { id: "t1", worktreePath: WORKTREE, windowId: "w", isShown: true, lastActiveAt: 5 },
+      {
+        id: "t1",
+        worktreePath: WORKTREE,
+        windowId: "w",
+        isShown: true,
+        lastActiveAt: 5,
+        isFrozen: false,
+      },
     ],
   };
 }

@@ -13,6 +13,13 @@ import type { NotificationSequence, TerminalEnd } from "@/api/ws-protocol";
 import { CODING_AGENT_ENV_VARS } from "@/coding-agent-env";
 import type { OscPayload } from "@/lib/osc-notification-parser";
 import { parseOsc777, parseOsc9, parseOsc99 } from "@/lib/osc-notification-parser";
+import {
+  descendantsOf,
+  freezeTrees,
+  listProcesses,
+  resumeTrees,
+  sameStart,
+} from "@/lib/process-tree";
 import { LOXEL_OVERRIDE_ENV_VARS } from "@/loxel-overrides";
 import {
   FLOW_HIGH_WATER_BYTES,
@@ -41,6 +48,12 @@ const textEncoder = new TextEncoder();
 /** How long a new shell waits for its toolchains' environments before starting without them. */
 const TOOLCHAIN_ENV_TIMEOUT_MS = 3000;
 
+/** How long a resumed terminal is one row shorter, for its program to see the change and redraw. */
+const REDRAW_RESIZE_MS = 150;
+
+/** How long after a freeze or resume `ps` may still show the old state on a busy computer. */
+const FROZEN_SETTLE_MS = 5000;
+
 /** What the server keeps in a session's host meta, read back from the host after a restart. */
 const TerminalMetaSchema = z.object({
   /**
@@ -52,6 +65,11 @@ const TerminalMetaSchema = z.object({
   cwd: z.string(),
   /** The window that created the terminal, if any. */
   windowId: z.string().optional(),
+  /**
+   * The jobs in a frozen terminal that the user had suspended with Ctrl+Z before. Resuming the
+   * terminal leaves them suspended, and `ps` cannot tell them from frozen ones.
+   */
+  suspendedJobs: z.array(z.object({ pid: z.number(), started: z.number() })).optional(),
 });
 export type TerminalMeta = z.infer<typeof TerminalMetaSchema>;
 
@@ -188,7 +206,20 @@ interface ManagedSession {
    * attach shows what its client missed, then its exit. It no longer counts as running.
    */
   ended: TerminalSessionEnd | null;
+  /** When the shell started, while the terminal is frozen. The number alone could be reused. */
+  frozen: { started: number } | null;
+  /** When it was last frozen or resumed here, on `performance.now()`'s clock. */
+  frozenChangedAt: number | null;
 }
+
+/** Loxel's own processes, as {@link TerminalManager.freeze} needs them. */
+export interface LoxelProcesses {
+  terminalHosts: readonly number[];
+  others: readonly number[];
+}
+
+/** Why a terminal was not frozen. */
+export type FreezeRefusal = "not_running" | "runs_loxel";
 
 /** What `get()` reports about a session. */
 export interface TerminalSessionView {
@@ -243,16 +274,19 @@ export class TerminalManager {
         attachment: 0,
         syncing: null,
         ended: info.ended ?? null,
+        frozen: null,
+        frozenChangedAt: null,
       });
     }
+    if (sessions.length > 0) this.updateFrozen();
     this.hooks.onSessionsChanged?.();
   }
 
   /** Every session that is running or starting in the host. `pid` is the shell's process number. */
-  running(): { id: string; meta: TerminalMeta; pid: number | null }[] {
+  running(): { id: string; meta: TerminalMeta; pid: number | null; isFrozen: boolean }[] {
     return [...this.sessions]
       .filter(([, session]) => !session.ended)
-      .map(([id, { meta, pid }]) => ({ id, meta, pid }));
+      .map(([id, { meta, pid, frozen }]) => ({ id, meta, pid, isFrozen: frozen !== null }));
   }
 
   /** The foreground program of each session whose host can tell; see `TerminalHost`. */
@@ -459,6 +493,8 @@ export class TerminalManager {
       attachment: 0,
       syncing: null,
       ended: null,
+      frozen: null,
+      frozenChangedAt: null,
     };
     this.sessions.set(id, session);
     this.hooks.onSessionsChanged?.();
@@ -550,6 +586,8 @@ export class TerminalManager {
   private onEnded(id: string, epoch: string, end: TerminalEnd): void {
     const session = this.sessions.get(id);
     if (!session || session.epoch !== epoch) return;
+    // If its host is gone, what is frozen would stay so for good. It has a hangup waiting.
+    this.resumeProcesses(session);
     this.sessions.delete(id);
     session.clients.sendExit(end);
     this.hooks.onExit(id, end);
@@ -572,12 +610,13 @@ export class TerminalManager {
   /**
    * Input from `sink`, written only if it is the active client. A client claims the terminal
    * before its user's input, so what this drops are the replies of the other clients' xterms to
-   * terminal queries, which the active one answers already.
+   * terminal queries, which the active one answers already. A frozen terminal takes none: its
+   * programs would get it all once resumed, and a Ctrl+C among it would end them.
    */
   write(id: string, sink: TerminalSink, data: Uint8Array): void {
     const session = this.sessions.get(id);
     if (session) {
-      if (session.clients.isActive(sink)) this.host.write(id, data);
+      if (session.clients.isActive(sink) && !session.frozen) this.host.write(id, data);
       return;
     }
     const pending = this.starting.get(id);
@@ -606,7 +645,11 @@ export class TerminalManager {
 
   destroy(id: string): void {
     this.starting.delete(id);
-    if (!this.sessions.delete(id)) return;
+    const session = this.sessions.get(id);
+    if (!session) return;
+    // Stopped processes do not act on the hangup, and nothing could resume them afterwards.
+    this.resumeProcesses(session);
+    this.sessions.delete(id);
     this.host.destroy(id);
     this.hooks.onSessionsChanged?.();
   }
@@ -645,6 +688,122 @@ export class TerminalManager {
       session.meta = { ...session.meta, worktreePath: to };
       this.host.setMeta(id, session.meta);
     }
+  }
+
+  /**
+   * Freeze a terminal: its shell and everything below it stop until {@link resume}. Returns why
+   * not, if it cannot be frozen. It blocks for a few `ps`, so nothing can come in between.
+   */
+  freeze(id: string, loxel: LoxelProcesses): FreezeRefusal | null {
+    const session = this.sessions.get(id);
+    if (!session || session.ended || session.pid === null) return "not_running";
+    if (session.frozen) return null;
+    const { pid } = session;
+    const processes = listProcesses();
+    const shell = processes.get(pid);
+    // Only a terminal host starts shells, so any other process with this number is not the shell.
+    if (!shell || shell.zombie || !loxel.terminalHosts.includes(shell.parent)) return "not_running";
+    const below = descendantsOf([pid], processes);
+    const own = new Set([...loxel.terminalHosts, ...loxel.others]);
+    if (below.some((process) => own.has(process))) return "runs_loxel";
+
+    const suspendedJobs = below.flatMap((process) => {
+      const entry = processes.get(process);
+      return entry?.stopped ? [{ pid: process, started: entry.started }] : [];
+    });
+    this.setSuspendedJobs(id, session, suspendedJobs);
+    freezeTrees([pid]);
+    session.frozen = { started: shell.started };
+    session.frozenChangedAt = performance.now();
+    log.info(`Froze terminal ${id.slice(0, 8)} with ${below.length} process(es) below its shell`);
+    this.hooks.onSessionsChanged?.();
+    return null;
+  }
+
+  /** Let a frozen terminal run again. Returns whether there is such a terminal. */
+  resume(id: string): boolean {
+    const session = this.sessions.get(id);
+    if (!session || session.ended) return false;
+    if (!session.frozen) return true;
+    if (!this.resumeProcesses(session)) throw new Error("Could not list the terminal's processes");
+    this.setSuspendedJobs(id, session, []);
+    this.redraw(id, session);
+    log.info(`Resumed terminal ${id.slice(0, 8)}`);
+    this.hooks.onSessionsChanged?.();
+    return true;
+  }
+
+  private setSuspendedJobs(
+    id: string,
+    session: ManagedSession,
+    jobs: NonNullable<TerminalMeta["suspendedJobs"]>,
+  ): void {
+    const { suspendedJobs: before, ...meta } = session.meta;
+    if (!before && jobs.length === 0) return;
+    session.meta = jobs.length > 0 ? { ...meta, suspendedJobs: jobs } : meta;
+    this.host.setMeta(id, session.meta);
+  }
+
+  /** For a shutdown that ends the terminals. A host of an older build does not resume them. */
+  resumeAll(): void {
+    for (const session of this.sessions.values()) this.resumeProcesses(session);
+  }
+
+  /** Returns false if `ps` failed. The terminal is then still frozen. */
+  private resumeProcesses(session: ManagedSession): boolean {
+    const { pid, frozen, meta } = session;
+    if (!frozen || pid === null) return true;
+    const processes = listProcesses();
+    if (processes.size === 0) return false;
+    session.frozen = null;
+    session.frozenChangedAt = performance.now();
+    const shell = processes.get(pid);
+    if (shell && sameStart(shell.started, frozen.started)) {
+      resumeTrees([pid], meta.suspendedJobs, processes);
+    }
+    return true;
+  }
+
+  /**
+   * Have the program draw its screen again. Some, such as Claude Code, take being resumed for a
+   * return from Ctrl+Z and draw below the old screen. They clear it when the height changes.
+   */
+  private redraw(id: string, session: ManagedSession): void {
+    const { cols, rows } = session.clients.ptySize;
+    this.host.resize(id, cols, rows - 1);
+    setTimeout(() => {
+      if (this.sessions.get(id) === session) this.resizeHost(id, session);
+    }, REDRAW_RESIZE_MS);
+  }
+
+  /**
+   * Look at the processes again if `seen` differs from what is known, because something else than
+   * Loxel stopped or resumed a shell. `seen` can be older than the last freeze.
+   */
+  checkFrozen(seen: readonly { id: string; isFrozen: boolean }[]): void {
+    const differs = seen.some(({ id, isFrozen }) => {
+      const session = this.sessions.get(id);
+      return session && (session.frozen !== null) !== isFrozen;
+    });
+    if (differs && this.updateFrozen()) this.hooks.onSessionsChanged?.();
+  }
+
+  /** Read from the processes which terminals are frozen. Returns whether that changed any. */
+  private updateFrozen(): boolean {
+    const processes = listProcesses();
+    // `ps` failed.
+    if (processes.size === 0) return false;
+    let changed = false;
+    for (const session of this.sessions.values()) {
+      if (session.ended || session.pid === null) continue;
+      const changedAt = session.frozenChangedAt;
+      if (changedAt !== null && performance.now() - changedAt < FROZEN_SETTLE_MS) continue;
+      const shell = processes.get(session.pid);
+      const frozen = shell?.stopped ? { started: shell.started } : null;
+      if ((frozen === null) !== (session.frozen === null)) changed = true;
+      session.frozen = frozen;
+    }
+    return changed;
   }
 
   /** True if any running session has no client attached. */

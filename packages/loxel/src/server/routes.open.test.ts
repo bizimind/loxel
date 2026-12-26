@@ -103,6 +103,7 @@ describe("POST /api/open terminals and placement", () => {
         },
       }),
       agentTerminalPolicy: () => policy,
+      setTerminalFrozen: undefined as never,
       resourceMonitor: undefined as never,
       browserControl: {} as never,
     };

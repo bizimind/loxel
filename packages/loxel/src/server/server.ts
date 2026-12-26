@@ -1694,18 +1694,35 @@ const routeContext: RouteContext = {
     const running = terminalManager.running();
     const foreground = programs ? await terminalManager.foregroundProcesses() : {};
     return {
-      terminals: running.map(({ id, meta }) => ({
+      terminals: running.map(({ id, meta, isFrozen }) => ({
         id,
         worktreePath: meta.worktreePath,
         cwd: meta.cwd,
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
+        isFrozen,
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
   },
+  setTerminalFrozen: (id, isFrozen) => {
+    if (!isFrozen) return terminalManager.resume(id) ? null : "not_running";
+    return terminalManager.freeze(id, {
+      terminalHosts: terminalHosts.hostPids(),
+      others: [process.pid, ...(config.parentPid === null ? [] : [config.parentPid])],
+    });
+  },
   notifications: () => notificationStore.getAll(),
   resourceMonitor: {
-    usage: () => resourceMonitor.usage(),
+    usage: async () => {
+      const usage = await resourceMonitor.usage();
+      terminalManager.checkFrozen(usage.terminals);
+      // The sample can be older than the last freeze or resume.
+      const frozen = new Set(
+        terminalManager.running().flatMap(({ id, isFrozen }) => (isFrozen ? [id] : [])),
+      );
+      const terminals = usage.terminals.map((t) => ({ ...t, isFrozen: frozen.has(t.id) }));
+      return { ...usage, terminals };
+    },
     end: (processes) => resourceMonitor.end(processes),
     restartLanguageServer: (name, worktreePath) => {
       const manager = lspManagers.find((candidate) => candidate.name === name);
@@ -2090,6 +2107,7 @@ function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
     teardownProject(cwd);
   }
 
+  if (terminals === "end") terminalManager.resumeAll();
   // The hosts must have the disconnect before this process exits, or they take it for a crash.
   const terminalsLeft =
     terminals === "drop"
