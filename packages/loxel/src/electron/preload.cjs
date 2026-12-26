@@ -15,6 +15,8 @@ const WEBVIEW_KEYSTROKE = "keybindings:webview-keystroke";
 const WEBVIEW_FOCUSED = "keybindings:webview-focused";
 const COPY_WEBVIEW_IMAGE = "browser:copy-image-at";
 const BROWSER_PAGE_USAGE = "browser:page-usage";
+const BROWSER_PAGE_PLACE = "browser:page-place";
+const BROWSER_PAGE_PROCESSES = "browser:page-processes";
 const BROWSER_PAGE_SET_FROZEN = "browser:page-set-frozen";
 const BROWSER_FAVICON_LOAD = "browser:favicon-load";
 const BROWSER_INCOGNITO_TABS = "browser:incognito-tabs";
@@ -135,6 +137,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   copyWebviewImage: (webContentsId, x, y) =>
     ipcRenderer.send(COPY_WEBVIEW_IMAGE, webContentsId, x, y),
   getBrowserPageUsage: (webContentsIds) => ipcRenderer.invoke(BROWSER_PAGE_USAGE, webContentsIds),
+  setBrowserPagePlace: (webContentsId, place) =>
+    ipcRenderer.send(BROWSER_PAGE_PLACE, webContentsId, place),
+  getBrowserPageProcesses: () => ipcRenderer.invoke(BROWSER_PAGE_PROCESSES),
   setBrowserPageFrozen: (webContentsId, frozen) =>
     ipcRenderer.invoke(BROWSER_PAGE_SET_FROZEN, webContentsId, frozen),
   loadFavicon: (url, pageUrl, webContentsId, incognito) =>

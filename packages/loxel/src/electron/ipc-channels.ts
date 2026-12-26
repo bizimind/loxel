@@ -44,6 +44,10 @@ export const WEBVIEW_FOCUSED = "keybindings:webview-focused";
 export const COPY_WEBVIEW_IMAGE = "browser:copy-image-at";
 /** Measure the window's background browser pages (see browser-page-lifecycle.ts). */
 export const BROWSER_PAGE_USAGE = "browser:page-usage";
+/** Renderer → main: which tab one of the window's pages is in (`BrowserPagePlace`). */
+export const BROWSER_PAGE_PLACE = "browser:page-place";
+/** The processes of every window's browser pages (see browser-page-processes.ts). */
+export const BROWSER_PAGE_PROCESSES = "browser:page-processes";
 /** Freeze one of the window's background browser pages, or resume it. */
 export const BROWSER_PAGE_SET_FROZEN = "browser:page-set-frozen";
 /**

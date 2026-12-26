@@ -50,6 +50,15 @@ interface Window {
     getBrowserPageUsage: (
       webContentsIds: number[],
     ) => Promise<import("@/electron/browser-page-protocol").BrowserPagesUsage>;
+    /** Tell main which tab one of this window's webviews is in. */
+    setBrowserPagePlace: (
+      webContentsId: number,
+      place: import("@/electron/browser-page-protocol").BrowserPagePlace,
+    ) => void;
+    /** The processes that the browser pages of every window run in. */
+    getBrowserPageProcesses: () => Promise<
+      import("@/electron/browser-page-protocol").BrowserPageProcesses[]
+    >;
     /**
      * Freeze one of this window's hidden webviews (tasks and timers stop), or resume it. Resolves
      * whether it is now in that state.
