@@ -51,34 +51,40 @@ export interface MacProcess {
 const decoder = new TextDecoder();
 
 function load() {
-  const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
-    sysctl: {
-      args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64],
-      returns: FFIType.i32,
-    },
-  });
-  return { sysctl: symbols.sysctl, processes: new Uint8Array(MAX_PROCESSES * ENTRY_BYTES) };
+  try {
+    const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
+      sysctl: {
+        args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64],
+        returns: FFIType.i32,
+      },
+    });
+    return symbols.sysctl;
+  } catch {
+    return null;
+  }
 }
 
-let library: ReturnType<typeof load> | undefined;
+let sysctl: ReturnType<typeof load> | undefined;
+let processesBuffer: Uint8Array | undefined;
 const query = new Int32Array(3);
 const size = new BigUint64Array(1);
 const argumentsBuffer = new Uint8Array(ARGUMENTS_BUFFER_BYTES);
 
 /** The part of `buffer` that the system filled. It never writes past the end, and fails instead. */
 function read(name: readonly [number, number, number], buffer: Uint8Array): Uint8Array | null {
-  library ??= load();
+  if (sysctl === undefined) sysctl = load();
+  if (!sysctl) return null;
   query.set(name);
   size[0] = BigInt(buffer.byteLength);
-  if (library.sysctl(ptr(query), query.length, ptr(buffer), ptr(size), null, 0) !== 0) return null;
+  if (sysctl(ptr(query), query.length, ptr(buffer), ptr(size), null, 0) !== 0) return null;
   const length = Number(size[0]);
   return length > 0 && length <= buffer.byteLength ? buffer.subarray(0, length) : null;
 }
 
 /** All processes of the system, also those of other users. */
 export function listMacProcesses(): MacProcess[] | null {
-  library ??= load();
-  const entries = read([CTL_KERN, KERN_PROC, KERN_PROC_ALL], library.processes);
+  processesBuffer ??= new Uint8Array(MAX_PROCESSES * ENTRY_BYTES);
+  const entries = read([CTL_KERN, KERN_PROC, KERN_PROC_ALL], processesBuffer);
   const processes = entries && parseMacProcesses(entries, terminalDevice);
   // This process is always there. If it is not, the entries are not what they should be.
   return processes?.some(({ pid }) => pid === process.pid) ? processes : null;
@@ -137,9 +143,7 @@ export function readMacArguments(pid: number): string[] | null {
  * environment the system hides. Null for a process of another user, or one that has ended.
  */
 export function readMacEnvironment(pid: number): string | null {
-  return readProcess(pid, ({ environment }) =>
-    decoder.decode(environment).replaceAll("\0", " ").trim(),
-  );
+  return readProcess(pid, (parsed) => parsed.environment().join(" "));
 }
 
 function readProcess<T>(pid: number, pick: (parsed: ParsedArguments) => T): T | null {
@@ -154,8 +158,8 @@ function readProcess<T>(pid: number, pick: (parsed: ParsedArguments) => T): T | 
 
 interface ParsedArguments {
   arguments: string[];
-  /** What follows the arguments: `NAME=value` strings, each ending with a zero byte. */
-  environment: Uint8Array;
+  /** Reads the `NAME=value` strings. Only when asked, because they can hold secrets. */
+  environment: () => string[];
 }
 
 /**
@@ -180,7 +184,17 @@ export function parseMacArguments(bytes: Uint8Array): ParsedArguments | null {
     found.push(decoder.decode(bytes.subarray(at, end)));
     at = end + 1;
   }
-  return { arguments: found, environment: bytes.subarray(at) };
+  return { arguments: found, environment: () => parseEnvironment(bytes.subarray(at)) };
+}
+
+/** Zero bytes can come first, where a process shortened its arguments. */
+function parseEnvironment(bytes: Uint8Array): string[] {
+  const start = bytes.findIndex((byte) => byte !== 0);
+  if (start === -1) return [];
+  const strings = decoder.decode(bytes.subarray(start)).split("\0");
+  // An empty string ends the environment. The system's own strings follow it.
+  const end = strings.indexOf("");
+  return end === -1 ? strings : strings.slice(0, end);
 }
 
 /** Where the string at `start` ends: at a zero byte, or at the end of `bytes`. */

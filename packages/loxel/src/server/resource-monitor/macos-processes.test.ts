@@ -18,20 +18,30 @@ function argumentBytes(count: number, path: string, strings: string[]): Uint8Arr
 
 function parse(count: number, path: string, strings: string[]) {
   const parsed = parseMacArguments(argumentBytes(count, path, strings));
-  return parsed && [parsed.arguments, new TextDecoder().decode(parsed.environment)];
+  return parsed && [parsed.arguments, parsed.environment()];
 }
 
 describe("parseMacArguments", () => {
   test("splits the arguments from the environment, whatever the length of the path", () => {
     for (const path of ["/bin/ab", "/bin/abc", "/bin/a b/node"]) {
       const strings = ["node", "", "a b.js", "TOKEN=x", "HOME=/a"];
-      expect(parse(3, path, strings)).toEqual([["node", "", "a b.js"], "TOKEN=x\0HOME=/a\0"]);
+      expect(parse(3, path, strings)).toEqual([
+        ["node", "", "a b.js"],
+        ["TOKEN=x", "HOME=/a"],
+      ]);
     }
   });
 
   test("does not take the environment for the arguments of a process that emptied them", () => {
     expect(parse(1, "/usr/bin/perl", ["", "", "", "TOKEN=x"])?.[0]).toEqual([""]);
     expect(parse(2, "/usr/bin/perl", ["", "", "TOKEN=x"])?.[0]).toEqual(["", ""]);
+  });
+
+  test("ends the environment before the system's own strings", () => {
+    // The process has made its arguments shorter.
+    const strings = ["node", "", "", "A=1", "LOXEL_WORKTREE=/a b", "", "", "ptr_munge=", ""];
+    expect(parse(1, "/bin/node", strings)?.[1]).toEqual(["A=1", "LOXEL_WORKTREE=/a b"]);
+    expect(parse(1, "/bin/node", ["node"])?.[1]).toEqual([]);
   });
 
   test("accepts what is cut off, and refuses what it does not know", () => {
@@ -101,7 +111,7 @@ describe.if(process.platform === "darwin")("on this computer", () => {
         "a b",
         "",
       ]);
-      expect(readMacEnvironment(proc.pid)).toContain("MARKER=x y");
+      expect(readMacEnvironment(proc.pid)).toBe("MARKER=x y");
     } finally {
       await proc.stdin.end();
       await proc.exited;
