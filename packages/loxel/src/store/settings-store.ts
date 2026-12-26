@@ -683,6 +683,8 @@ export interface SettingsState {
   autoRevealInExplorer: boolean;
   /** Check for updates when the server starts. The server reads this from the persisted settings. */
   autoCheckForUpdates: boolean;
+  /** Keep a history for the Resource Monitor. The server reads this, and deletes it when off. */
+  resourceHistory: boolean;
   browser: BrowserSettings;
 
   // Transient UI state (not persisted)
@@ -756,6 +758,7 @@ export interface SettingsState {
 
   // Updates
   setAutoCheckForUpdates: (enabled: boolean) => void;
+  setResourceHistory: (enabled: boolean) => void;
 
   // Browser actions
   /** Allow or block notifications from a site, or forget its decision (`null`) so it asks again. */
@@ -819,6 +822,7 @@ export function persistedSettings(state: SettingsState) {
     fileAssociations: state.fileAssociations,
     autoRevealInExplorer: state.autoRevealInExplorer,
     autoCheckForUpdates: state.autoCheckForUpdates,
+    resourceHistory: state.resourceHistory,
     browser: state.browser,
   };
 }
@@ -842,6 +846,7 @@ const DEFAULT_SETTINGS: ReturnType<typeof persistedSettings> = {
   fileAssociations: [],
   autoRevealInExplorer: false,
   autoCheckForUpdates: true,
+  resourceHistory: true,
   browser: {
     notificationSites: {},
     notificationMutes: {},
@@ -1145,6 +1150,8 @@ export const useSettingsStore = create<SettingsState>()(
       // -- Updates --
 
       setAutoCheckForUpdates: (enabled) => set({ autoCheckForUpdates: enabled }),
+
+      setResourceHistory: (enabled) => set({ resourceHistory: enabled }),
 
       // -- Browser --
 

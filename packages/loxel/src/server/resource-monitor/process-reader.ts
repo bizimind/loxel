@@ -2,7 +2,8 @@
  * Reads the system's processes for the Resource Monitor. All processes are listed, but the details
  * are only read for the ones Loxel runs.
  */
-import { readFile } from "node:fs/promises";
+import { readFile, readlink } from "node:fs/promises";
+import { basename } from "node:path";
 
 import { PS_ENV, isStoppedState, parseProcessStart } from "@/lib/process-tree";
 
@@ -39,6 +40,8 @@ export interface ListedProcess {
   discardsChildren: boolean;
   /** On macOS it can be cut to 16 bytes. The one in {@link ProcessDetails} is whole. */
   name: string;
+  /** The process may have written `name` itself, so it can hold anything, such as arguments. */
+  isNameUnsafe?: boolean;
 }
 
 interface PsProcess extends ListedProcess {
@@ -47,6 +50,8 @@ interface PsProcess extends ListedProcess {
 
 export interface ProcessDetails {
   name: string;
+  /** The name of its program's file. Only on Linux, and if it can be read. */
+  fileName?: string;
   command: string;
   memoryBytes: number;
   /** Only for another user's process on macOS, whose CPU time `ps` can read and Loxel cannot. */
@@ -107,7 +112,8 @@ export async function listAllProcesses(): Promise<ListedProcess[]> {
     const processes = listMacProcesses();
     if (processes) return processes;
   }
-  return parseProcessList(await ps(["-A", "-o", LIST_COLUMNS]));
+  const processes = parseProcessList(await ps(["-A", "-o", LIST_COLUMNS]));
+  return processes.map((process) => ({ ...process, isNameUnsafe: true }));
 }
 
 /** A `ps` CPU time in seconds: `[[days-]hours:]minutes:seconds[.hundredths]`. */
@@ -172,19 +178,27 @@ async function readDetailsWithPs(pids: readonly number[]): Promise<Map<number, P
   return details;
 }
 
+/** The file name in a `/proc/<pid>/exe` link. Linux marks a file that was replaced since. */
+export function linuxFileName(link: string): string {
+  return basename(link.replace(/ \(deleted\)$/, ""));
+}
+
 async function readLinuxDetails(
   processes: readonly ListedProcess[],
 ): Promise<Map<number, ProcessDetails>> {
   const read = await Promise.all(
     processes.map(async ({ pid, name }) => {
       try {
-        const [status, cmdline] = await Promise.all([
+        const [status, cmdline, file] = await Promise.all([
           readFile(`/proc/${pid}/status`, "utf8"),
           readFile(`/proc/${pid}/cmdline`, "utf8"),
+          // Not allowed for some processes.
+          readlink(`/proc/${pid}/exe`).catch(() => null),
         ]);
         const command = cmdline.replaceAll("\0", " ").trim();
         const details: ProcessDetails = {
           name,
+          ...(file === null ? {} : { fileName: linuxFileName(file) }),
           command: limitCommand(command || name),
           memoryBytes: parseLinuxMemory(status),
         };
