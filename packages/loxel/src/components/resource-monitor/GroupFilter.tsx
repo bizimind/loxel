@@ -8,21 +8,26 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
 } from "@/components/ui/context-menu";
-import { RESOURCE_GROUPS, type ResourceGroup } from "@/lib/resource-tree";
+import {
+  type GroupChoices,
+  isGroupShown,
+  RESOURCE_GROUPS,
+  type ResourceGroup,
+} from "@/lib/resource-tree";
 import { useUIStore } from "@/store/ui";
 
-const NOT_TERMINALS = RESOURCE_GROUPS.map(({ id }) => id).filter((id) => id !== "terminals");
+/** A choice for every group. */
+const choose = (isShown: (id: ResourceGroup) => boolean): GroupChoices =>
+  Object.fromEntries(RESOURCE_GROUPS.map(({ id }) => [id, isShown(id)]));
 
 /** Picks which groups of tabs and processes the monitor shows. */
 export function GroupFilter({ className }: { className?: string }) {
-  const hidden = useUIStore((s) => s.resourceMonitorHidden);
-  const setHidden = useUIStore((s) => s.setResourceMonitorHidden);
+  const groups = useUIStore((s) => s.resourceMonitorGroups);
+  const setGroups = useUIStore((s) => s.setResourceMonitorGroups);
   const [menu, setMenu] = useState<{ x: number; y: number; dialog: HTMLElement | null } | null>(
     null,
   );
-  const toggle = (group: ResourceGroup, shown: boolean) =>
-    setHidden(shown ? hidden.filter((id) => id !== group) : [...hidden, group]);
-  const shownCount = RESOURCE_GROUPS.filter(({ id }) => !hidden.includes(id)).length;
+  const shownCount = RESOURCE_GROUPS.filter(({ id }) => isGroupShown(groups, id)).length;
   return (
     <div className={className}>
       <Button
@@ -52,16 +57,18 @@ export function GroupFilter({ className }: { className?: string }) {
           {RESOURCE_GROUPS.map(({ id, label }) => (
             <ContextMenuCheckboxItem
               key={id}
-              checked={!hidden.includes(id)}
+              checked={isGroupShown(groups, id)}
               closeOnClick={false}
-              onCheckedChange={(shown) => toggle(id, shown)}
+              onCheckedChange={(shown) => setGroups({ [id]: shown })}
             >
               {label}
             </ContextMenuCheckboxItem>
           ))}
           <ContextMenuSeparator />
-          <ContextMenuItem onClick={() => setHidden(NOT_TERMINALS)}>Only Terminals</ContextMenuItem>
-          <ContextMenuItem onClick={() => setHidden([])}>Show All</ContextMenuItem>
+          <ContextMenuItem onClick={() => setGroups(choose((id) => id === "terminals"))}>
+            Only Terminals
+          </ContextMenuItem>
+          <ContextMenuItem onClick={() => setGroups(choose(() => true))}>Show All</ContextMenuItem>
         </ContextMenu>
       )}
     </div>

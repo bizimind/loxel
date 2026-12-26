@@ -1,7 +1,8 @@
 /**
  * Builds the Resource Monitor's rows from the server's report (`api/resource-usage-model.ts`):
- * project > worktree > terminal or language server > processes. Each process is counted once. A
- * language server's row links to the tabs that use it, and they get none of its use.
+ * project > worktree > terminal, language server or browser page > processes. Each process is counted
+ * once. What several tabs use, a language server or a process that browser pages share, has a row of
+ * its own that links to them, and they get none of its use.
  */
 import type {
   ProcessIdentity,
@@ -9,6 +10,7 @@ import type {
   ResourceUsage,
   TerminalUsage,
 } from "@/api/resource-usage-model";
+import type { BrowserPageProcesses } from "@/electron/browser-page-protocol";
 
 /** This many processes of one name, side by side or nested in a chain, share one row. */
 const MIN_GROUP_SIZE = 4;
@@ -62,7 +64,14 @@ export const RESOURCE_GROUPS = [
 ] as const;
 export type ResourceGroup = (typeof RESOURCE_GROUPS)[number]["id"];
 /** Hidden until the user shows them: these tabs have no process of their own. */
-export const DEFAULT_HIDDEN_GROUPS: readonly ResourceGroup[] = ["editors", "browserPages", "diffs"];
+export const DEFAULT_HIDDEN_GROUPS: readonly ResourceGroup[] = ["editors", "diffs"];
+
+/** The groups the user showed or hid. The others keep their default. */
+export type GroupChoices = Readonly<Partial<Record<ResourceGroup, boolean>>>;
+
+export function isGroupShown(chosen: GroupChoices, id: ResourceGroup): boolean {
+  return chosen[id] ?? !DEFAULT_HIDDEN_GROUPS.includes(id);
+}
 
 /** A tab open in one of Loxel's windows. */
 export interface MonitorTab {
@@ -84,6 +93,9 @@ export type ResourceNodeKind =
   | "terminal"
   | "languageServer"
   | "tab"
+  | "browserPage"
+  | "sharedPageProcess"
+  | "sharedPageProcesses"
   | "process"
   | "group"
   | "loxel"
@@ -110,8 +122,11 @@ export interface ResourceNode {
   tab?: MonitorTab;
   /** The tabs that use it. */
   usedBy?: MonitorTab[];
-  /** The language servers a tab uses. `id` is the server's row, `name` its name on the server. */
-  uses?: { id: string; label: string; name: string }[];
+  /**
+   * The rows of what a tab uses together with others. `languageServer` is its name on the server,
+   * and unset for a process that browser pages share.
+   */
+  uses?: { id: string; label: string; languageServer?: string }[];
   /** The number of processes in a group. */
   count?: number;
   /** The number of processes in the row and below it. */
@@ -147,6 +162,8 @@ export interface ResourceNames {
 export interface ResourceTreeOptions {
   names: ResourceNames;
   tabs: readonly MonitorTab[];
+  /** The browser pages of every window. */
+  pages: readonly BrowserPageProcesses[];
   /** The groups to leave out. */
   hidden: ReadonlySet<ResourceGroup>;
 }
@@ -321,7 +338,7 @@ function placed(places: Places, path: string | null, node: ResourceNode): void {
 
 export function buildResourceTree(
   usage: ResourceUsage,
-  { names, tabs, hidden }: ResourceTreeOptions,
+  { names, tabs, pages, hidden }: ResourceTreeOptions,
 ): ResourceNode[] {
   const places: Places = new Map();
   const tabOfTerminal = terminalTabs(tabs);
@@ -346,12 +363,26 @@ export function buildResourceTree(
     placed(places, tab.worktreePath, tabNode(tab, servers));
   }
 
+  const browser = browserPageNodes(usage.processes, pages);
+  const showsPages = !hidden.has("browserPages");
+  for (const { worktreePath, node } of showsPages ? browser.placed : []) {
+    placed(places, worktreePath, node);
+  }
+
   const shared = listed.filter(({ languageServer }) => languageServer?.worktreePath === null);
   const detached = detachedNode(usage.processes, names, tabOfTerminal);
   return [
     ...projectNodes(places, names),
+    ...(showsPages && browser.acrossWorktrees.length > 0
+      ? [
+          container(
+            { id: "shared-pages", kind: "sharedPageProcesses", label: "Shared browser processes" },
+            browser.acrossWorktrees,
+          ),
+        ]
+      : []),
     ...(detached && !hidden.has("detached") ? [detached] : []),
-    ...(hidden.has("loxel") ? [] : [loxelNode(usage.processes, shared)]),
+    ...(hidden.has("loxel") ? [] : [loxelNode(browser.others, shared)]),
   ];
 }
 
@@ -432,7 +463,9 @@ function languageServerNodes(
 
 function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {
   const uses = servers.flatMap(({ id, label, languageServer, usedBy }) =>
-    languageServer && usedBy?.includes(tab) ? [{ id, label, name: languageServer.name }] : [],
+    languageServer && usedBy?.includes(tab)
+      ? [{ id, label, languageServer: languageServer.name }]
+      : [],
   );
   return {
     id: `tab:${tab.windowId}:${tab.worktreePath ?? ""}:${tab.id}`,
@@ -445,6 +478,101 @@ function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNod
     tab,
     uses,
   };
+}
+
+interface BrowserPageNodes {
+  placed: { worktreePath: string | null; node: ResourceNode }[];
+  /** The rows of processes shared by pages of several worktrees. */
+  acrossWorktrees: ResourceNode[];
+  /** The processes that no page runs in. */
+  others: ProcessUsage[];
+}
+
+/**
+ * The rows of browser pages. The server counts their processes for the app, since only the app knows
+ * which page each belongs to. A process that several pages share gets a row of its own, linked to
+ * them: how much of it each page uses is not known.
+ */
+function browserPageNodes(
+  processes: readonly ProcessUsage[],
+  pages: readonly BrowserPageProcesses[],
+): BrowserPageNodes {
+  const ofApp = new Map(
+    processes.flatMap((process) =>
+      process.owner.kind === "loxel" && process.owner.part === "app"
+        ? [[process.pid, process] as const]
+        : [],
+    ),
+  );
+  const pagesIn = new Map<number, BrowserPageProcesses[]>();
+  for (const page of pages) {
+    for (const pid of page.pids) {
+      if (!ofApp.has(pid)) continue;
+      const sharing = pagesIn.get(pid);
+      if (sharing) sharing.push(page);
+      else pagesIn.set(pid, [page]);
+    }
+  }
+
+  const placed: BrowserPageNodes["placed"] = [];
+  const acrossWorktrees: ResourceNode[] = [];
+  const sharedOf = new Map<number, ResourceNode>();
+  for (const [pid, sharing] of pagesIn) {
+    const process = ofApp.get(pid);
+    const [first] = sharing;
+    if (!process || !first || sharing.length === 1) continue;
+    const node: ResourceNode = {
+      ...processNode(process, []),
+      kind: "sharedPageProcess",
+      label: `Shared by ${sharing.length} pages`,
+      detail: undefined,
+      usedBy: sharing.flatMap((page) => pageTab(page) ?? []),
+    };
+    sharedOf.set(pid, node);
+    const { worktreePath } = first;
+    if (sharing.every((page) => page.worktreePath === worktreePath)) {
+      placed.push({ worktreePath, node });
+    } else {
+      acrossWorktrees.push(node);
+    }
+  }
+
+  for (const page of pages) {
+    const known = page.pids.filter((pid) => pagesIn.has(pid));
+    // Its processes started after the sample, or it crashed.
+    if (known.length === 0) continue;
+    const alone = known.flatMap((pid) => (sharedOf.has(pid) ? [] : (ofApp.get(pid) ?? [])));
+    const main = alone.find(({ pid }) => pid === page.pids[0]);
+    const children = alone
+      .filter((process) => process !== main)
+      .map((process): ResourceNode => ({
+        ...processNode(process, []),
+        label: "Embedded page",
+        detail: undefined,
+      }));
+    const own = main ? ownUsage(main) : null;
+    const tab = pageTab(page);
+    const node: ResourceNode = {
+      id: `page:${page.webContentsId}`,
+      kind: "browserPage",
+      label: tab?.title ?? "Incognito",
+      own,
+      total: sumUsage([...(own ? [own] : []), ...children.map(({ total }) => total)]),
+      children,
+      size: alone.length,
+      ...(tab ? { tab } : {}),
+      uses: known.flatMap((pid) => {
+        const shared = sharedOf.get(pid);
+        return shared ? [{ id: shared.id, label: shared.label }] : [];
+      }),
+    };
+    placed.push({ worktreePath: page.worktreePath, node });
+  }
+  return { placed, acrossWorktrees, others: processes.filter(({ pid }) => !pagesIn.has(pid)) };
+}
+
+function pageTab({ tab, worktreePath }: BrowserPageProcesses): MonitorTab | null {
+  return tab && { ...tab, worktreePath, group: "browserPages" };
 }
 
 function folderName(path: string): string {
@@ -627,7 +755,7 @@ function sortValue(node: ResourceNode, { column, own }: Sort): number | string |
 }
 
 /** These rows come last in every order. */
-const LAST_KINDS: readonly ResourceNodeKind[] = ["detached", "loxel"];
+const LAST_KINDS: readonly ResourceNodeKind[] = ["sharedPageProcesses", "detached", "loxel"];
 
 export function compareNodes(a: ResourceNode, b: ResourceNode, sort: Sort): number {
   const rank = LAST_KINDS.indexOf(a.kind) - LAST_KINDS.indexOf(b.kind);

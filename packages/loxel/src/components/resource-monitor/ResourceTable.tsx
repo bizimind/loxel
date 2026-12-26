@@ -6,6 +6,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ClockArrowDownIcon,
+  GlobeIcon,
   Link2Icon,
   type LucideIcon,
   SnowflakeIcon,
@@ -200,8 +201,9 @@ const tabKey = ({ windowId, worktreePath, id }: MonitorTab) =>
 
 /** The key that a row and its tags share, for highlighting. */
 function rowKey({ kind, id, tab }: ResourceNode): string | null {
-  if (kind === "languageServer") return id;
-  return (kind === "tab" || kind === "terminal") && tab ? tabKey(tab) : null;
+  if (kind === "languageServer" || kind === "sharedPageProcess") return id;
+  const isTab = kind === "tab" || kind === "browserPage" || kind === "terminal";
+  return isTab && tab ? tabKey(tab) : null;
 }
 
 export function ResourceTable({
@@ -219,7 +221,7 @@ export function ResourceTable({
 }: ResourceTableProps) {
   const resized = useUIStore((s) => s.resourceMonitorColumns);
   const setWidth = useUIStore((s) => s.setResourceMonitorColumn);
-  // Only language servers and the tabs that use them have links.
+  // Only what tabs share, such as a language server, and those tabs have links.
   const hasLinks = rows.some(({ node }) => node.usedBy?.length || node.uses?.length);
   const showsLinks = useUIStore((s) => isColumnShown(s.resourceMonitorShown, "links")) && hasLinks;
   const resourceColumns = resources.map((id) => RESOURCE_COLUMNS[id]);
@@ -450,7 +452,7 @@ function ResourceRow({
 }: ResourceRowProps) {
   const key = rowKey(node);
   const isTop = depth === 0 && node.own === null;
-  const isContainer = node.own === null && node.kind !== "tab";
+  const isContainer = node.own === null && node.kind !== "tab" && node.kind !== "browserPage";
   return (
     <tr
       className={cn(
@@ -563,11 +565,12 @@ function UsageCell({ node, column, full, isOwnFirst }: UsageCellProps) {
   const { id, format, high, describe } = column;
   const total = amountOf(node.total, id);
   const own = node.own && amountOf(node.own, id);
-  // A tab has no process.
-  if (node.kind === "tab" || total === null) {
+  // A tab has no process, and a browser page can have none of its own.
+  const hasProcess = node.kind !== "tab" && !(node.kind === "browserPage" && node.size === 0);
+  if (!hasProcess || total === null) {
     // Every process has a CPU number from the second sample on. What is still missing then cannot
     // be read.
-    const isWaiting = node.kind !== "tab" && node.total.cpu === null;
+    const isWaiting = hasProcess && node.total.cpu === null;
     return <td className={cn(NUMBER_CELL, "text-muted-foreground")}>{isWaiting ? "…" : "–"}</td>;
   }
   const isHigh = total >= high;
@@ -640,19 +643,20 @@ type LinksProps = { node: ResourceNode } & Pick<
   "highlighted" | "onShowTab" | "onHighlight"
 >;
 
-/** Tags for the tabs a language server serves, or the servers a tab uses. */
+/** Tags for the tabs that use the row, or the rows a tab uses. */
 function Links({ node, highlighted, onShowTab, onHighlight }: LinksProps) {
   const tags = [
     ...(node.usedBy ?? []).map((tab) => ({
       key: tabKey(tab),
       label: tab.title,
-      iconFile: tab.title,
+      // Undefined for what browser pages use.
+      iconFile: tab.group === "browserPages" ? undefined : tab.title,
       show: () => onShowTab(tab),
     })),
-    ...(node.uses ?? []).map(({ id, label, name }) => ({
+    ...(node.uses ?? []).map(({ id, label, languageServer }) => ({
       key: id,
       label,
-      iconFile: serverIconFile(name),
+      iconFile: languageServer && serverIconFile(languageServer),
       show: undefined,
     })),
   ];
@@ -674,7 +678,11 @@ function Links({ node, highlighted, onShowTab, onHighlight }: LinksProps) {
             key === highlighted && "border-link text-foreground",
           )}
         >
-          <FileTypeIcon filename={iconFile} className="size-3.5 shrink-0" />
+          {iconFile ? (
+            <FileTypeIcon filename={iconFile} className="size-3.5 shrink-0" />
+          ) : (
+            <GlobeIcon className="size-3.5 shrink-0" aria-hidden />
+          )}
           <span className="truncate">{label}</span>
         </button>
       ))}

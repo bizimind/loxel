@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ProcessOwner, ProcessUsage, ResourceUsage } from "@/api/resource-usage-model";
+import type { BrowserPageProcesses } from "@/electron/browser-page-protocol";
 
 import {
   DEFAULT_HIDDEN_GROUPS,
@@ -96,8 +97,9 @@ function build(
   processes: ProcessUsage[],
   tabs: MonitorTab[] = [],
   hidden: readonly ResourceGroup[] = DEFAULT_HIDDEN_GROUPS,
+  pages: BrowserPageProcesses[] = [],
 ) {
-  return buildResourceTree(usageOf(processes), { names, tabs, hidden: new Set(hidden) });
+  return buildResourceTree(usageOf(processes), { names, tabs, pages, hidden: new Set(hidden) });
 }
 
 function find(nodes: readonly ResourceNode[], id: string): ResourceNode {
@@ -161,7 +163,7 @@ describe("buildResourceTree", () => {
       kind: "tab",
       own: null,
       total: { cpu: null, memory: 0 },
-      uses: [{ id: "process:1", label: "TypeScript", name: "ts-lsp" }],
+      uses: [{ id: "process:1", label: "TypeScript", languageServer: "ts-lsp" }],
     });
   });
 
@@ -280,6 +282,93 @@ describe("buildResourceTree", () => {
   test("says that CPU is not measured yet, rather than none", () => {
     const [project] = build([proc(1, null, "zsh", TERMINAL, { cpu: null }, null)]);
     expect(project!.total.cpu).toBeNull();
+  });
+});
+
+describe("browser pages", () => {
+  const APP: ProcessOwner = { kind: "loxel", part: "app" };
+  const OTHER = "/repo/.worktrees/other";
+  const page = (
+    id: number,
+    pids: number[],
+    {
+      worktreePath = WORKTREE,
+      incognito = false,
+    }: { worktreePath?: string; incognito?: boolean } = {},
+  ): BrowserPageProcesses => ({
+    webContentsId: id,
+    worktreePath,
+    pids,
+    tab: incognito ? null : { windowId: "w", id: `browser-${id}`, title: `Page ${id}` },
+  });
+  const app = [
+    proc(1, null, "Loxel", APP),
+    proc(2, 1, "Loxel Helper", APP),
+    proc(3, 1, "Loxel Helper", APP, { cpu: 5 }),
+    proc(4, 1, "Loxel Helper", APP, { cpu: 7 }),
+  ];
+  const buildPages = (pages: BrowserPageProcesses[], hidden?: ResourceGroup[]) =>
+    build(app, [], hidden, pages);
+  /** The CPU of all rows at the top, where each process of `app` counts once. */
+  const sum = (tree: ResourceNode[]) =>
+    tree.reduce((total, node) => total + (node.total.cpu ?? 0), 0);
+
+  test("moves a page's processes from Loxel itself to a row in its worktree", () => {
+    const tree = buildPages([page(10, [3, 4])]);
+    expect(find(tree, `worktree:${WORKTREE}`).children.map(({ id }) => id)).toContain("page:10");
+    expect(find(tree, "page:10")).toMatchObject({
+      label: "Page 10",
+      own: { cpu: 5 },
+      total: { cpu: 12, memory: 20 },
+      tab: { id: "browser-10", worktreePath: WORKTREE, group: "browserPages" },
+      children: [{ id: "process:4", label: "Embedded page" }],
+    });
+    expect(find(tree, "loxel").total.cpu).toBe(2);
+    expect(sum(tree)).toBe(14);
+  });
+
+  test("gives a process that pages share a row of its own, linked to them", () => {
+    const tree = buildPages([page(10, [3]), page(11, [4, 3])]);
+    const shared = find(tree, "process:3");
+    expect(shared).toMatchObject({ label: "Shared by 2 pages", total: { cpu: 5 } });
+    expect(shared.usedBy?.map(({ title }) => title)).toEqual(["Page 10", "Page 11"]);
+    expect(shared.processes).toBeUndefined();
+    const uses = [{ id: "process:3", label: "Shared by 2 pages" }];
+    expect(find(tree, "page:10")).toMatchObject({ own: null, total: { cpu: null }, size: 0, uses });
+    expect(find(tree, "page:11")).toMatchObject({ own: { cpu: 7 }, total: { cpu: 7 }, uses });
+    expect(find(tree, `worktree:${WORKTREE}`).children).toContain(shared);
+    expect(sum(tree)).toBe(14);
+    expect(flattenProcesses(tree).filter(({ node }) => node.id === "process:3")).toHaveLength(1);
+  });
+
+  test("keeps a process shared across worktrees apart from them", () => {
+    const tree = buildPages([page(10, [3]), page(11, [3], { worktreePath: OTHER })]);
+    expect(find(tree, "shared-pages").children.map(({ id }) => id)).toEqual(["process:3"]);
+    expect(find(tree, `worktree:${OTHER}`).total.cpu).toBeNull();
+    expect(sum(tree)).toBe(14);
+  });
+
+  test("counts an incognito page without a title or a tab", () => {
+    const node = find(buildPages([page(10, [3], { incognito: true })]), "page:10");
+    expect(node).toMatchObject({ label: "Incognito", total: { cpu: 5 } });
+    expect(node.tab).toBeUndefined();
+  });
+
+  test("leaves out pages whose processes are not in the sample, and never takes others'", () => {
+    const processes = [...app, proc(5, null, "zsh")];
+    const tree = build(processes, [], undefined, [page(10, [999_999_999]), page(11, [5])]);
+    expect(find(tree, `worktree:${WORKTREE}`).children.map(({ kind }) => kind)).toEqual([
+      "terminal",
+    ]);
+    expect(find(tree, "loxel").total.cpu).toBe(14);
+  });
+
+  test("hides pages with their numbers", () => {
+    const tree = buildPages([page(10, [3]), page(11, [4]), page(12, [4])], ["browserPages"]);
+    expect(find(tree, `worktree:${WORKTREE}`).children.map(({ kind }) => kind)).toEqual([
+      "terminal",
+    ]);
+    expect(find(tree, "loxel").total.cpu).toBe(2);
   });
 });
 

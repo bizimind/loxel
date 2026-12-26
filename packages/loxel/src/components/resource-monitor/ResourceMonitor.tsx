@@ -5,6 +5,7 @@ import {
   MAX_GROUP_ROWS,
   type MonitorTab,
   RESOURCES,
+  RESOURCE_GROUPS,
   type Resource,
   type ResourceNode,
   type Sort,
@@ -14,6 +15,7 @@ import {
   filterTree,
   flattenProcesses,
   isColumnShown,
+  isGroupShown,
   matchesQuery,
   totalUsage,
 } from "@/lib/resource-tree";
@@ -53,7 +55,12 @@ function visibleSort(chosen: Sort, view: View, resources: readonly Resource[]): 
 const MAX_FLAT_ROWS = 300;
 
 /** The kinds of row that start expanded. */
-const OPEN_KINDS: ReadonlySet<ResourceNode["kind"]> = new Set(["project", "worktree", "detached"]);
+const OPEN_KINDS: ReadonlySet<ResourceNode["kind"]> = new Set([
+  "project",
+  "worktree",
+  "sharedPageProcesses",
+  "detached",
+]);
 
 interface ResourceMonitorProps {
   /** Called when the user goes to a tab. */
@@ -76,8 +83,11 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     [shownColumns],
   );
   const sort = useMemo(() => visibleSort(sorts[view], view, resources), [sorts, view, resources]);
-  const hiddenGroups = useUIStore((s) => s.resourceMonitorHidden);
-  const hidden = useMemo(() => new Set(hiddenGroups), [hiddenGroups]);
+  const groups = useUIStore((s) => s.resourceMonitorGroups);
+  const hidden = useMemo(
+    () => new Set(RESOURCE_GROUPS.map(({ id }) => id).filter((id) => !isGroupShown(groups, id))),
+    [groups],
+  );
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
   /** Rows the user expanded or collapsed. */
@@ -91,7 +101,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const places = useRef(new Map<string, number>());
 
   const tree = useMemo(
-    () => (usage ? buildResourceTree(usage, { names, tabs, hidden }) : []),
+    () => (usage ? buildResourceTree(usage, { names, tabs, pages: usage.pages, hidden }) : []),
     [usage, names, tabs, hidden],
   );
 

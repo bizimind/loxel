@@ -14,6 +14,14 @@ The server knows some processes by number: the app, itself, the terminal hosts, 
 
 A tab that uses a language server is linked to its row, never charged for it: the server is shared by the worktree's tabs, and Loxel cannot tell which one keeps it busy. The link comes from the languages the client declares (`getLanguageServerInfo` in [lsp-client.ts](../src/lib/lsp-client.ts)).
 
+**Browser pages** run below the app, so the server counts their processes for it. Only Electron's main process knows which page a process belongs to. Each window tells main which tab a page is in when the page loads (`setBrowserPagePlace`), and a window with the monitor open asks for the pages of all windows with each sample ([browser-page-processes.ts](../src/electron/browser-page-processes.ts)). The window then moves these processes from the app's row to the pages' rows (`browserPageNodes` in [resource-tree.ts](../src/lib/resource-tree.ts)). It only takes processes the server listed for the app, so nothing else can be taken for a page, and a process still counts once.
+
+- A page has a process of its own, and one for each other site it embeds, listed below it.
+- Pages can share a process, mostly that of a site they all embed. How much each of them uses is not known, so it is not split: the process gets a row of its own, linked to its pages as a language server is to its tabs. If the pages are in different worktrees, the row is under **Shared browser processes**.
+- Main sends no title, address or tab for an incognito page. Its row says "Incognito" and has no menu.
+- Only loaded pages are listed. Service workers, DevTools and windows that a page opened stay with the app, unless they run in a page's process.
+- In a normal browser there is no main process to ask, and so there are no pages.
+
 **Detached processes** were started in a terminal and are no longer below its shell. They are known two ways: the monitor remembers the terminal it saw each process in, and a process it never saw there is looked up by the `LOXEL_*` variables in its environment. Both are limits by design:
 
 - The environment must name this Loxel's CLI socket. An app and a dev or demo Loxel run side by side, and what runs in one's terminals is not detached from the other's. (A Loxel started in a terminal is itself below that terminal's shell, like any program, and ends with it.)
@@ -75,4 +83,4 @@ A cell shows the total, and beside it a smaller number for the own use where it 
 
 A row's actions are in its context menu ([RowMenu.tsx](../src/components/resource-monitor/RowMenu.tsx)), and a header's menu picks what the column sorts by and which columns are shown. The UI store keeps only the columns the user changed (`isColumnShown`), so a new column starts with its own default for everyone. A view whose sort column is hidden sorts by the first resource shown, or by name. Both menus are rendered inside the dialog (`container` of [context-menu.tsx](../src/components/ui/context-menu.tsx)), since a modal dialog covers everything outside it. The order of the rows stays fixed while a row's menu is open.
 
-The user can hide groups of rows (`RESOURCE_GROUPS` in [resource-tree.ts](../src/lib/resource-tree.ts)). This applies to tabs and top-level processes, never to what runs below them. Project and worktree totals only count what is listed, so that they match the rows below them. The bars at the top count everything (`totalUsage`).
+The user can hide groups of rows (`RESOURCE_GROUPS` in [resource-tree.ts](../src/lib/resource-tree.ts)). As with columns, the UI store keeps only the groups the user changed (`isGroupShown`). This applies to tabs and top-level processes, never to what runs below them. Project and worktree totals only count what is listed, so that they match the rows below them. The bars at the top count everything (`totalUsage`).

@@ -16,7 +16,9 @@
 import type { DockviewPanelApi } from "dockview-react";
 import { create } from "zustand";
 
-import { activeLayoutKey, type LayoutKey, layoutServer } from "./active-worktree";
+import { WINDOW_ID } from "@/lib/window-id";
+
+import { activeLayoutKey, type LayoutKey, layoutServer, layoutWorktree } from "./active-worktree";
 import { dropBrowserControlIntent, isBrowserPageControlled } from "./browser-control";
 import { hasPanelNotification, usePanelNotificationStore } from "./panel-notifications";
 import { useSettingsStore } from "./settings-store";
@@ -194,6 +196,11 @@ export function setBrowserPageWebContents(id: string, webContentsId: number): vo
   if (!page || page.webContentsId === webContentsId) return;
   setPages((pages) => {
     pages[id] = { ...page, webContentsId, frozen: false };
+  });
+  window.electronAPI?.setBrowserPagePlace(webContentsId, {
+    worktreePath: layoutWorktree(page.layoutKey)?.path ?? null,
+    windowId: WINDOW_ID,
+    panelId: id,
   });
 }
 

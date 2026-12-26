@@ -18,6 +18,8 @@ export function stubElectronAPI(overrides: Partial<ElectronAPI> = {}): ElectronA
     onWindowFullScreenChange: () => () => {},
     copyWebviewImage: () => {},
     getBrowserPageUsage: async () => ({ totalMemoryKB: 0, pages: [] }),
+    setBrowserPagePlace: () => {},
+    getBrowserPageProcesses: async () => [],
     setBrowserPageFrozen: async () => true,
     loadFavicon: async () => null,
     setHasIncognitoTabs: () => {},

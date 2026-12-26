@@ -7,6 +7,7 @@ import { localServerId } from "@/api/local-server";
 import type { ResourceUsage } from "@/api/resource-usage-model";
 import type { WindowTab } from "@/api/tabs-model";
 import { worktreeRef } from "@/api/worktree-ref";
+import type { BrowserPageProcesses } from "@/electron/browser-page-protocol";
 import { frontendLog } from "@/lib/frontend-logger";
 import { resolveLanguage } from "@/lib/resolve-language";
 import type { MonitorTab, ResourceGroup } from "@/lib/resource-tree";
@@ -15,6 +16,11 @@ import { windowTabs } from "@/lib/window-tabs";
 import { useSettingsStore } from "@/store/settings-store";
 
 import { queryKeys } from "./query-keys";
+
+/** What the processes use, and the browser pages among them. */
+export interface MonitorUsage extends ResourceUsage {
+  pages: BrowserPageProcesses[];
+}
 
 const log = frontendLog.child("ui");
 
@@ -25,12 +31,27 @@ const TABS_REFRESH_MS = 20_000;
 /** The start of a terminal panel's id. See `terminalPanelId`. */
 const TERMINAL_PANEL_PREFIX = "terminal-";
 
-/** What the processes use, from the window's own server. */
+/** Every window's browser pages. There are none in a normal browser. */
+async function browserPages(): Promise<BrowserPageProcesses[]> {
+  try {
+    return (await window.electronAPI?.getBrowserPageProcesses()) ?? [];
+  } catch (err) {
+    // Their processes are then listed under Loxel itself.
+    log.debug("Could not list the browser pages", { error: err });
+    return [];
+  }
+}
+
+/** What the processes use, from the window's own server, with the app's browser pages. */
 export function useResourceUsage() {
   const server = localServerId();
   return useQuery({
     queryKey: queryKeys.resourceUsage(server),
-    queryFn: () => api.getResourceUsage(server),
+    queryFn: async (): Promise<MonitorUsage> => {
+      // Asked together, so that a page and its processes are of the same moment.
+      const [usage, pages] = await Promise.all([api.getResourceUsage(server), browserPages()]);
+      return { ...usage, pages };
+    },
     refetchInterval: ({ state }) =>
       state.data?.machine.cpuPercent === null ? FIRST_REFRESH_MS : REFRESH_MS,
     // Do not show old numbers when the monitor is opened again.
@@ -39,12 +60,11 @@ export function useResourceUsage() {
   });
 }
 
-/** The group of each type of tab. The other types, such as files and drawings, are editors. */
-const TAB_GROUPS: Record<string, ResourceGroup> = {
-  terminal: "terminals",
-  browser: "browserPages",
-  diff: "diffs",
-};
+/**
+ * The group of each type of tab. The other types, such as files and drawings, are editors. Browser
+ * tabs are left out: `browserPages` lists the loaded ones.
+ */
+const TAB_GROUPS: Record<string, ResourceGroup> = { terminal: "terminals", diff: "diffs" };
 
 interface Place {
   worktreePath: string | null;
@@ -111,6 +131,7 @@ async function listTabs(places: readonly Place[]): Promise<MonitorTab[]> {
   );
   for (const { place, windowId, tabs } of answers) {
     for (const { id, title, type, filePath, terminalId } of tabs) {
+      if (type === "browser") continue;
       const key = JSON.stringify([place.worktreePath, windowId, id]);
       if (found.has(key)) continue;
       const language =

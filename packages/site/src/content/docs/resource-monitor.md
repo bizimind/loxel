@@ -11,14 +11,14 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 
 ## Find what's heavy
 
-**By Worktree** shows a tree: project, worktree, then its terminals and language servers. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU**, **Memory** or **Disk** to sort by own use instead, or drag the line beside its name to resize it.
+**By Worktree** shows a tree: project, worktree, then its terminals, language servers and browser pages. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU**, **Memory** or **Disk** to sort by own use instead, or drag the line beside its name to resize it.
 
 | Column        | What it shows                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------- |
 | **CPU**       | Use by the row and everything below it. 100% is one core, so a busy build can go well past that          |
 | **Memory**    | Memory held by the row and everything below it, including what your computer compressed or moved to disk |
 | **Disk**      | Data read and written per second by the row and everything below it. Hidden at first                     |
-| **Linked to** | The tabs that use a language server. Click one to go to it                                               |
+| **Linked to** | The tabs that share a language server or a browser process. Click one to go to it                        |
 
 Right-click any column's name to pick which columns are shown. Your choice is remembered, and **Name** always stays. Point at a number under **Disk** to see how much is read and how much is written.
 
@@ -34,7 +34,15 @@ When a command starts many copies of itself, they share one row with a count, li
 
 Type in the filter to find a process by its name or command.
 
-**Show** picks what is listed: terminals, language servers, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors, browser pages and diffs are hidden at first: editors and diffs have no process of their own, and browser pages are counted under **Loxel itself**.
+**Show** picks what is listed: terminals, language servers, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors and diffs are hidden at first, because they have no process of their own.
+
+## Browser pages
+
+Each browser tab with a loaded page is listed under its worktree, in every window and also for worktrees you aren't looking at. A page that embeds other sites, like a video or a payment form, can be opened to see what those use.
+
+Pages sometimes share a process, for example when they embed the same site. Its use can't be told apart by page, so it has a row of its own, such as **Shared by 2 pages**, and **Linked to** shows which pages they are. A page with nothing of its own shows a dash. When the pages are in different worktrees, you find the row under **Shared browser processes**.
+
+Incognito tabs are listed as **Incognito**, without their title or address, and **Linked to** leaves them out.
 
 ## Go to it, freeze it, or stop it
 
@@ -65,4 +73,4 @@ Some processes outlive the terminal they were started in, like a dev server left
 
 ## Loxel itself
 
-**Loxel itself** is the app, its server, and the processes that keep your terminals running across restarts. Browser tabs are counted here too, not under their worktrees.
+**Loxel itself** is the app, its server, and the processes that keep your terminals running across restarts. What the browser needs for all tabs together, such as drawing them, is counted here too.
