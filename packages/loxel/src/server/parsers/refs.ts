@@ -1,4 +1,4 @@
-import type { BranchInfo, RefInfo, StashInfo } from "@/api/git-models";
+import type { BranchInfo, RefInfo } from "@/api/git-models";
 
 /**
  * Parse git for-each-ref output.
@@ -108,29 +108,4 @@ export function parseBranchOutput(
   }
 
   return branches;
-}
-
-/**
- * Parse git stash list output.
- * Format: stash@{0}: WIP on main: abc1234 commit message
- */
-export function parseStashOutput(output: string): StashInfo[] {
-  const lines = output.trim().split("\n").filter(Boolean);
-  const stashes: StashInfo[] = [];
-
-  for (const line of lines) {
-    const match = line.match(/^stash@\{(\d+)\}:\s*(.+)$/);
-    if (match) {
-      const indexStr = match[1] ?? "0";
-      const message = match[2] ?? "";
-      stashes.push({
-        index: parseInt(indexStr, 10),
-        message,
-        commit: "", // Would need separate call to get commit
-        date: "", // Would need separate call to get date
-      });
-    }
-  }
-
-  return stashes;
 }

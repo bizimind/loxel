@@ -24,12 +24,8 @@ export {
   renameBranch,
   reset,
   revert,
-  stash,
-  stashApply,
-  stashDrop,
-  stashPop,
 } from "./operations";
-export { getBranches, getRecentBranchNames, getRefs, getStashes } from "./refs";
+export { getBranches, getRecentBranchNames, getRefs } from "./refs";
 export { isBareRepo, getGitRoot } from "./repo";
 export {
   discardChanges,

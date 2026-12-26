@@ -16,12 +16,12 @@ Every Git read the UI depends on goes through [`src/server/git-commands/`](../sr
 | [status.ts](../src/server/git-commands/status.ts)             | `getStatus`: the one `git status --porcelain=v2 --branch -z` reader                                   |
 | [diff.ts](../src/server/git-commands/diff.ts)                 | staged, unstaged, commit, range and working-tree diffs; `resolveCommit`, `resolveMergeBase`           |
 | [log.ts](../src/server/git-commands/log.ts)                   | `getLog` (graph) and `getBranchCommits` (the commits a branch adds over the default branch)           |
-| [refs.ts](../src/server/git-commands/refs.ts)                 | refs, branches with reflog timestamps, recent branch names, stashes                                   |
+| [refs.ts](../src/server/git-commands/refs.ts)                 | refs, branches with reflog timestamps, recent branch names                                            |
 | [repo.ts](../src/server/git-commands/repo.ts)                 | `isBareRepo`, `getGitRoot`, `resolveDefaultBranchRef`                                                 |
 | [worktree.ts](../src/server/git-commands/worktree.ts)         | `git worktree list` parsing, `validateWorktreePath`, the cross-worktree status sweep                  |
 | [file-content.ts](../src/server/git-commands/file-content.ts) | file content at a ref (`git show`) or from a worktree's disk                                          |
 | [staging.ts](../src/server/git-commands/staging.ts)           | stage/unstage files and hunks, `discardChanges`, `revertToHead`                                       |
-| [operations.ts](../src/server/git-commands/operations.ts)     | commit, checkout, reset, cherry-pick, revert, branch create/delete/rename, stash                      |
+| [operations.ts](../src/server/git-commands/operations.ts)     | commit, checkout, reset, cherry-pick, revert, branch create/delete/rename                             |
 | [validation.ts](../src/server/git-commands/validation.ts)     | allowlist regexes for commit hashes, ref names and relative paths                                     |
 | [concurrency.ts](../src/server/git-commands/concurrency.ts)   | `mapWithConcurrency`, an order-preserving bounded pool                                                |
 
@@ -56,7 +56,7 @@ In an untrusted repository, Loxel's own reads run no filter, diff or signature p
 - [status.ts](../src/server/parsers/status.ts) parses porcelain v2 with `-z`. `-z` is required: without it Git C-quotes non-ASCII and special paths, which then match nothing on disk. Paths are taken verbatim after the fixed fields, so spaces are safe; a rename record consumes the following NUL field as the original path. `u` records go to `conflicted` only. Status letters other than `A M D R C U` (for example `T`, type change) map to `M`.
 - [diff.ts](../src/server/parsers/diff.ts) splits unified diff output on `diff --git` headers and decodes C-quoted header paths per side, including octal-escaped UTF-8 bytes. An all-unquoted header is read as the same path on both sides when it can be, which holds for every change but a rename or copy, whose `rename from`/`rename to` (`copy`) lines then name the paths; so a path containing ` b/` is read whole. File status and `Binary files` are detected from the extended headers before the first hunk; binary files get no hunks. A hunk holds exactly as many lines as its `@@` header counts, each classified by its first character alone (an empty line is context), so an added line whose text starts with `++` or a removed one starting with `--` is content, never mistaken for a `+++`/`---` file header. `\ No newline at end of file` is kept as a `normal` line without line numbers. The parser cannot know the diff's base, so callers attach `baseRef`.
 - [log.ts](../src/server/parsers/log.ts) parses `LOG_FORMAT`, NUL-separated fields one commit per line (only the subject is requested, so no field contains a newline). `%D` decorations are classified as `HEAD`, local branch, remote branch or tag.
-- [refs.ts](../src/server/parsers/refs.ts) parses space-separated `for-each-ref` output and `[ahead N, behind M]` tracking. Only `origin/HEAD` is skipped among remote symbolic refs. Stash entries carry index and message only (`commit` and `date` are empty strings).
+- [refs.ts](../src/server/parsers/refs.ts) parses space-separated `for-each-ref` output and `[ahead N, behind M]` tracking. Only `origin/HEAD` is skipped among remote symbolic refs.
 - `parseWorktreeListOutput` in [worktree.ts](../src/server/git-commands/worktree.ts) parses `worktree list --porcelain` (not `-z`). The main worktree is marked `isMain`; a `bare` entry is dropped.
 
 ### worktree-utils.ts

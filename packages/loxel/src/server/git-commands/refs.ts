@@ -1,7 +1,7 @@
-import type { BranchInfo, RefInfo, StashInfo } from "@/api/git-models";
+import type { BranchInfo, RefInfo } from "@/api/git-models";
 
 import { logger } from "../logger";
-import { parseBranchOutput, parseRefsOutput, parseStashOutput } from "../parsers/refs";
+import { parseBranchOutput, parseRefsOutput } from "../parsers/refs";
 import { mapWithConcurrency } from "./concurrency";
 import { readOnlyGitEnv } from "./git-env";
 import { gitText, runGit } from "./run-git";
@@ -161,9 +161,4 @@ export async function getRecentBranchNames(cwd: string, days: number): Promise<s
   }
 
   return recentBranches;
-}
-
-export async function getStashes(cwd: string): Promise<StashInfo[]> {
-  const result = await gitText(["stash", "list"], { cwd, env: readOnlyGitEnv(cwd), nothrow: true });
-  return parseStashOutput(result);
 }
