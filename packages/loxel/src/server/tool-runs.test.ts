@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { NO_PROCESS } from "@/test/no-process";
 
-import { ToolRuns } from "./tool-runs";
+import { MAX_SAMPLE_GAP_MS, ToolRuns } from "./tool-runs";
 
 const WORKTREE = "/repo/task";
 
@@ -66,7 +66,7 @@ describe("ToolRuns", () => {
     expect(runs.takeEnded()).toMatchObject([{ command: "log", cpuSeconds: 0.5 }]);
     expect(runs.takeEnded()).toEqual([]);
     // The monitor was closed.
-    clock.ms += 60_000;
+    clock.ms += MAX_SAMPLE_GAP_MS + 1;
     git("log")(0.5);
     expect(runs.takeEnded()).toEqual([]);
   });

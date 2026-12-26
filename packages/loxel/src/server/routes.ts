@@ -133,6 +133,7 @@ import {
   setRepoTrustDecision,
   setRepoTrusted,
 } from "./repo-trust";
+import type { ResourceHistory } from "./resource-monitor/resource-history";
 import type { ResourceMonitor } from "./resource-monitor/resource-monitor";
 import { error, json } from "./response-helpers";
 import { handleReviewRequest } from "./review-routes";
@@ -269,6 +270,7 @@ export interface RouteContext {
      * false if there is no such server.
      */
     restartLanguageServer: (name: string, worktreePath: string | null) => boolean;
+    history: Pick<ResourceHistory, "timeline" | "usage">;
   };
   /** The notifications the user has not dismissed, newest first. */
   notifications: () => readonly ServerNotification[];
@@ -3185,6 +3187,19 @@ async function handleResourceUsage(_req: Request, ctx: RouteContext): Promise<Re
   return json(await ctx.resourceMonitor.usage());
 }
 
+// GET /api/resource-history — what Loxel and the computer used over time
+async function handleResourceHistory(_req: Request, ctx: RouteContext): Promise<Response> {
+  return json(ctx.resourceMonitor.history.timeline());
+}
+
+// GET /api/resource-history/usage?from=&to= — what used the most between two times, in ms
+async function handleResourceHistoryUsage(req: Request, ctx: RouteContext): Promise<Response> {
+  const params = new URL(req.url).searchParams;
+  const [from, to] = [Number(params.get("from")), Number(params.get("to"))];
+  if (!(from > 0 && to > from)) return error("Invalid time range", 400);
+  return json(ctx.resourceMonitor.history.usage(from, to));
+}
+
 // POST /api/resource-usage/end { processes } — end processes and everything below them
 async function handleEndProcesses(req: Request, ctx: RouteContext): Promise<Response> {
   const body = EndProcessesBodySchema.safeParse(await parseBody(req));
@@ -4182,6 +4197,8 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/worktree/find": handleFindWorktree,
     "/api/terminals": handleListTerminals,
     "/api/resource-usage": handleResourceUsage,
+    "/api/resource-history": handleResourceHistory,
+    "/api/resource-history/usage": handleResourceHistoryUsage,
     "/api/tabs": handleListTabs,
     "/api/search": handleSearch,
     "/api/search-scopes": handleSearchScopes,

@@ -53,6 +53,7 @@ import { NodeModulesChanges } from "./node-modules-changes";
 import { NotificationStore } from "./notification-store";
 import { OpenInbox, deliveredNotices } from "./open-inbox";
 import { listenToParent, parentChannelInput, tellParent } from "./parent-channel";
+import { isResourceHistoryEnabled, SETTINGS_STORE_KEY } from "./persisted-settings";
 import { ProjectFilesService } from "./project-files-service";
 import { addProject, loadProjects } from "./project-store";
 import { isListedWorktree, toWorktreeEntry } from "./project-worktrees";
@@ -64,6 +65,7 @@ import {
   checkRequest,
   tcpPrincipal,
 } from "./request-origin";
+import { ResourceHistory } from "./resource-monitor/resource-history";
 import { ResourceMonitor } from "./resource-monitor/resource-monitor";
 import { error } from "./response-helpers";
 import { ReviewDb, getGitAuthorName } from "./review-db";
@@ -94,7 +96,7 @@ import { removeSessionToken, writeSessionToken } from "./session-token";
 import { LOGIN_SHELL_ENV_WAIT_MS, onLoginShellEnvChange, resolveLoginShellEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
 import { SERVER_STOP_GRACE_MS } from "./stdio-lsp-manager";
-import { getStore, putStore, recoverOrphanLayoutSessions } from "./store-db";
+import { getStore, onStoreChange, putStore, recoverOrphanLayoutSessions } from "./store-db";
 import { stress } from "./stress-detector";
 import type { TerminalSink } from "./terminal-fanout";
 import type { TerminalSpawnOptions } from "./terminal-manager";
@@ -109,7 +111,11 @@ import { toolchainEnvs } from "./toolchain-envs";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
 import { WindowTabsRequests } from "./window-tabs-requests";
-import { deleteRowsOfMissingWorktrees, deleteWorktreeRows } from "./worktree-rows";
+import {
+  deleteRowsOfMissingWorktrees,
+  deleteWorktreeRows,
+  isMissingWorktree,
+} from "./worktree-rows";
 import { WorktreeStatusTracker } from "./worktree-status-tracker";
 import { INTERNAL_WORKTREE_PREFIX } from "./worktree-utils";
 import { worktreesChangedMessage } from "./ws-messages";
@@ -958,6 +964,7 @@ async function reconcileWorktrees(project: ProjectState): Promise<void> {
     log.info(`Worktree moved: ${from} -> ${to}`);
     terminalManager.retargetWorktree(from, to);
     agentTerminals.moveWorktree(from, to);
+    resourceHistory.moveWorktree(from, to);
     releaseWorktreeResources(from);
   }
   // Its directory is gone but nothing says it was removed (deleted by hand, say). Nothing is lost by
@@ -1004,6 +1011,7 @@ function completeWorktreeRemoval(wtPath: string, terminalDelayMs = 0): void {
   });
   forgetWorktreeNotifications(wtPath);
   deleteWorktreeRows(wtPath);
+  resourceHistory.forgetWorktree(wtPath);
 }
 
 /**
@@ -1143,6 +1151,11 @@ async function initializeProject(repoPath: string): Promise<InitProjectResult> {
     log.info(`Worktree removed while its project was not watched, deleted its rows: ${wtPath}`);
     forgetWorktreeInLanguageServers(wtPath);
     forgetWorktreeNotifications(wtPath);
+  }
+  for (const wtPath of resourceHistory.worktreePaths()) {
+    if (isMissingWorktree(wtPath, worktreesDir, registeredPaths)) {
+      resourceHistory.forgetWorktree(wtPath);
+    }
   }
 
   const filteredWorktrees: WorktreeEntry[] = managed
@@ -1338,7 +1351,19 @@ const resourceMonitor = new ResourceMonitor(
     ),
   }),
   config.cliSocketPath,
+  undefined,
+  undefined,
+  (sample) => resourceHistory.add(sample),
 );
+
+const resourceHistory = new ResourceHistory({
+  path: join(config.stateDir, "resource-history.db"),
+  sample: () => resourceMonitor.usage(),
+  places: {
+    projectOf: (worktreePath) => findProjectForPath(worktreePath)?.cwd ?? null,
+    exists: existsSync,
+  },
+});
 
 /** The worktree language-server connection a socket is, if it is one. */
 function worktreeLspData(ws: ServerWebSocket<WsData>): WorktreeLspData | null {
@@ -1611,6 +1636,14 @@ if (repoArg) {
   }
 }
 
+// Before the projects, which delete what it has of worktrees removed meanwhile.
+const applyResourceHistorySetting = () =>
+  resourceHistory.setEnabled(isResourceHistoryEnabled(getStore(SETTINGS_STORE_KEY)));
+applyResourceHistorySetting();
+onStoreChange((key) => {
+  if (key === SETTINGS_STORE_KEY && !shuttingDown) applyResourceHistorySetting();
+});
+
 // Initialize all projects in parallel — no worktree focus, client subscribes on connect
 await homeDrafts.start().catch((err: unknown) => {
   log.error("Failed to start Home's drafts", { error: err });
@@ -1739,6 +1772,7 @@ const routeContext: RouteContext = {
       manager.restartSessions("Restarted from the Resource Monitor", worktreePath ?? undefined);
       return true;
     },
+    history: resourceHistory,
   },
   askWindowTabs,
   runTabsCommand,
@@ -2105,6 +2139,7 @@ function shutdown(exitCode = 0, terminals: TerminalsOnShutdown = "end") {
 }
 
 function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
+  resourceHistory.close();
   homeDrafts.stop();
   // Teardown all worktree resources
   for (const [wtPath, resources] of wtResources) {

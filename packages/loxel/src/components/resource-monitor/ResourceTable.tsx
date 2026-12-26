@@ -26,15 +26,14 @@ import {
   type Avatar,
   type ColumnId,
   type MonitorTab,
-  RESOURCES,
   type Resource,
   type ResourceNode,
   type Sort,
-  type SortColumn,
   type Usage,
   amountOf,
   isColumnShown,
 } from "@/lib/resource-tree";
+import { formatTime, isToday } from "@/lib/time-of-day";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui";
 
@@ -55,10 +54,14 @@ interface ResourceTableProps {
   rows: readonly ResourceRowData[];
   /** The resources that have a column. */
   resources: readonly Resource[];
+  /** The table is about a stretch of time, so its numbers are averages and peaks. */
+  isHistory: boolean;
+  /** The resources whose columns the user can show. */
+  offered: readonly Resource[];
   sort: Sort;
   /** The tab or language server under the pointer. Its rows and tags are highlighted. */
   highlighted: string | null;
-  onSort: (column: SortColumn, own: boolean) => void;
+  onSort: (key: SortKey) => void;
   onToggle: (id: string) => void;
   onShowTab: (tab: MonitorTab) => void;
   /** The row whose menu is open. */
@@ -75,9 +78,13 @@ const ACTIVE_NOW_MS = 60_000;
 const MAX_TAGS = 2;
 const MB = 1024 ** 2;
 
-interface ColumnSort {
-  column: SortColumn;
-  own?: boolean;
+/** What a column is sorted by. */
+export type SortKey = Omit<Sort, "descending">;
+
+export const isSameSort = (a: SortKey, b: SortKey) =>
+  a.column === b.column && Boolean(a.own) === Boolean(b.own) && Boolean(a.peak) === Boolean(b.peak);
+
+interface ColumnSort extends SortKey {
   text: string;
   icon: LucideIcon;
   /** Shown in the header while this order is used. */
@@ -126,12 +133,30 @@ const NAME_COLUMN = {
   ],
   align: "left",
 } satisfies Pick<Column, "label" | "title" | "sorts" | "align">;
+/** The history does not keep when terminals were active. */
+const HISTORY_NAME_COLUMN = {
+  ...NAME_COLUMN,
+  title: undefined,
+  sorts: NAME_COLUMN.sorts.filter(({ column }) => column === "name"),
+};
 const MIN_NAME_WIDTH = 240;
 
 const resourceSorts = (id: Resource): readonly ColumnSort[] => [
   { column: id, text: "Sort by total", icon: ArrowDownWideNarrowIcon },
   { column: id, own: true, text: "Sort by own", icon: ArrowDownWideNarrowIcon, suffix: "own" },
 ];
+const HISTORY_SORTS = {
+  cpu: historySorts("cpu"),
+  memory: historySorts("memory"),
+  disk: historySorts("disk"),
+} satisfies Record<Resource, readonly ColumnSort[]>;
+function historySorts(id: Resource): readonly ColumnSort[] {
+  return [
+    { column: id, text: "Sort by average", icon: ArrowDownWideNarrowIcon },
+    { column: id, peak: true, text: "Sort by peak", icon: ArrowDownWideNarrowIcon, suffix: "peak" },
+  ];
+}
+const HISTORY_HINT = "The average, and the most it used at once. Right-click to sort by that.";
 const OWN_HINT = "The small number is the process alone. Right-click to sort by it.";
 
 const RESOURCE_COLUMNS: Record<Resource, ResourceColumn> = {
@@ -209,6 +234,8 @@ function rowKey({ kind, id, tab }: ResourceNode): string | null {
 export function ResourceTable({
   rows,
   resources,
+  isHistory,
+  offered,
   sort,
   highlighted,
   onSort,
@@ -224,12 +251,19 @@ export function ResourceTable({
   // Only what tabs share, such as a language server, and those tabs have links.
   const hasLinks = rows.some(({ node }) => node.usedBy?.length || node.uses?.length);
   const showsLinks = useUIStore((s) => isColumnShown(s.resourceMonitorShown, "links")) && hasLinks;
-  const resourceColumns = resources.map((id) => RESOURCE_COLUMNS[id]);
+  const resourceColumns = resources.map((id): ResourceColumn =>
+    isHistory
+      ? { ...RESOURCE_COLUMNS[id], sorts: HISTORY_SORTS[id], title: HISTORY_HINT }
+      : RESOURCE_COLUMNS[id],
+  );
   const columns: Column[] = showsLinks ? [...resourceColumns, LINKS_COLUMN] : resourceColumns;
   const widths = columns.map(({ id, width }) => resized[id] ?? width);
   const bars = resourceColumns.map((column) => ({
     column,
-    full: Math.max(column.minFull, ...rows.map(({ node }) => amountOf(node.total, column.id) ?? 0)),
+    full: Math.max(
+      column.minFull,
+      ...rows.map(({ node }) => amountOf(node.peak ?? node.total, column.id) ?? 0),
+    ),
   }));
   return (
     <div className="min-h-0 flex-1 overflow-auto">
@@ -245,11 +279,18 @@ export function ResourceTable({
         </colgroup>
         <thead className="bg-popover text-muted-foreground sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
           <tr>
-            <HeaderCell column={NAME_COLUMN} hasLinks={hasLinks} sort={sort} onSort={onSort} />
+            <HeaderCell
+              column={isHistory ? HISTORY_NAME_COLUMN : NAME_COLUMN}
+              offered={offered}
+              hasLinks={hasLinks}
+              sort={sort}
+              onSort={onSort}
+            />
             {columns.map((column, index) => (
               <HeaderCell
                 key={column.id}
                 column={column}
+                offered={offered}
                 hasLinks={hasLinks}
                 sort={sort}
                 onSort={onSort}
@@ -289,6 +330,7 @@ export function ResourceTable({
 
 interface HeaderCellProps {
   column: Pick<Column, "label" | "title" | "sorts" | "align"> & Partial<Pick<Column, "icon">>;
+  offered: readonly Resource[];
   /** Whether any row has links, so that their column can be shown. */
   hasLinks: boolean;
   sort: Sort;
@@ -299,6 +341,7 @@ interface HeaderCellProps {
 
 function HeaderCell({
   column: { label, icon: Icon, title, sorts = NO_SORTS, align },
+  offered,
   hasLinks,
   sort,
   onSort,
@@ -309,8 +352,7 @@ function HeaderCell({
     null,
   );
   const [firstSort] = sorts;
-  const isActive = ({ column, own = false }: ColumnSort) =>
-    column === sort.column && own === Boolean(sort.own);
+  const isActive = (option: ColumnSort) => isSameSort(option, sort);
   const active = sorts.find(isActive);
   const Arrow = sort.descending ? ArrowDownIcon : ArrowUpIcon;
   const direction = sort.descending ? "descending" : "ascending";
@@ -352,7 +394,7 @@ function HeaderCell({
           <button
             type="button"
             title={title}
-            onClick={() => onSort(firstSort.column, firstSort.own ?? false)}
+            onClick={() => onSort(firstSort)}
             className={cn(layout, "hover:text-foreground", active && "text-foreground")}
           >
             {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}
@@ -384,7 +426,7 @@ function HeaderCell({
               closeOnClick
               // The active one stays as it is. A click on the header reverses it.
               onCheckedChange={() => {
-                if (!isActive(option)) onSort(option.column, option.own ?? false);
+                if (!isActive(option)) onSort(option);
               }}
             >
               <option.icon className="size-3.5" aria-hidden />
@@ -392,7 +434,7 @@ function HeaderCell({
             </ContextMenuCheckboxItem>
           ))}
           {firstSort && <ContextMenuSeparator />}
-          <ColumnItems hasLinks={hasLinks} />
+          <ColumnItems offered={offered} hasLinks={hasLinks} />
         </ContextMenu>
       )}
       {onResizeStart && (
@@ -409,11 +451,11 @@ function HeaderCell({
 }
 
 /** A check mark for each column the table can show. The menu stays open to change several. */
-function ColumnItems({ hasLinks }: { hasLinks: boolean }) {
+function ColumnItems({ offered, hasLinks }: Pick<HeaderCellProps, "offered" | "hasLinks">) {
   const chosen = useUIStore((s) => s.resourceMonitorShown);
   const setShown = useUIStore((s) => s.setResourceMonitorShown);
   const columns = [
-    ...RESOURCES.map((id) => RESOURCE_COLUMNS[id]),
+    ...offered.map((id) => RESOURCE_COLUMNS[id]),
     ...(hasLinks ? [LINKS_COLUMN] : []),
   ];
   return columns.map(({ id, label, icon: Icon }) => (
@@ -452,7 +494,7 @@ function ResourceRow({
 }: ResourceRowProps) {
   const key = rowKey(node);
   const isTop = depth === 0 && node.own === null;
-  const isContainer = node.own === null && node.kind !== "tab" && node.kind !== "browserPage";
+  const isContainer = node.own === null && !["tab", "browserPage", "terminal"].includes(node.kind);
   return (
     <tr
       className={cn(
@@ -515,6 +557,12 @@ function ResourceRow({
               {place || node.detail}
             </span>
           )}
+          {typeof node.endedAt === "number" && (
+            <span className="border-border text-muted-foreground shrink-0 rounded border px-1 text-[10px] tabular-nums">
+              Ended {isToday(node.endedAt) ? "" : "yesterday "}
+              {formatTime(node.endedAt)}
+            </span>
+          )}
           {node.isFrozen ? (
             <span className="text-link flex shrink-0 items-center gap-1">
               <SnowflakeIcon className="size-3" aria-hidden />
@@ -525,15 +573,26 @@ function ResourceRow({
           )}
         </div>
       </td>
-      {bars.map(({ column, full }) => (
-        <UsageCell
-          key={column.id}
-          node={node}
-          column={column}
-          full={full}
-          isOwnFirst={sort.column === column.id && Boolean(sort.own)}
-        />
-      ))}
+      {bars.map(({ column, full }) =>
+        node.peak === undefined ? (
+          <UsageCell
+            key={column.id}
+            node={node}
+            column={column}
+            full={full}
+            isOwnFirst={sort.column === column.id && Boolean(sort.own)}
+          />
+        ) : (
+          <HistoryCell
+            key={column.id}
+            average={amountOf(node.total, column.id) ?? 0}
+            peak={node.peak && amountOf(node.peak, column.id)}
+            column={column}
+            full={full}
+            isPeakFirst={sort.column === column.id && Boolean(sort.peak)}
+          />
+        ),
+      )}
       {showsLinks && (
         <td className="px-2">
           <Links
@@ -545,6 +604,69 @@ function ResourceRow({
         </td>
       )}
     </tr>
+  );
+}
+
+interface HistoryCellProps {
+  average: number;
+  /** Null if it is not known. */
+  peak: number | null;
+  column: ResourceColumn;
+  full: number;
+  /** The table is sorted by peak, so that number stands out. */
+  isPeakFirst: boolean;
+}
+
+/** The strong part of the bar is the average, and the light part goes up to the peak. */
+function HistoryCell({ average, peak, column, full, isPeakFirst }: HistoryCellProps) {
+  const { format, high } = column;
+  if (average === 0 && !peak) {
+    // Such as the memory of commands that ended before it could be measured.
+    return <td className={cn(NUMBER_CELL, "text-muted-foreground")}>–</td>;
+  }
+  const averageText = format(average);
+  const peakText = peak === null ? null : format(peak);
+  const hasPeak = peakText !== null && peakText !== averageText;
+  const isHigh = average >= high;
+  const width = (value: number) => `calc(${Math.min(1, value / full)} * (100% - 0.5rem))`;
+  const bar = "absolute inset-y-1 right-1 rounded-sm";
+  return (
+    <td
+      className={NUMBER_CELL}
+      title={hasPeak ? `Average ${averageText}, peak ${peakText}` : undefined}
+    >
+      <span
+        aria-hidden
+        className={cn(bar, isHigh ? "bg-warning/15" : "bg-link/15")}
+        style={{ width: width(peak ?? 0) }}
+      />
+      <span
+        aria-hidden
+        className={cn(bar, isHigh ? "bg-warning/35" : "bg-link/40")}
+        style={{ width: width(average) }}
+      />
+      <span className="relative flex items-baseline justify-end gap-2">
+        {hasPeak && (
+          <span
+            className={cn(
+              "truncate",
+              isPeakFirst ? "text-foreground font-medium" : "text-muted-foreground text-[11px]",
+            )}
+          >
+            peak {peakText}
+          </span>
+        )}
+        <span
+          className={cn(
+            "shrink-0",
+            isHigh && "text-warning font-medium",
+            hasPeak && isPeakFirst && "text-muted-foreground font-normal",
+          )}
+        >
+          {averageText}
+        </span>
+      </span>
+    </td>
   );
 }
 

@@ -1,5 +1,5 @@
 /**
- * Samples the processes Loxel runs, when a window asks. See docs/RESOURCE_MONITOR.md.
+ * Samples the processes Loxel runs, when a window or the history asks. See docs/RESOURCE_MONITOR.md.
  */
 import { stat } from "node:fs/promises";
 
@@ -15,7 +15,8 @@ import { sameStart } from "@/lib/process-tree";
 
 import { endProcessTrees } from "../kill-process-tree";
 import { logger } from "../logger";
-import { type ToolRun, toolRuns } from "../tool-runs";
+import { MAX_SAMPLE_GAP_MS, type ToolRun, toolRuns } from "../tool-runs";
+import { type MonitorSample, programName } from "./history-sample";
 import { type CpuTimes, readCpuTimes, readMachineUsage } from "./machine-usage";
 import {
   type CounterSample,
@@ -41,8 +42,6 @@ const log = logger.child("server");
 
 /** Requests within this time get the same sample. */
 const MIN_SAMPLE_GAP_MS = 900;
-/** Rates are not computed from a sample older than this. */
-const MAX_SAMPLE_GAP_MS = 15_000;
 
 export interface MonitoredTerminal {
   id: string;
@@ -99,6 +98,8 @@ export class ResourceMonitor {
     private readonly socketPath: string,
     private readonly minSampleGapMs = MIN_SAMPLE_GAP_MS,
     private readonly tools = toolRuns,
+    /** Gets each sample that has a sample before it to compare with. */
+    private readonly onSample?: (sample: MonitorSample) => void,
   ) {}
 
   async usage(): Promise<ResourceUsage> {
@@ -193,6 +194,7 @@ export class ResourceMonitor {
 
     const sampled = new Map<number, SampledProcess>();
     const processes: ProcessUsage[] = [];
+    const programs = new Map<number, string>();
     for (const zombie of zombies) {
       const { pid, started, parent } = zombie;
       const read = counters.get(pid);
@@ -219,6 +221,8 @@ export class ResourceMonitor {
         disk: read.disk,
       };
       sampled.set(pid, { ...now, started, parent });
+      const fileName = detail.fileName ?? (process.isNameUnsafe ? null : process.name);
+      programs.set(pid, programName(fileName, detail.name));
       const rate = (counterOf: (counters: ProcessCounters) => number | null | undefined) =>
         perSecond(before, process, counterOf(now), counterOf, at);
       const percent = (perCore: number | null) => perCore && perCore * 100;
@@ -255,6 +259,10 @@ export class ResourceMonitor {
       ),
       usage: { machine, processes, terminals, tools },
     };
+    if (previous) {
+      const { usage } = this.last;
+      this.onSample?.({ at: Date.now(), durationMs: at - previous.at, usage, programs });
+    }
     return this.last;
   }
 

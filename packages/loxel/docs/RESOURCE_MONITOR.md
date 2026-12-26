@@ -1,12 +1,12 @@
 # Resource Monitor
 
-How the Resource Monitor finds the processes Loxel runs, measures them, says what each works for, and ends or freezes them. What it offers users is in the site's [Resource Monitor page](../../site/src/content/docs/resource-monitor.md).
+How the Resource Monitor finds the processes Loxel runs, measures them, says what each works for, keeps a history of it, and ends or freezes them. What it offers users is in the site's [Resource Monitor page](../../site/src/content/docs/resource-monitor.md).
 
 ## Data flow
 
-The server samples only when a window asks (`GET /api/resource-usage`), and a window asks only while the dialog is mounted ([use-resource-usage.ts](../src/queries/use-resource-usage.ts)), so a closed monitor costs nothing, except for [counting tool runs](#tools-loxel-runs). The server reports each process's own use and its owner ([resource-usage-model.ts](../src/api/resource-usage-model.ts)); the window adds up totals and names projects, worktrees and tabs, which only it knows ([resource-tree.ts](../src/lib/resource-tree.ts), pure and tested without a window).
+The server samples only when a window asks (`GET /api/resource-usage`), and a window asks only while the dialog is mounted ([use-resource-usage.ts](../src/queries/use-resource-usage.ts)), so a closed monitor costs nothing, except for [counting tool runs](#tools-loxel-runs) and one sample every 30 seconds for the [history](#history), which the user can turn off. The server reports each process's own use and its owner ([resource-usage-model.ts](../src/api/resource-usage-model.ts)); the window adds up totals and names projects, worktrees and tabs, which only it knows ([resource-tree.ts](../src/lib/resource-tree.ts), pure and tested without a window).
 
-`ResourceMonitor` in [resource-monitor.ts](../src/server/resource-monitor/resource-monitor.ts) keeps the last sample. CPU and disk use are what a process's counters grew by between two samples (`perSecond` in [process-counters.ts](../src/server/resource-monitor/process-counters.ts)), so the first one has none (`null`, shown as "…"), and one older than `MAX_SAMPLE_GAP_MS` is not compared with. Windows asking close together share a sample.
+`ResourceMonitor` in [resource-monitor.ts](../src/server/resource-monitor/resource-monitor.ts) keeps the last sample. CPU and disk use are what a process's counters grew by between two samples (`perSecond` in [process-counters.ts](../src/server/resource-monitor/process-counters.ts)), so the first one has none (`null`, shown as "…"), and one older than `MAX_SAMPLE_GAP_MS` is not compared with. That is longer than the time between two samples of the history, which would have no rates otherwise. Windows asking close together share a sample.
 
 ## Whose a process is
 
@@ -33,7 +33,7 @@ Environments hold secrets: `readTerminalMarkers` keeps the marker only, and noth
 
 Git, ripgrep, formatters and linters mostly end within a fraction of a second, before a sample can see them. So [tool-runs.ts](../src/server/tool-runs.ts) counts them where they are started: `runGit` reports each git command, and other places wrap the process they start in `trackTool`.
 
-This is the one part that also works while the monitor is closed, since "runs in the last minute" needs the last minute. It keeps a few numbers per tool, git subcommand and worktree, in memory only, and drops them once the tool has not run for a minute. It records the tool's name, git's subcommand and the worktree, never arguments or other paths. The directory a tool works in is turned into its worktree right away (`findWorktreesWith`). A tool that works for no known worktree is listed under Loxel itself. So are its runs in worktrees with nothing else listed, added up in one row (`toolNodes` in [resource-tree.ts](../src/lib/resource-tree.ts)): Loxel checks the Git status of every worktree, and dozens of idle ones would hide those in use.
+This also works while the monitor is closed, since "runs in the last minute" needs the last minute. It keeps a few numbers per tool, git subcommand and worktree, in memory only, and drops them once the tool has not run for a minute. It records the tool's name, git's subcommand and the worktree, never arguments or other paths. The directory a tool works in is turned into its worktree right away (`findWorktreesWith`). A tool that works for no known worktree is listed under Loxel itself. So are its runs in worktrees with nothing else listed, added up in one row (`toolNodes` in [resource-tree.ts](../src/lib/resource-tree.ts)): Loxel checks the Git status of every worktree, and dozens of idle ones would hide those in use.
 
 A tool that is running when a sample is taken is a process with an owner like any other, which moves it and everything below it from the server to its worktree. The CPU time of a run is known when it ends, and counts in its row for the sample interval it ended in, less what the last sample already had of it (`unshownCpuSeconds`). The system adds the same time to the server's [finished commands](#finished-commands), so exactly that much is taken off there. A sample must agree with the system on which runs have ended, although their end is reported a little later: it also looks for the processes of running tools when it reads the counters, and waits for the report of those that are gone. If a run starts and ends while the counters are read, the server's finished commands are left out of that sample. Memory and disk use are only known for running processes.
 
@@ -66,6 +66,27 @@ Where the time cannot be told exactly, too little is counted rather than too muc
 - **`exec`** sets the counter back to zero on macOS, so that sample shows less.
 - **Another user's process**, such as `sudo`, cannot be read on macOS. When it ends, its parent's finished commands are not known for that sample.
 
+## History
+
+`ResourceHistory` in [resource-history.ts](../src/server/resource-monitor/resource-history.ts) has the monitor take a sample every `HISTORY_SAMPLE_MS`, also while no window has it open, and keeps `HISTORY_KEPT_MS` of them. Both, and the slot length, are in [resource-history-model.ts](../src/api/resource-history-model.ts). The `resourceHistory` setting turns it off, which deletes the file.
+
+**What is kept.** It is the only record of activity over time that Loxel writes, so it holds as little as answers "what was it?": numbers for each project, worktree, terminal, language server and tool, and the heaviest programs of each terminal by name. Never written are:
+
+- Command lines, arguments and environments.
+- Titles of terminals, since many shells put the running command in them. A terminal that is still open gets its title from its tab when the history is shown, and an ended one is described by its programs.
+- Anything about a single process of the app. The server cannot tell which of them run browser pages, or incognito ones, so all of the app is one number.
+- What a process calls itself, unless that is one plain word and the name of its program's file is cut, a version number or not known (`programName` in [history-sample.ts](../src/server/resource-monitor/history-sample.ts)). A process can write anything there, its arguments included. On Linux that goes for the name `ps` prints too, so the file's name comes from `/proc/<pid>/exe`.
+
+**Averages and peaks.** `HistoryAccumulator` adds up the monitor's samples until the next tick. An open monitor samples every few seconds, and the peaks of such short samples would not compare with those of the time it was closed. A peak is thus the highest average over about 30 seconds. An average is over the recorded time of the chosen stretch, whether or not the row ran in all of it, so that rows add up to their worktree. Peaks do not add up, so worktrees and projects have rows of their own for them, and show none while a part of them is hidden.
+
+**Finished commands** of a terminal are kept apart from the process that started them (`FINISHED_COMMANDS`, shown as **Short commands**), so that a loop of short commands does not look like a busy shell.
+
+**Storage.** [history-db.ts](../src/server/resource-monitor/history-db.ts) keeps `resource-history.db` in the state directory. `points` has one row per sample, for the graphs. `entities` has what the numbers are about, and when each was last seen, which is when it ended if the last sample does not have it. `uses` has one row for each slot of `HISTORY_SLOT_MS` and entity, updated with every sample, so that a crash loses one sample at most and a day stays at a few MB. There are no migrations: a file of another `SCHEMA_VERSION` starts empty. Old slots are deleted when a new one starts, and the oldest ones earlier if the file passes `MAX_BYTES`. A worktree's rows go when it is removed, or when its project is opened next if no server was watching. A renamed worktree keeps its rows under the new path. What still runs of it afterwards, such as a process left behind, is counted without the worktree's path.
+
+**Gaps.** Each point says how much time it covers, and what no point covers is hatched in the graphs: the computer slept, Loxel was not running, or the history was off.
+
+The window builds the table's rows in [resource-history-tree.ts](../src/lib/resource-history-tree.ts), in the shape of the live tree, with the average as `total` and a `peak`. The graphs are drawn by [HistoryGraphs.tsx](../src/components/resource-monitor/HistoryGraphs.tsx) from the columns of [history-graph.ts](../src/lib/history-graph.ts). A selection covers whole slots.
+
 ## Stopping things
 
 - **End Process** posts to `/api/resource-usage/end`. The server takes only processes the last sample listed as a terminal's or detached, never Loxel's own nor one Loxel runs below, each named by its number and start time, since an ended process's number can be reused. `endProcessTrees` in [kill-process-tree.ts](../src/server/kill-process-tree.ts) sends SIGTERM to the tree (and SIGCONT, without which a stopped process would not act on it), keeps looking for processes started meanwhile, and sends SIGKILL to what is left after 3 seconds. It gives up on a process that does not go even then, such as another user's.
@@ -97,4 +118,4 @@ A cell shows the total, and beside it a smaller number for the own use where it 
 
 A row's actions are in its context menu ([RowMenu.tsx](../src/components/resource-monitor/RowMenu.tsx)), and a header's menu picks what the column sorts by and which columns are shown. The UI store keeps only the columns the user changed (`isColumnShown`), so a new column starts with its own default for everyone. A view whose sort column is hidden sorts by the first resource shown, or by name. Both menus are rendered inside the dialog (`container` of [context-menu.tsx](../src/components/ui/context-menu.tsx)), since a modal dialog covers everything outside it. The order of the rows stays fixed while a row's menu is open.
 
-The user can hide groups of rows (`RESOURCE_GROUPS` in [resource-tree.ts](../src/lib/resource-tree.ts)). As with columns, the UI store keeps only the groups the user changed (`isGroupShown`). This applies to tabs and top-level processes, never to what runs below them. Project and worktree totals only count what is listed, so that they match the rows below them. The bars at the top count everything (`totalUsage`).
+The user can hide groups of rows (`RESOURCE_GROUPS` in [resource-tree.ts](../src/lib/resource-tree.ts)). As with columns, the UI store keeps only the groups the user changed (`isGroupShown`). This applies to tabs and top-level processes, never to what runs below them. Project and worktree totals only count what is listed, so that they match the rows below them. The bars above the table count everything (`totalUsage`).
