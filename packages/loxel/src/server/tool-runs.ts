@@ -35,6 +35,8 @@ export interface RunningTool extends Tool {
 interface Run extends RunningTool {
   /** Whether a sample listed its process, and so has shown its CPU use. */
   isSeen: boolean;
+  /** Set when it ended while a sample was being taken. */
+  cpuSeconds?: number;
 }
 
 /** The runs of one tool in one worktree. The CPU time is what no sample has shown yet. */
@@ -51,6 +53,8 @@ export interface ToolStart {
 export class ToolRuns {
   private readonly counts = new Map<string, Counts>();
   private readonly running = new Map<number, Run>();
+  /** The runs that the sample being taken has asked for. */
+  private sampling: readonly Run[] = [];
   private worktreeOf: (dir: string) => string | null = () => null;
   private pruned = 0;
 
@@ -72,12 +76,16 @@ export class ToolRuns {
     return (cpuSeconds) => {
       // Another run can have its process number by now.
       if (this.running.get(pid) === run) this.running.delete(pid);
-      if (!run.isSeen) this.countsOf(run).unseenCpuSeconds += cpuSeconds;
+      // The sample can have its process or not, so `sample` decides.
+      if (this.sampling.includes(run)) run.cpuSeconds = cpuSeconds;
+      else this.addUnseen(run, cpuSeconds);
     };
   }
 
-  runningTools(): RunningTool[] {
-    return [...this.running.values()];
+  /** The runs whose processes a sample can find. The sample ends with a call of `sample`. */
+  runningTools(): readonly RunningTool[] {
+    this.sampling = [...this.running.values()];
+    return this.sampling;
   }
 
   /**
@@ -85,7 +93,11 @@ export class ToolRuns {
    * whose own CPU use is shown from now on.
    */
   sample(sampled: { has: (pid: number) => boolean }): ToolCounts[] {
-    for (const run of this.running.values()) if (sampled.has(run.pid)) run.isSeen = true;
+    for (const run of new Set([...this.sampling, ...this.running.values()])) {
+      if (sampled.has(run.pid)) run.isSeen = true;
+      if (run.cpuSeconds !== undefined) this.addUnseen(run, run.cpuSeconds);
+    }
+    this.sampling = [];
     this.prune(this.slotNow());
     const tools = new Map<string, ToolCounts>();
     for (const counts of this.counts.values()) {
@@ -101,6 +113,10 @@ export class ToolRuns {
     }
     for (const { commands } of tools.values()) commands.sort((a, b) => b.runs - a.runs);
     return [...tools.values()];
+  }
+
+  private addUnseen(run: Run, cpuSeconds: number): void {
+    if (!run.isSeen) this.countsOf(run).unseenCpuSeconds += cpuSeconds;
   }
 
   private slotNow(): number {

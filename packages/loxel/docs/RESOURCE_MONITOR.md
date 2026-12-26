@@ -29,7 +29,7 @@ This is the one part that also works while the monitor is closed, since "runs in
 
 A tool that is running when a sample is taken is a process with an owner like any other, which moves it and everything below it from the server to its worktree. The CPU time of a run is known when it ends, and counts for the sample interval it ended in. A run that a sample has already seen is left out of this, because its row has shown its CPU use, so no run counts twice. Memory and disk use are only known for running processes.
 
-To add a tool, wrap its `Bun.spawn` in `trackTool`. The name must be fixed or a program's name, not a path.
+Git commands run with `Bun.$` or `spawnSync`, such as cloning a project, are not counted, and neither are a few linters and version checks. To add a tool, wrap its `Bun.spawn` in `trackTool`. The name must be fixed or a program's name, not a path.
 
 ## Measuring
 

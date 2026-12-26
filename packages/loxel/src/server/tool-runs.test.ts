@@ -74,6 +74,18 @@ describe("ToolRuns", () => {
     expect(runs.sample(NONE)).toMatchObject([{ runs: 1, cpuSeconds: 0 }]);
   });
 
+  test.each([
+    { has: "has", sampled: new Set([NO_PROCESS]), cpuSeconds: 0 },
+    { has: "misses", sampled: NONE, cpuSeconds: 2 },
+  ])("a run that ends during a sample that $has it counts once", ({ sampled, cpuSeconds }) => {
+    const { runs, git } = runsAt();
+    const end = git("status");
+    runs.runningTools();
+    end(2);
+    expect(runs.sample(sampled)).toMatchObject([{ runs: 1, cpuSeconds }]);
+    expect(runs.sample(NONE)).toMatchObject([{ cpuSeconds: 0 }]);
+  });
+
   test("a run that ends does not hide a later one with its process number", () => {
     const { runs, git } = runsAt();
     const end = git("fetch");

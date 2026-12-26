@@ -222,14 +222,12 @@ async function getUntrackedDiff(
           "core.splitIndex=false",
           "-c",
           "core.hooksPath=/dev/null",
-          "-C",
-          worktreePath,
           "add",
           "--intent-to-add",
           "--pathspec-from-file=-",
           "--pathspec-file-nul",
         ],
-        { env, stdin: files.join("\0"), nothrow: true },
+        { cwd: worktreePath, env, stdin: files.join("\0"), nothrow: true },
       );
       if (add.exitCode !== 0) {
         log.debug("Intent-to-add of untracked files failed", {
