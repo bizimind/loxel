@@ -146,6 +146,7 @@ import { measureSpawn } from "./spawn-metrics";
 import * as storeDb from "./store-db";
 import { stress } from "./stress-detector";
 import type { FreezeRefusal } from "./terminal-manager";
+import { trackTool } from "./tool-runs";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
 import { fetchRemoteDefault, planWorktreeBase } from "./worktree-base";
@@ -3959,8 +3960,11 @@ async function handleSearch(req: Request, ctx: RouteContext): Promise<Response> 
   }
 
   try {
-    const proc = measureSpawn("rg", () =>
-      Bun.spawn(args, { stdout: "pipe", stderr: "pipe", env: buildSpawnEnv() }),
+    const proc = trackTool(
+      { name: "rg", dir: resolved.wtPath },
+      measureSpawn("rg", () =>
+        Bun.spawn(args, { stdout: "pipe", stderr: "pipe", env: buildSpawnEnv() }),
+      ),
     );
     const result = await collectSearchMatches(proc, maxResults, req.signal);
     const exitCode = await proc.exited;
@@ -4056,12 +4060,15 @@ const BINARY_EXTENSIONS = new Set([
 async function collectWorktreeFileIndex(
   wtPath: string,
 ): Promise<{ dirs: string[]; extensions: string[] }> {
-  const proc = measureSpawn("rg", () =>
-    Bun.spawn(["rg", "--files", "--hidden", "--glob", "!.git/", "--sort", "path", wtPath], {
-      stdout: "pipe",
-      stderr: "pipe",
-      env: buildSpawnEnv(),
-    }),
+  const proc = trackTool(
+    { name: "rg", dir: wtPath },
+    measureSpawn("rg", () =>
+      Bun.spawn(["rg", "--files", "--hidden", "--glob", "!.git/", "--sort", "path", wtPath], {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: buildSpawnEnv(),
+      }),
+    ),
   );
   const text = await new Response(proc.stdout).text();
   await proc.exited;
@@ -4103,12 +4110,15 @@ const FILE_INDEX_MAX_FILES = 100_000;
 
 /** Use ripgrep --files to collect all relative file paths in the worktree for quick-open search. */
 async function collectFileList(wtPath: string): Promise<{ files: string[]; truncated: boolean }> {
-  const proc = measureSpawn("rg", () =>
-    Bun.spawn(["rg", "--files", "--hidden", "--glob", "!.git/", "--sort", "path", wtPath], {
-      stdout: "pipe",
-      stderr: "pipe",
-      env: buildSpawnEnv(),
-    }),
+  const proc = trackTool(
+    { name: "rg", dir: wtPath },
+    measureSpawn("rg", () =>
+      Bun.spawn(["rg", "--files", "--hidden", "--glob", "!.git/", "--sort", "path", wtPath], {
+        stdout: "pipe",
+        stderr: "pipe",
+        env: buildSpawnEnv(),
+      }),
+    ),
   );
   const text = await new Response(proc.stdout).text();
   await proc.exited;

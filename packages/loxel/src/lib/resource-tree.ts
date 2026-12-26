@@ -1,14 +1,15 @@
 /**
  * Builds the Resource Monitor's rows from the server's report (`api/resource-usage-model.ts`):
- * project > worktree > terminal, language server or browser page > processes. Each process is counted
- * once. What several tabs use, a language server or a process that browser pages share, has a row of
- * its own that links to them, and they get none of its use.
+ * project > worktree > terminal, language server, tool or browser page > processes. Each process is
+ * counted once. What several tabs use, a language server or a process that browser pages share, has
+ * a row of its own that links to them, and they get none of its use.
  */
 import type {
   ProcessIdentity,
   ProcessUsage,
   ResourceUsage,
   TerminalUsage,
+  ToolUsage,
 } from "@/api/resource-usage-model";
 import type { BrowserPageProcesses } from "@/electron/browser-page-protocol";
 
@@ -56,6 +57,7 @@ export function amountOf(usage: Usage, resource: Resource): number | null {
 export const RESOURCE_GROUPS = [
   { id: "terminals", label: "Terminals" },
   { id: "languageServers", label: "Language Servers" },
+  { id: "tools", label: "Git & Other Tools" },
   { id: "editors", label: "Editors" },
   { id: "browserPages", label: "Browser Pages" },
   { id: "diffs", label: "Diffs" },
@@ -92,6 +94,7 @@ export type ResourceNodeKind =
   | "worktree"
   | "terminal"
   | "languageServer"
+  | "tool"
   | "tab"
   | "browserPage"
   | "sharedPageProcess"
@@ -111,6 +114,8 @@ export interface ResourceNode {
   label: string;
   /** Muted text after the label, such as the command line. */
   detail?: string;
+  /** Shown when the pointer is on `detail`, in place of all of it. */
+  hint?: string;
   /** The command line of a process. `detail` is shortened for display. */
   command?: string;
   /** The row and everything below it. */
@@ -369,6 +374,14 @@ export function buildResourceTree(
     placed(places, worktreePath, node);
   }
 
+  // After everything else, because tools alone do not make a worktree worth a row.
+  const loxelTools: ResourceNode[] = [];
+  const listedPaths = new Set(places.keys());
+  for (const { worktreePath, node } of hidden.has("tools") ? [] : toolNodes(usage, listedPaths)) {
+    if (worktreePath === null) loxelTools.push(node);
+    else placed(places, worktreePath, node);
+  }
+
   const shared = listed.filter(({ languageServer }) => languageServer?.worktreePath === null);
   const detached = detachedNode(usage.processes, names, tabOfTerminal);
   return [
@@ -382,13 +395,16 @@ export function buildResourceTree(
         ]
       : []),
     ...(detached && !hidden.has("detached") ? [detached] : []),
-    ...(hidden.has("loxel") ? [] : [loxelNode(browser.others, shared)]),
+    ...(hidden.has("loxel") ? [] : [loxelNode(browser.others, [...shared, ...loxelTools])]),
   ];
 }
 
 /** The use of Loxel and everything it runs, hidden or not. */
-export function totalUsage({ processes }: ResourceUsage): Usage {
-  return sumUsage(processes.map((process) => totalOf(process)));
+export function totalUsage({ processes, tools }: ResourceUsage): Usage {
+  return sumUsage([
+    ...processes.map((process) => totalOf(process)),
+    ...tools.map((tool) => endedUsage(tool)),
+  ]);
 }
 
 function terminalTabs(tabs: readonly MonitorTab[]): Map<string, MonitorTab> {
@@ -459,6 +475,85 @@ function languageServerNodes(
       },
     ];
   });
+}
+
+/** What the runs of a tool used that ended between two samples. */
+const endedUsage = ({ cpuPercent }: ToolUsage): Usage => ({ ...NOTHING, cpu: cpuPercent });
+
+/** What one row for a tool covers. */
+interface ToolRow {
+  name: string;
+  worktreePath: string | null;
+  usages: ToolUsage[];
+  processes: ProcessUsage[];
+  /** The worktrees without a row of their own that it stands for. */
+  others: Set<string>;
+}
+
+/**
+ * One row for each tool in each worktree of `listed`, and one for all other runs of the tool, with
+ * no worktree. Like a group, a row covers its processes.
+ */
+function toolNodes(
+  { processes, tools }: ResourceUsage,
+  listed: ReadonlySet<string | null>,
+): { worktreePath: string | null; node: ResourceNode }[] {
+  const rows = new Map<string, ToolRow>();
+  const rowOf = ({ name, worktreePath }: Pick<ToolUsage, "name" | "worktreePath">): ToolRow => {
+    const place = listed.has(worktreePath) ? worktreePath : null;
+    const key = JSON.stringify([name, place]);
+    const row = rows.get(key) ?? {
+      name,
+      worktreePath: place,
+      usages: [],
+      processes: [],
+      others: new Set(),
+    };
+    rows.set(key, row);
+    if (worktreePath !== null && place === null) row.others.add(worktreePath);
+    return row;
+  };
+  for (const tool of tools) rowOf(tool).usages.push(tool);
+  for (const process of processes) {
+    if (process.owner.kind === "tool") rowOf(process.owner).processes.push(process);
+  }
+  return [...rows].map(([key, row]) => {
+    const forest = new ProcessForest(row.processes);
+    const children = forest.tops.map((process) => processNode(process, forest.children(process)));
+    const ended = sumUsage(row.usages.map(endedUsage));
+    const node: ResourceNode = {
+      id: `tool:${key}`,
+      kind: "tool",
+      label: row.name,
+      ...toolTexts(row),
+      own: add(ended, sumUsage(children.map(({ own }) => own ?? NOTHING))),
+      total: add(ended, sumUsage(children.map(({ total }) => total))),
+      children,
+      size: sizeOf(children),
+    };
+    return { worktreePath: row.worktreePath, node };
+  });
+}
+
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+function toolTexts({ usages, others }: ToolRow): Pick<ResourceNode, "detail" | "hint"> {
+  const runs = usages.reduce((sum, tool) => sum + tool.runs, 0);
+  const byCommand = new Map<string, number>();
+  for (const command of usages.flatMap(({ commands }) => commands)) {
+    byCommand.set(command.name, (byCommand.get(command.name) ?? 0) + command.runs);
+  }
+  const worktrees = others.size > 0 ? counted(others.size, "worktree") : null;
+  const detail = [runs > 0 && `${counted(runs, "run")} in the last minute`, worktrees]
+    .filter(Boolean)
+    .join(" · ");
+  const hint = [
+    worktrees && `Includes ${worktrees} with nothing else listed`,
+    ...[...byCommand].toSorted(([, a], [, b]) => b - a).map(([name, count]) => `${name}: ${count}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return { ...(detail ? { detail } : {}), ...(hint ? { hint } : {}) };
 }
 
 function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {
@@ -654,7 +749,8 @@ const LOXEL_PARTS = [
 
 function loxelNode(
   processes: readonly ProcessUsage[],
-  sharedServers: readonly ResourceNode[],
+  /** The language servers and tools that work for no single worktree. */
+  shared: readonly ResourceNode[],
 ): ResourceNode {
   const parts = LOXEL_PARTS.flatMap(([part, label]): ResourceNode[] => {
     const forest = new ProcessForest(
@@ -675,10 +771,7 @@ function loxelNode(
     const members = forest.tops.map((top) => processNode(top, forest.children(top)));
     return [{ ...groupNode(`loxel:${part}`, label, forest.tops, members), label }];
   });
-  return container({ id: "loxel", kind: "loxel", label: "Loxel itself" }, [
-    ...parts,
-    ...sharedServers,
-  ]);
+  return container({ id: "loxel", kind: "loxel", label: "Loxel itself" }, [...parts, ...shared]);
 }
 
 // -- The flat list --
@@ -711,8 +804,9 @@ export function flattenProcesses(tree: readonly ResourceNode[]): ProcessRow[] {
       });
     }
     // The group's row covers its members, so only their children are listed.
-    const below = node.kind === "group" ? node.children.flatMap((m) => m.children) : node.children;
-    const isPlace = node.kind !== "process" && node.kind !== "group" && node.kind !== "project";
+    const isGroup = node.kind === "group" || node.kind === "tool";
+    const below = isGroup ? node.children.flatMap((m) => m.children) : node.children;
+    const isPlace = !isGroup && node.kind !== "process" && node.kind !== "project";
     const inside = isPlace ? [...place, node.label] : place;
     for (const child of below) visit(child, inside, nearestTab, avatar);
   };

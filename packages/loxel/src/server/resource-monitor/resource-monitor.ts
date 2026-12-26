@@ -9,11 +9,13 @@ import type {
   ProcessUsage,
   ResourceUsage,
   TerminalUsage,
+  ToolUsage,
 } from "@/api/resource-usage-model";
 import { sameStart } from "@/lib/process-tree";
 
 import { endProcessTrees } from "../kill-process-tree";
 import { logger } from "../logger";
+import { type ToolRun, toolRuns } from "../tool-runs";
 import { type CpuTimes, readCpuTimes, readMachineUsage } from "./machine-usage";
 import {
   type CounterSample,
@@ -22,7 +24,9 @@ import {
   countersBefore,
   perSecond,
   readCounters,
+  unshownCpuSeconds,
   withEnded,
+  withoutFinished,
 } from "./process-counters";
 import { type OwnedProcess, detachedProcesses, processesBelow } from "./process-owners";
 import {
@@ -94,6 +98,7 @@ export class ResourceMonitor {
     /** The CLI socket of this Loxel. It identifies this Loxel's terminals. */
     private readonly socketPath: string,
     private readonly minSampleGapMs = MIN_SAMPLE_GAP_MS,
+    private readonly tools = toolRuns,
   ) {}
 
   async usage(): Promise<ResourceUsage> {
@@ -135,7 +140,9 @@ export class ResourceMonitor {
     const listed = new Map(
       all.filter(({ zombie }) => !zombie).map((process) => [process.pid, process]),
     );
-    const owned = await this.findOwned(listed, monitored);
+    // Read after the processes, since a tool can start while they are being listed.
+    const roots = rootOwners(monitored, this.tools.runningTools());
+    const owned = await this.findOwned(listed, roots, monitored);
 
     // Ended, but not collected by their parent yet.
     const ownedPids = new Set(owned.map(({ pid }) => pid));
@@ -144,16 +151,45 @@ export class ResourceMonitor {
     const details = await readProcessDetails(owned);
     const cpuTimes = readCpuTimes();
     const tracked = [...owned, ...zombies].map(({ pid }) => pid);
-    const { at, counters } = await readCounters(tracked);
+    const endedTools = this.tools.takeEnded();
+    const runningTools = this.tools.runningTools();
+    const { at, counters } = await readCounters([
+      ...new Set([...tracked, ...runningTools.map(({ pid }) => pid)]),
+    ]);
+    // A tool that is gone has passed its time to the server, even if its end is not reported yet.
+    endedTools.push(
+      ...(await this.tools.takeOnceEnded(runningTools.filter(({ pid }) => !counters.has(pid)))),
+    );
+    // One that started and ended meanwhile may have passed it before or after the read.
+    const isServerKnown = !this.tools.hasEndedSince(runningTools);
     // One that is no longer Loxel's still runs, and has passed nothing to its parent.
     const gone = new Set(tracked.filter((pid) => !counters.has(pid)));
     const there = new Map(
       all.filter(({ pid }) => !gone.has(pid)).map((process) => [process.pid, process]),
     );
+    const isLinux = process.platform === "linux";
+    const unshown = previous
+      ? unshownCpuSeconds(endedTools, previous.processes, there, isLinux)
+      : endedTools.map(() => null);
     const before = previous && {
       ...previous,
-      processes: withEnded(previous.processes, there, process.platform === "linux"),
+      processes: withoutTools(
+        withEnded(previous.processes, there, isLinux),
+        monitored.server,
+        isServerKnown ? unshown : [null],
+      ),
     };
+    const tools = this.tools.counts().flatMap((tool): ToolUsage[] => {
+      const seconds = endedTools.reduce(
+        (sum, { name, worktreePath }, index) =>
+          name === tool.name && worktreePath === tool.worktreePath
+            ? sum + (unshown[index] ?? 0)
+            : sum,
+        0,
+      );
+      if (tool.runs === 0 && seconds === 0) return [];
+      return [{ ...tool, cpuPercent: previous && (seconds / ((at - previous.at) / 1000)) * 100 }];
+    });
 
     const sampled = new Map<number, SampledProcess>();
     const processes: ProcessUsage[] = [];
@@ -217,7 +253,7 @@ export class ResourceMonitor {
         [monitored.app ?? monitored.server, monitored.server, ...monitored.terminalHosts],
         listed,
       ),
-      usage: { machine, processes, terminals },
+      usage: { machine, processes, terminals, tools },
     };
     return this.last;
   }
@@ -229,9 +265,10 @@ export class ResourceMonitor {
 
   private async findOwned(
     listed: ReadonlyMap<number, ListedProcess>,
+    roots: ReadonlyMap<number, ProcessOwner>,
     monitored: MonitoredProcesses,
   ): Promise<OwnedProcess[]> {
-    const below = processesBelow(listed, rootOwners(monitored));
+    const below = processesBelow(listed, roots);
     forgetGone(this.seenIn, listed);
     forgetGone(this.environments, listed);
 
@@ -263,7 +300,10 @@ export class ResourceMonitor {
   }
 }
 
-function rootOwners(monitored: MonitoredProcesses): Map<number, ProcessOwner> {
+function rootOwners(
+  monitored: MonitoredProcesses,
+  tools: readonly ToolRun[],
+): Map<number, ProcessOwner> {
   const { app, server, terminalHosts, terminals, languageServers } = monitored;
   const roots = new Map<number, ProcessOwner>();
   if (app !== null) roots.set(app, { kind: "loxel", part: "app" });
@@ -272,10 +312,24 @@ function rootOwners(monitored: MonitoredProcesses): Map<number, ProcessOwner> {
   for (const { id, pid } of terminals) {
     if (pid !== null) roots.set(pid, { kind: "terminal", terminalId: id });
   }
+  for (const { pid, name, worktreePath } of tools) {
+    roots.set(pid, { kind: "tool", name, worktreePath });
+  }
   for (const { pid, name, worktreePath } of languageServers) {
     roots.set(pid, { kind: "languageServer", name, worktreePath });
   }
   return roots;
+}
+
+/** Takes the time of ended tools off the server's finished commands, since they have rows. */
+function withoutTools(
+  before: ReadonlyMap<number, SampledProcess>,
+  server: number,
+  cpuSeconds: readonly (number | null)[],
+): ReadonlyMap<number, SampledProcess> {
+  const entry = before.get(server);
+  if (!entry) return before;
+  return new Map(before).set(server, cpuSeconds.reduce(withoutFinished, entry));
 }
 
 function ancestorsOf(

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { parseGolangciLintReport, type GolangciLintReport } from "./golangci-lint-diagnostics";
 import { logger } from "./logger";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("golangci-lint-lsp");
 
@@ -172,15 +173,18 @@ async function spawnInGroup(
     signal?: AbortSignal;
   },
 ): Promise<ToolExit> {
-  const proc = measureSpawn("golangci-lint", () =>
-    Bun.spawn(command, {
-      cwd: options.cwd,
-      env: options.env,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      detached: true,
-    }),
+  const proc = trackTool(
+    { name: "golangci-lint", dir: options.cwd },
+    measureSpawn("golangci-lint", () =>
+      Bun.spawn(command, {
+        cwd: options.cwd,
+        env: options.env,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        detached: true,
+      }),
+    ),
   );
   const killGroup = (): void => {
     try {

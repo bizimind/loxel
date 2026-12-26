@@ -7,6 +7,7 @@ import {
   perSecond,
   readCounters,
   readTogether,
+  unshownCpuSeconds,
   withEnded,
   withoutFinished,
 } from "./process-counters";
@@ -147,4 +148,23 @@ test("withoutFinished takes off time that is reported elsewhere", () => {
   const before = sampled(0, { finishedCpuSeconds: 5 });
   expect(withoutFinished(before, 2).finishedCpuSeconds).toBe(7);
   expect(withoutFinished(before, null).finishedCpuSeconds).toBeNull();
+});
+
+test("unshownCpuSeconds leaves out what the last sample had of a run and of what ended below it", () => {
+  const before = new Map([
+    [1, sampled(0)],
+    // A run of git, a helper it collected, and one that is still there.
+    [2, sampled(1, { cpuSeconds: 2, finishedCpuSeconds: 1 })],
+    [3, sampled(2, { cpuSeconds: 4 })],
+    [4, sampled(2, { cpuSeconds: 8 })],
+  ]);
+  const now = new Map([1, 4].map((pid) => [pid, { started: 100 }]));
+  const ended = [
+    { pid: 2, cpuSeconds: 10 },
+    { pid: 5, cpuSeconds: 6 },
+    { pid: 6, cpuSeconds: null },
+  ];
+  expect(unshownCpuSeconds(ended, before, now, false)).toEqual([3, 6, null]);
+  // What stays for the server's finished commands is the same, taken off in two steps.
+  expect(withEnded(before, now, false).get(1)?.finishedCpuSeconds).toBe(7);
 });
