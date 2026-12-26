@@ -13,9 +13,9 @@ const TERMINAL_ID = "0b0f7a52-6f0e-4a5f-9f51-1f2f7d1a9c11";
 describe("parseProcessList", () => {
   test("reads macOS rows: a path with spaces, a login shell, no terminal, and a zombie", () => {
     const stdout = `
-  501     1 S    ??       2048 Fri Dec  4 15:10:15 2026     /Applications/Loxel.app/Contents/Loxel Helper (Renderer)
-  502   501 Ss   ttys012   100 Fri Dec 25 05:01:02 2026     -zsh
-  503   502 Z    ttys012     0 Fri Dec 25 05:01:02 2026     (git)
+  501     1 S    ??       2048 4004 Fri Dec  4 15:10:15 2026     /Applications/Loxel.app/Contents/Loxel Helper (Renderer)
+  502   501 Ss   ttys012   100 4004 Fri Dec 25 05:01:02 2026     -zsh
+  503   502 Z    ttys012     0 4004 Fri Dec 25 05:01:02 2026     (git)
 `;
     expect(parseProcessList(stdout)).toEqual([
       {
@@ -26,6 +26,7 @@ describe("parseProcessList", () => {
         residentBytes: 2048 * 1024,
         stopped: false,
         zombie: false,
+        discardsChildren: false,
         name: "Loxel Helper (Renderer)",
       },
       expect.objectContaining({ pid: 502, tty: "ttys012", name: "zsh" }),
@@ -33,9 +34,15 @@ describe("parseProcessList", () => {
     ]);
   });
 
+  test("tells a process that ignores the end of its children", () => {
+    const row = (flags: string) => `78 77 S ?? 900 ${flags} Fri Dec 25 05:01:02 2026 perl`;
+    const processes = ["4004", "40004004"].map((flags) => parseProcessList(row(flags))[0]);
+    expect(processes.map((process) => process?.discardsChildren)).toEqual([false, true]);
+  });
+
   test("reads Linux rows", () => {
     const stdout =
-      "   77     1 Ssl  ?         900 Fri Dec 25 05:01:02 2026 node\n   78    77 S+   pts/3     900 Fri Dec 25 05:01:02 2026 bash";
+      "   77     1 Ssl  ?         900 4004 Fri Dec 25 05:01:02 2026 node\n   78    77 S+   pts/3     900 4004 Fri Dec 25 05:01:02 2026 bash";
     expect(parseProcessList(stdout).map(({ name, tty }) => [name, tty])).toEqual([
       ["node", null],
       ["bash", "pts/3"],
@@ -43,20 +50,22 @@ describe("parseProcessList", () => {
   });
 
   test("lists a process that emptied its name", () => {
-    const [process] = parseProcessList("  78    77 S+   pts/3     900 Fri Dec 25 05:01:02 2026 ");
+    const [process] = parseProcessList(
+      "  78    77 S+   pts/3     900 4004 Fri Dec 25 05:01:02 2026 ",
+    );
     expect(process).toMatchObject({ pid: 78, name: "(no name)" });
   });
 
   test("does not take a process whose first thread has ended for a zombie", () => {
     const rows = ["Z", "Z+", "Zl", "Zsl+"].map(
-      (state) => `78 77 ${state} pts/3 900 Fri Dec 25 05:01:02 2026 node <defunct>`,
+      (state) => `78 77 ${state} pts/3 900 4004 Fri Dec 25 05:01:02 2026 node <defunct>`,
     );
     const zombies = rows.map((row) => parseProcessList(row)[0]?.zombie);
     expect(zombies).toEqual([true, true, false, false]);
   });
 
   test("tells a stopped process, but not one a debugger holds", () => {
-    const row = (state: string) => `78 77 ${state} pts/3 900 Fri Dec 25 05:01:02 2026 bash`;
+    const row = (state: string) => `78 77 ${state} pts/3 900 4004 Fri Dec 25 05:01:02 2026 bash`;
     const stopped = ["Ss", "Ts", "T+", "TN+", "t"].map((state) => parseProcessList(row(state)));
     expect(stopped.map(([process]) => process?.stopped)).toEqual([false, true, true, true, false]);
   });
@@ -80,7 +89,8 @@ test("parseCpuTime reads minutes past an hour, hours and days", () => {
 test("parseLinuxMemory adds what is swapped out", () => {
   const status = "Name:\tnode\nVmRSS:\t  900 kB\nRssAnon:\t  500 kB\nVmSwap:\t  100 kB\n";
   expect(parseLinuxMemory(status)).toBe(600 * 1024);
-  expect(parseLinuxMemory("Name:\tkthread\n")).toBeNull();
+  expect(parseLinuxMemory("Name:\tnode\nVmRSS:\t  900 kB\n")).toBe(900 * 1024);
+  expect(parseLinuxMemory("Name:\tkthread\n")).toBe(0);
 });
 
 describe("parseTerminalMarker", () => {

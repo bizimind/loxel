@@ -14,7 +14,7 @@ function listed(...rows: [pid: number, parent: number][]): Map<number, ListedPro
         parent,
         started: 1,
         tty: null,
-        residentBytes: 0,
+        discardsChildren: false,
         stopped: false,
         zombie: false,
         name: `p${pid}`,

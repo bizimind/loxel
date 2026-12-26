@@ -125,6 +125,17 @@ describe("ResourceMonitor", () => {
     expect(isRunning(shell.pid)).toBe(true);
   });
 
+  test("reports a frozen terminal", async () => {
+    const { shell } = await shellWithChild();
+    const monitor = monitorOf({ terminals: [terminal(shell.pid)] });
+    const isFrozen = async () => (await monitor.usage()).terminals[0]?.isFrozen;
+    expect(await isFrozen()).toBe(false);
+    shell.kill("SIGSTOP");
+    while (!(await isFrozen())) await Bun.sleep(20);
+    shell.kill("SIGCONT");
+    while (await isFrozen()) await Bun.sleep(20);
+  });
+
   test("still knows what a terminal started once it is no longer below it", async () => {
     const { shell, child } = await shellWithChild();
     const terminals = [terminal(shell.pid)];
