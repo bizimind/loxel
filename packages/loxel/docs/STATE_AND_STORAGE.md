@@ -107,7 +107,7 @@ Two details matter when changing this:
 - `stores.db` has no schema migrations; its schema is one key/value table.
 - Persisted store shapes are versioned by zustand: `settings-store.ts` is at `version: 18` with a stepwise `migrate` (each `version <= n` block upgrades one step), and `keybinding-store.ts` is at `version: 1`. Stores without `version` rely on `merge` or default spreading to tolerate missing fields.
 - Layouts carry their own `layoutVersion`; a mismatch discards the saved layout instead of migrating it (see below). A change that must keep saved layouts converts them as they are read, without a new version, as [group ids](PANELS_AND_LAYOUT.md#group-ids) are.
-- `projects.db` creates its table if missing and imports a legacy `projects.json` once, renaming it to `projects.json.bak`.
+- `projects.db` creates its table if missing.
 - Review databases use `PRAGMA user_version` (currently 2).
 
 ## Layout persistence
