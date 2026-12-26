@@ -676,8 +676,6 @@ export async function browse(server: ServerId, path?: string) {
   return connectionOf(server).fetchJson<{ path: string; dirs: BrowseEntry[] }>(`/browse${params}`);
 }
 
-export type { BrowseEntry };
-
 // --- Add Project Wizard API ---
 
 export async function detectPath(server: ServerId, path: string) {
@@ -809,11 +807,8 @@ export async function answerBrowserControl(
 
 // --- Worktree API ---
 
-export type { AddPlan as AddWorktreePlan, AddResult as AddWorktreeResult } from "@bizimind/wt/lib";
-export type {
-  InitAction as WorktreeMetadataAction,
-  RemoveResult as RemoveWorktreeResult,
-} from "@bizimind/wt/lib";
+export type { AddPlan as AddWorktreePlan } from "@bizimind/wt/lib";
+export type { InitAction as WorktreeMetadataAction } from "@bizimind/wt/lib";
 
 /** `projectId` is the project's id on `server`. */
 export async function getProjectWorktrees(server: ServerId, projectId: string) {

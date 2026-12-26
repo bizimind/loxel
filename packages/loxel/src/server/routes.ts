@@ -80,6 +80,7 @@ import type {
 } from "@/api/worktree-removal-model";
 import type {
   BrowserControlRequestData,
+  InboxOpenMessage,
   IncognitoUrlMessage,
   TerminalSpawnTarget,
   WsMessage,
@@ -109,7 +110,6 @@ import { LaunchServicesClient } from "./launch-services-client";
 import { handleLocalDbRequest } from "./localdb-routes";
 import { logger } from "./logger";
 import { handleOpenInRequest, runOpenCommand } from "./open-in-routes";
-import type { InboxMessage } from "./open-inbox";
 import { SETTINGS_STORE_KEY, stripLegacyAgentSettings } from "./persisted-settings";
 import * as projectStore from "./project-store";
 import {
@@ -293,7 +293,7 @@ export interface RouteContext {
    * caller found none gets it at once (`sent`); a full inbox takes nothing (`full`).
    */
   queueForWindow: (
-    message: InboxMessage,
+    message: InboxOpenMessage,
     worktreePath: string | null | undefined,
   ) => "sent" | "queued" | "full";
   /** Drop the queued panel of a terminal whose shell failed to start. */
@@ -2576,7 +2576,7 @@ async function handleAddProject(req: Request, ctx: RouteContext): Promise<Respon
     try {
       await ctx.initializeProject(project.path);
     } catch (err) {
-      // Rollback: remove from projects.json since init failed
+      // Rollback: remove the project again, since init failed
       await projectStore.removeProject(project.id);
       const message = err instanceof Error ? err.message : "Failed to initialize project";
       return error(message, 500);
@@ -3316,7 +3316,7 @@ const NO_WINDOW_FOR_FOLDER = "No Loxel window is open to show the folder in";
 function openWithoutWindow(
   ctx: RouteContext,
   queue: boolean,
-  message: InboxMessage,
+  message: InboxOpenMessage,
   worktreePath: string | null | undefined,
   reply: { warning?: string } = {},
 ): Response {
@@ -3372,7 +3372,7 @@ async function launchTerminal(
 ): Promise<Response> {
   const terminalId = crypto.randomUUID();
   const target = windowForOpen(ctx, worktreePath, focus, windowId);
-  const message: InboxMessage = {
+  const message: InboxOpenMessage = {
     type: "open_terminal",
     data: {
       terminalId,
@@ -3588,7 +3588,7 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
     // A link opened with Loxel as the browser names no worktree: the window in use opens it in the
     // worktree it shows, or in Home.
     if (body.wtPath === undefined) {
-      const message: InboxMessage = {
+      const message: InboxOpenMessage = {
         type: "open_url",
         wtPath: null,
         data: { url: body.url, ...placed },
@@ -3603,7 +3603,11 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
     // Every window showing the worktree gets the page, but only the one in use applies the
     // placement and takes focus: a `--replace` must not close tabs, nor a page take over, in
     // windows the user did not target.
-    const primary: InboxMessage = { type: "open_url", wtPath, data: { url: body.url, ...placed } };
+    const primary: InboxOpenMessage = {
+      type: "open_url",
+      wtPath,
+      data: { url: body.url, ...placed },
+    };
     const shown = ctx.sendToWorktreeWindows(
       wtPath,
       windowId,
@@ -3630,7 +3634,7 @@ async function handleOpen(req: Request, ctx: RouteContext): Promise<Response> {
   if (!stats.isDirectory()) {
     // The worktree of the command's URLs, if it is a project's: the file can open without it.
     const worktreePath = pinned ?? (await namedWorktree(ctx, body.commandWtPath));
-    const message: InboxMessage = {
+    const message: InboxOpenMessage = {
       type: "open_file",
       data: { filePath: path, ...(worktreePath ? { worktreePath } : {}), ...placed },
     };

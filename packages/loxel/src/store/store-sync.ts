@@ -70,7 +70,6 @@ const syncTargets: Record<string, SyncTarget> = {
       const s = useUIStore.getState();
       return {
         diffViewMode: s.diffViewMode,
-        showAllBranches: s.showAllBranches,
         diffFileTreeExpanded: s.diffFileTreeExpanded,
         favoriteBranches: s.favoriteBranches,
         logExcludedLevels: s.logExcludedLevels,

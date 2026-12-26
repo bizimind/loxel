@@ -90,7 +90,6 @@ export function createServerStorage(storeKey: string): StateStorage {
 export const serverSettingsStorage = createServerStorage("settings");
 export const serverKeybindingsStorage = createServerStorage("keybindings");
 export const serverUiStorage = createServerStorage("ui");
-export const serverToolsBarStorage = createServerStorage("tools-bar");
 export const serverSearchStorage = createServerStorage("search");
 export const serverWorktreesStorage = createServerStorage("worktrees");
 export const serverProjectsStorage = createServerStorage("projects");

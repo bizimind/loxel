@@ -2,12 +2,10 @@ import { useState } from "react";
 
 export function EditableCell({
   value,
-  displayValue,
   onChange,
   placeholder,
 }: {
   value: string;
-  displayValue?: string;
   onChange: (v: string) => void;
   placeholder?: string;
 }) {
@@ -32,8 +30,7 @@ export function EditableCell({
 
   return (
     <button onClick={() => setEditing(true)} className="text-foreground truncate text-left text-xs">
-      {displayValue ??
-        (value || <span className="text-muted-foreground italic">{placeholder}</span>)}
+      {value || <span className="text-muted-foreground italic">{placeholder}</span>}
     </button>
   );
 }
