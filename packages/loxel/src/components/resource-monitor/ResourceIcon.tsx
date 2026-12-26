@@ -23,7 +23,7 @@ import { WorktreeIcon } from "@/components/worktrees/WorktreeIcon";
 import { FileTypeIcon } from "@/lib/file-icons";
 import type { Avatar, Resource, ResourceNode, ResourceNodeKind } from "@/lib/resource-tree";
 
-/** Used wherever a resource is named: its column, the menus and the bars at the top. */
+/** Used wherever a resource is named: its column, the menus and the bars above the table. */
 export const RESOURCE_ICONS: Record<Resource, LucideIcon> = {
   cpu: CpuIcon,
   memory: MemoryStickIcon,
