@@ -7,8 +7,12 @@ import { readFile } from "node:fs/promises";
 import { PS_ENV, parseProcessStart } from "../kill-process-tree";
 import { memoryFootprint } from "./macos-memory";
 
-/** Longer command lines are cut. */
-const MAX_COMMAND_LENGTH = 400;
+/** Only extreme command lines are longer. They are cut, and marked so that a copy shows it. */
+const MAX_COMMAND_LENGTH = 10_000;
+
+export function limitCommand(command: string): string {
+  return command.length > MAX_COMMAND_LENGTH ? `${command.slice(0, MAX_COMMAND_LENGTH)}…` : command;
+}
 /** The unit of CPU times in `/proc` (`USER_HZ`). It is 100 on x64 and arm64. */
 const LINUX_TICKS_PER_SECOND = 100;
 
@@ -98,7 +102,7 @@ async function readMacDetails(
     const [, number, time = "", command = ""] = match;
     const pid = Number(number);
     details.set(pid, {
-      command: command.slice(0, MAX_COMMAND_LENGTH),
+      command: limitCommand(command),
       cpuSeconds: parseCpuTime(time),
       memoryBytes: memoryFootprint(pid) ?? resident.get(pid) ?? 0,
     });
@@ -117,7 +121,7 @@ async function readLinuxDetails(
         );
         const command = cmdline?.replaceAll("\0", " ").trim();
         const details: ProcessDetails = {
-          command: (command || name).slice(0, MAX_COMMAND_LENGTH),
+          command: limitCommand(command || name),
           cpuSeconds: parseLinuxCpuSeconds(stat ?? ""),
           memoryBytes: parseLinuxMemory(status ?? "") ?? residentBytes,
         };

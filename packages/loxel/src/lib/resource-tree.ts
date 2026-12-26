@@ -12,6 +12,8 @@ import type {
 
 /** This many processes of one name, side by side or nested in a chain, share one row. */
 const MIN_GROUP_SIZE = 4;
+/** Rows and dialogs show this much of a command line. */
+const MAX_DETAIL_LENGTH = 400;
 /** The most processes the tree lists for a group, which can have thousands. */
 export const MAX_GROUP_ROWS = 50;
 
@@ -55,7 +57,7 @@ export interface ResourceNode {
   label: string;
   /** Muted text after the label, such as the command line. */
   detail?: string;
-  /** The full command line of a process. */
+  /** The command line of a process. `detail` is shortened for display. */
   command?: string;
   /** The row and everything below it. */
   total: Usage;
@@ -156,7 +158,7 @@ function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceN
     id: processId(process),
     kind: "process",
     label: name,
-    ...(command && command !== name ? { detail: command } : {}),
+    ...(command && command !== name ? { detail: command.slice(0, MAX_DETAIL_LENGTH) } : {}),
     command,
     own,
     total: add(own, sumUsage(children.map(({ total }) => total))),

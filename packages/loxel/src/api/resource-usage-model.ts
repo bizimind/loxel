@@ -35,7 +35,7 @@ export const ProcessUsageSchema = ProcessIdentitySchema.extend({
   /** The parent process, or null if the parent has another owner. */
   parent: z.number().int().nullable(),
   name: z.string(),
-  /** The command line, shortened. */
+  /** The command line. */
   command: z.string(),
   owner: ProcessOwnerSchema,
   /** Percent of one core since the last sample. Null for the first sample. */

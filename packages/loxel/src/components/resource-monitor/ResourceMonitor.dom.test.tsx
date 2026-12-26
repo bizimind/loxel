@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -273,6 +273,22 @@ describe("ResourceMonitor", () => {
     await choose("claude", "Go to Tab");
     await waitFor(() => expect(goToTab).toHaveBeenCalledTimes(1));
     expect(onLeave).toHaveBeenCalledTimes(1);
+  });
+
+  test("copies a process's whole command", async () => {
+    const command = `bun ${"x".repeat(2000)}`;
+    current = {
+      ...usage,
+      processes: usage.processes.map((process) =>
+        process.pid === 3 ? { ...process, command } : process,
+      ),
+    };
+    rerender(monitor());
+    const writeText = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    fireEvent.click(screen.getByRole("button", { name: "All Processes" }));
+    await choose("bun", "Copy Command");
+    expect(writeText).toHaveBeenCalledWith(command);
+    writeText.mockRestore();
   });
 
   test("has no menu for a terminal that only another window has open, or a worktree", () => {

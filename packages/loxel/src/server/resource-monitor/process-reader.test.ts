@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  limitCommand,
   parseCpuTime,
   parseLinuxCpuSeconds,
   parseLinuxMemory,
@@ -38,6 +39,12 @@ describe("parseProcessList", () => {
       ["bash", "pts/3"],
     ]);
   });
+});
+
+test("limitCommand keeps long agent commands whole, and marks what it cuts", () => {
+  const agent = `claude -p ${"x".repeat(2000)}`;
+  expect(limitCommand(agent)).toBe(agent);
+  expect(limitCommand("x".repeat(20_000))).toEndWith("x…");
 });
 
 test("parseCpuTime reads minutes past an hour, hours and days", () => {
