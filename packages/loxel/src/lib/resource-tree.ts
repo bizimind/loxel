@@ -20,8 +20,19 @@ export const MAX_GROUP_ROWS = 50;
 /** What the monitor measures. Each has a column. */
 export const RESOURCES = ["cpu", "memory", "disk"] as const;
 export type Resource = (typeof RESOURCES)[number];
+
+/** The columns the user can show and hide. The name is always shown. */
+export type ColumnId = Resource | "links";
 /** Hidden until the user shows them: they are near zero for most rows. */
-export const OPTIONAL_RESOURCES: readonly Resource[] = ["disk"];
+const DEFAULT_HIDDEN_COLUMNS: readonly ColumnId[] = ["disk"];
+
+/** `chosen` has the columns the user showed or hid. The others keep their default. */
+export function isColumnShown(
+  chosen: Readonly<Partial<Record<ColumnId, boolean>>>,
+  id: ColumnId,
+): boolean {
+  return chosen[id] ?? !DEFAULT_HIDDEN_COLUMNS.includes(id);
+}
 
 export interface Usage {
   /** Percent of one core. Null if not measured yet. */

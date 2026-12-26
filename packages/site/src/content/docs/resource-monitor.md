@@ -20,7 +20,7 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 | **Disk**      | Data read and written per second by the row and everything below it. Hidden at first                     |
 | **Linked to** | The tabs that use a language server. Click one to go to it                                               |
 
-To show the **Disk** column, right-click any column's name and choose **Show Disk**. Your choice is remembered. Point at a number to see how much is read and how much is written.
+Right-click any column's name to pick which columns are shown. Your choice is remembered, and **Name** always stays. Point at a number under **Disk** to see how much is read and how much is written.
 
 A process that started others has a second, smaller number: what it uses itself. In the bar behind the numbers, the strong color is its own use and the light color is everything below it. A mostly light bar means the load comes from something it started. The bars compare each row with the heaviest one.
 

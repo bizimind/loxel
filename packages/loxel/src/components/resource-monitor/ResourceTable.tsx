@@ -12,14 +12,16 @@ import { FileTypeIcon } from "@/lib/file-icons";
 import { formatBytes, formatCpu, formatRate } from "@/lib/format-usage";
 import {
   type Avatar,
+  type ColumnId,
   type MonitorTab,
-  OPTIONAL_RESOURCES,
+  RESOURCES,
   type Resource,
   type ResourceNode,
   type Sort,
   type SortColumn,
   type Usage,
   amountOf,
+  isColumnShown,
 } from "@/lib/resource-tree";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui";
@@ -70,7 +72,7 @@ interface ColumnSort {
 }
 
 interface Column {
-  id: string;
+  id: ColumnId;
   label: string;
   title?: string;
   /** What the header sorts by. A click uses the first, and a menu offers them all. */
@@ -193,8 +195,9 @@ export function ResourceTable({
   const setWidth = useUIStore((s) => s.setResourceMonitorColumn);
   // Only language servers and the tabs that use them have links.
   const hasLinks = rows.some(({ node }) => node.usedBy?.length || node.uses?.length);
+  const showsLinks = useUIStore((s) => isColumnShown(s.resourceMonitorShown, "links")) && hasLinks;
   const resourceColumns = resources.map((id) => RESOURCE_COLUMNS[id]);
-  const columns: Column[] = hasLinks ? [...resourceColumns, LINKS_COLUMN] : resourceColumns;
+  const columns: Column[] = showsLinks ? [...resourceColumns, LINKS_COLUMN] : resourceColumns;
   const widths = columns.map(({ id, width }) => resized[id] ?? width);
   const bars = resourceColumns.map((column) => ({
     column,
@@ -214,11 +217,12 @@ export function ResourceTable({
         </colgroup>
         <thead className="bg-popover text-muted-foreground sticky top-0 z-10 shadow-[0_1px_0_var(--border)]">
           <tr>
-            <HeaderCell column={NAME_COLUMN} sort={sort} onSort={onSort} />
+            <HeaderCell column={NAME_COLUMN} hasLinks={hasLinks} sort={sort} onSort={onSort} />
             {columns.map((column, index) => (
               <HeaderCell
                 key={column.id}
                 column={column}
+                hasLinks={hasLinks}
                 sort={sort}
                 onSort={onSort}
                 onResizeStart={(e) =>
@@ -243,7 +247,7 @@ export function ResourceTable({
               highlighted={highlighted}
               onToggle={onToggle}
               onShowTab={onShowTab}
-              hasLinks={hasLinks}
+              showsLinks={showsLinks}
               isMenuOpen={row.node.id === menuRow}
               onMenu={onMenu}
               onHighlight={onHighlight}
@@ -257,6 +261,8 @@ export function ResourceTable({
 
 interface HeaderCellProps {
   column: Pick<Column, "label" | "title" | "sorts" | "align">;
+  /** Whether any row has links, so that their column can be shown. */
+  hasLinks: boolean;
   sort: Sort;
   onSort: ResourceTableProps["onSort"];
   onResizeStart?: (e: MouseEvent | TouchEvent) => void;
@@ -265,6 +271,7 @@ interface HeaderCellProps {
 
 function HeaderCell({
   column: { label, title, sorts = NO_SORTS, align },
+  hasLinks,
   sort,
   onSort,
   onResizeStart,
@@ -352,7 +359,7 @@ function HeaderCell({
             </ContextMenuCheckboxItem>
           ))}
           {firstSort && <ContextMenuSeparator />}
-          <OptionalColumnItems />
+          <ColumnItems hasLinks={hasLinks} />
         </ContextMenu>
       )}
       {onResizeStart && (
@@ -368,20 +375,21 @@ function HeaderCell({
   );
 }
 
-/** Menu items that show and hide the optional columns. */
-function OptionalColumnItems() {
-  const shown = useUIStore((s) => s.resourceMonitorOptional);
-  const setShown = useUIStore((s) => s.setResourceMonitorOptional);
-  return OPTIONAL_RESOURCES.map((id) => (
+/** A check mark for each column the table can show. The menu stays open to change several. */
+function ColumnItems({ hasLinks }: { hasLinks: boolean }) {
+  const chosen = useUIStore((s) => s.resourceMonitorShown);
+  const setShown = useUIStore((s) => s.setResourceMonitorShown);
+  const columns = [
+    ...RESOURCES.map((id) => RESOURCE_COLUMNS[id]),
+    ...(hasLinks ? [LINKS_COLUMN] : []),
+  ];
+  return columns.map(({ id, label }) => (
     <ContextMenuCheckboxItem
       key={id}
-      checked={shown.includes(id)}
-      closeOnClick
-      onCheckedChange={(show) =>
-        setShown(show ? [...shown, id] : shown.filter((other) => other !== id))
-      }
+      checked={isColumnShown(chosen, id)}
+      onCheckedChange={(shown) => setShown(id, shown)}
     >
-      Show {RESOURCE_COLUMNS[id].label}
+      {label}
     </ContextMenuCheckboxItem>
   ));
 }
@@ -392,7 +400,7 @@ type ResourceRowProps = {
   /** The columns with bars. `full` is the value of a full bar. */
   bars: readonly { column: ResourceColumn; full: number }[];
   /** Whether the table has the column for links. */
-  hasLinks: boolean;
+  showsLinks: boolean;
   isMenuOpen: boolean;
 } & Pick<ResourceTableProps, "highlighted" | "onToggle" | "onShowTab" | "onMenu" | "onHighlight">;
 
@@ -403,7 +411,7 @@ function ResourceRow({
   highlighted,
   onToggle,
   onShowTab,
-  hasLinks,
+  showsLinks,
   isMenuOpen,
   onMenu,
   onHighlight,
@@ -485,7 +493,7 @@ function ResourceRow({
           isOwnFirst={sort.column === column.id && Boolean(sort.own)}
         />
       ))}
-      {hasLinks && (
+      {showsLinks && (
         <td className="px-2">
           <Links
             node={node}

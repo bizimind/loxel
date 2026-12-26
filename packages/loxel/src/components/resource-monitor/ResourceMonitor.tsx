@@ -4,8 +4,8 @@ import { Input } from "@/components/ui/input";
 import {
   MAX_GROUP_ROWS,
   type MonitorTab,
-  OPTIONAL_RESOURCES,
   RESOURCES,
+  type Resource,
   type ResourceNode,
   type Sort,
   type SortColumn,
@@ -13,6 +13,7 @@ import {
   compareNodes,
   filterTree,
   flattenProcesses,
+  isColumnShown,
   matchesQuery,
   totalUsage,
 } from "@/lib/resource-tree";
@@ -40,6 +41,14 @@ const INITIAL_SORTS: Record<View, Sort> = {
   processes: { column: "cpu", own: true, descending: true },
 };
 
+/** The order of a view. A column that is hidden cannot sort: the user would not see why. */
+function visibleSort(chosen: Sort, view: View, resources: readonly Resource[]): Sort {
+  const { column } = chosen;
+  if (column === "name" || column === "lastActive" || resources.includes(column)) return chosen;
+  const [first] = resources;
+  return first ? { ...INITIAL_SORTS[view], column: first } : { column: "name", descending: false };
+}
+
 /** The most rows the All Processes list shows. */
 const MAX_FLAT_ROWS = 300;
 
@@ -61,16 +70,12 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   const [view, setView] = useState<View>("tree");
   const [sorts, setSorts] = useState(INITIAL_SORTS);
-  const optional = useUIStore((s) => s.resourceMonitorOptional);
+  const shownColumns = useUIStore((s) => s.resourceMonitorShown);
   const resources = useMemo(
-    () => RESOURCES.filter((id) => !OPTIONAL_RESOURCES.includes(id) || optional.includes(id)),
-    [optional],
+    () => RESOURCES.filter((id) => isColumnShown(shownColumns, id)),
+    [shownColumns],
   );
-  // Without its column, an order would be impossible to understand.
-  const hasSortColumn = !RESOURCES.some(
-    (id) => id === sorts[view].column && !resources.includes(id),
-  );
-  const sort = hasSortColumn ? sorts[view] : INITIAL_SORTS[view];
+  const sort = useMemo(() => visibleSort(sorts[view], view, resources), [sorts, view, resources]);
   const hiddenGroups = useUIStore((s) => s.resourceMonitorHidden);
   const hidden = useMemo(() => new Set(hiddenGroups), [hiddenGroups]);
   const [filter, setFilter] = useState("");
