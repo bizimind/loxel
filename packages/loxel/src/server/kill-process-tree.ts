@@ -35,7 +35,7 @@ const END_POLL_MS = 200;
  * can be reused. Without a `ps` it ends only the roots. It blocks for each `ps`, a few milliseconds.
  */
 export function killProcessTrees(roots: readonly number[]): void {
-  const frozen = freezeTrees(roots);
+  const { frozen } = freezeTrees(roots);
   for (const pid of frozen) signalIfAlive(pid, "SIGKILL");
 }
 

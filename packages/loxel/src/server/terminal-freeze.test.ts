@@ -73,7 +73,7 @@ async function openTerminal(program: string) {
     output: () => output,
     changes: () => changes,
     type: (text: string) => manager.write(id, sink, new TextEncoder().encode(text)),
-    below: () => descendantsOf([pid]),
+    below: () => descendantsOf([pid], listProcesses()),
   };
 }
 

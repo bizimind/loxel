@@ -84,10 +84,7 @@ export async function listProcessesAsync(): Promise<Map<number, ProcessEntry>> {
 }
 
 /** Everything below `roots`, each process after its parent. */
-export function descendantsOf(
-  roots: readonly number[],
-  processes: ProcessTable = listProcesses(),
-): number[] {
+export function descendantsOf(roots: readonly number[], processes: ProcessTable): number[] {
   const children = new Map<number, number[]>();
   for (const [pid, { parent }] of processes) {
     children.set(parent, [...(children.get(parent) ?? []), pid]);
@@ -114,22 +111,28 @@ export function signalIfAlive(pid: number, signal: NodeJS.Signals): void {
 }
 
 /**
- * Stop each root and everything below it, and return them all. A parent is stopped before its
- * children: a shell that sees its program stop takes the terminal back, as after Ctrl+Z.
+ * Stop each root and everything below it. A parent is stopped before its children: a shell that
+ * sees its program stop takes the terminal back, as after Ctrl+Z. `isComplete` is false if `ps`
+ * failed, and then `frozen` is only what was found before.
  */
-export function freezeTrees(roots: readonly number[]): ReadonlySet<number> {
+export function freezeTrees(roots: readonly number[]): {
+  frozen: ReadonlySet<number>;
+  isComplete: boolean;
+} {
   if (roots.some((pid) => pid <= 1)) throw new Error("Not the root of a tree to freeze");
   const frozen = new Set<number>(roots);
   for (const root of roots) signalIfAlive(root, "SIGSTOP");
   for (let round = 0; round < MAX_FREEZE_ROUNDS; round++) {
-    const fresh = descendantsOf(roots).filter((pid) => !frozen.has(pid));
+    const processes = listProcesses();
+    if (processes.size === 0) return { frozen, isComplete: false };
+    const fresh = descendantsOf(roots, processes).filter((pid) => !frozen.has(pid));
     if (fresh.length === 0) break;
     for (const pid of fresh) {
       signalIfAlive(pid, "SIGSTOP");
       frozen.add(pid);
     }
   }
-  return frozen;
+  return { frozen, isComplete: true };
 }
 
 /**

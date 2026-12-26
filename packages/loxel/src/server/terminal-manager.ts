@@ -19,6 +19,7 @@ import {
   listProcesses,
   resumeTrees,
   sameStart,
+  signalIfAlive,
 } from "@/lib/process-tree";
 import { LOXEL_OVERRIDE_ENV_VARS } from "@/loxel-overrides";
 import {
@@ -712,7 +713,15 @@ export class TerminalManager {
       return entry?.stopped ? [{ pid: process, started: entry.started }] : [];
     });
     this.setSuspendedJobs(id, session, suspendedJobs);
-    freezeTrees([pid]);
+    const { frozen, isComplete } = freezeTrees([pid]);
+    if (!isComplete) {
+      const suspended = new Set(suspendedJobs.map((job) => job.pid));
+      for (const stopped of [...frozen].toReversed()) {
+        if (!suspended.has(stopped)) signalIfAlive(stopped, "SIGCONT");
+      }
+      this.setSuspendedJobs(id, session, []);
+      throw new Error("Could not list the terminal's processes");
+    }
     session.frozen = { started: shell.started };
     session.frozenChangedAt = performance.now();
     log.info(`Froze terminal ${id.slice(0, 8)} with ${below.length} process(es) below its shell`);

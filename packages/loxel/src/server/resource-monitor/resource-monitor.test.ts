@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import type { ProcessOwner } from "@/api/resource-usage-model";
+import { NO_PROCESS } from "@/test/no-process";
 
 import { killProcessTrees } from "../kill-process-tree";
 import { type MonitoredProcesses, ResourceMonitor, cpuPercent } from "./resource-monitor";
@@ -98,7 +99,7 @@ describe("ResourceMonitor", () => {
     const { pid, started: at } = identity(shell.pid);
     // Loxel's own, one that is not listed, and an earlier process of the same number.
     expect(monitor.end([identity(process.pid)])).toBe(0);
-    expect(monitor.end([{ pid: 1, started: 0 }])).toBe(0);
+    expect(monitor.end([{ pid: NO_PROCESS, started: 0 }])).toBe(0);
     expect(monitor.end([{ pid, started: at - 100 }])).toBe(0);
     expect(shell.exitCode).toBeNull();
 
