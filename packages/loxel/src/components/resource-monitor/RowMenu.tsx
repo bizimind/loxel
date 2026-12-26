@@ -1,8 +1,24 @@
+import {
+  ArrowRightIcon,
+  CopyIcon,
+  type LucideIcon,
+  PauseIcon,
+  PlayIcon,
+  RotateCwIcon,
+  XIcon,
+} from "lucide-react";
+
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { copyToClipboard } from "@/lib/clipboard";
 import type { MonitorTab, ResourceNode } from "@/lib/resource-tree";
 
 import { STOP_LABELS, type StopKind, stopKind } from "./resource-actions";
+
+const STOP_ICONS: Record<StopKind, LucideIcon> = {
+  end: XIcon,
+  close: XIcon,
+  restart: RotateCwIcon,
+};
 
 export interface RowMenuState {
   node: ResourceNode;
@@ -35,6 +51,7 @@ export function RowMenu({
 }: RowMenuProps) {
   const { tab, command, processes } = node;
   const stop = stopKind(node);
+  const StopIcon = stop && STOP_ICONS[stop];
   const pid = processes?.length === 1 ? processes[0]?.pid : undefined;
   return (
     <ContextMenu
@@ -43,31 +60,40 @@ export function RowMenu({
       position={{ x, y }}
       container={dialog}
     >
-      {tab && <ContextMenuItem onClick={() => onShowTab(tab)}>Go to Tab</ContextMenuItem>}
+      {tab && (
+        <ContextMenuItem onClick={() => onShowTab(tab)}>
+          <ArrowRightIcon />
+          Go to Tab
+        </ContextMenuItem>
+      )}
       {node.terminalId !== undefined && (
         <ContextMenuItem onClick={() => onSetFrozen(node, !node.isFrozen)}>
+          {node.isFrozen ? <PlayIcon /> : <PauseIcon />}
           {node.isFrozen ? "Resume" : "Freeze"}
         </ContextMenuItem>
       )}
       {pid !== undefined && (
         <>
           <ContextMenuItem onClick={() => copyToClipboard(String(pid), "process ID")}>
+            <CopyIcon />
             Copy Process ID
           </ContextMenuItem>
           {command && (
             <ContextMenuItem onClick={() => copyToClipboard(command, "command")}>
+              <CopyIcon />
               Copy Command
             </ContextMenuItem>
           )}
         </>
       )}
-      {stop && (
+      {stop && StopIcon && (
         <>
           {(tab || pid !== undefined) && <ContextMenuSeparator />}
           <ContextMenuItem
             variant={stop === "restart" ? "default" : "destructive"}
             onClick={() => onStop(node, stop)}
           >
+            <StopIcon />
             {STOP_LABELS[stop]}…
           </ContextMenuItem>
         </>
