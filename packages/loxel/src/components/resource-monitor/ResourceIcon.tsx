@@ -14,6 +14,7 @@ import {
   MemoryStickIcon,
   TerminalSquareIcon,
   UnlinkIcon,
+  WrenchIcon,
 } from "lucide-react";
 
 import { ProjectIcon } from "@/components/projects/ProjectIcon";
@@ -33,6 +34,7 @@ const KIND_ICONS: Record<ResourceNodeKind, LucideIcon> = {
   worktree: FolderTreeIcon,
   terminal: TerminalSquareIcon,
   languageServer: ActivityIcon,
+  tool: WrenchIcon,
   tab: ActivityIcon,
   process: ActivityIcon,
   group: ActivityIcon,
@@ -74,11 +76,15 @@ const PROGRAM_FILES: Record<string, string> = {
   git: ".gitignore",
   go: "a.go",
   java: "a.java",
+  mypy: "a.py",
   node: ".nvmrc",
+  prettier: ".prettierrc",
   python: "a.py",
   python3: "a.py",
+  ruff: "a.py",
   rustc: "a.rs",
   sh: "a.sh",
+  tsc: "a.ts",
   zsh: "a.sh",
 };
 
@@ -90,7 +96,7 @@ export function serverIconFile(name: string): string {
 function iconFile({ kind, label, languageServer }: ResourceNode): string | undefined {
   if (languageServer) return serverIconFile(languageServer.name);
   if (kind === "tab") return label;
-  const isProgram = kind === "process" || kind === "group";
+  const isProgram = kind === "process" || kind === "group" || kind === "tool";
   return isProgram && Object.hasOwn(PROGRAM_FILES, label) ? PROGRAM_FILES[label] : undefined;
 }
 

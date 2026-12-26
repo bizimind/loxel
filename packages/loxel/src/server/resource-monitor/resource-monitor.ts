@@ -14,6 +14,7 @@ import { sameStart } from "@/lib/process-tree";
 
 import { endProcessTrees } from "../kill-process-tree";
 import { logger } from "../logger";
+import { type RunningTool, toolRuns } from "../tool-runs";
 import { type CpuTimes, readCpuTimes, readMachineUsage } from "./machine-usage";
 import { type OwnedProcess, detachedProcesses, processesBelow } from "./process-owners";
 import {
@@ -96,6 +97,7 @@ export class ResourceMonitor {
     /** The CLI socket of this Loxel. It identifies this Loxel's terminals. */
     private readonly socketPath: string,
     private readonly minSampleGapMs = MIN_SAMPLE_GAP_MS,
+    private readonly tools = toolRuns,
   ) {}
 
   async usage(): Promise<ResourceUsage> {
@@ -134,11 +136,19 @@ export class ResourceMonitor {
     const previous = this.recentSample();
     const monitored = this.monitored();
     const listed = new Map((await listAllProcesses()).map((process) => [process.pid, process]));
-    const owned = await this.findOwned(listed, monitored);
+    // Read after the processes, since a tool can start while they are being listed.
+    const running = this.tools.runningTools();
+    const owned = await this.findOwned(listed, rootOwners(monitored, running), monitored);
 
     const cpuTimes = readCpuTimes();
     const at = performance.now();
     const details = await readProcessDetails(owned);
+    const tools = this.tools
+      .sample(details)
+      .map(({ cpuSeconds, ...tool }) => ({
+        ...tool,
+        cpuPercent: previous && (cpuSeconds / ((at - previous.at) / 1000)) * 100,
+      }));
     let sampled: ReadonlyMap<number, SampledProcess> = new Map(
       owned.flatMap(({ pid, started, parent }) => {
         const detail = details.get(pid);
@@ -189,7 +199,7 @@ export class ResourceMonitor {
         [monitored.app ?? monitored.server, monitored.server, ...monitored.terminalHosts],
         listed,
       ),
-      usage: { machine, processes, terminals },
+      usage: { machine, processes, terminals, tools },
     };
     return this.last;
   }
@@ -201,9 +211,10 @@ export class ResourceMonitor {
 
   private async findOwned(
     listed: ReadonlyMap<number, ListedProcess>,
+    roots: ReadonlyMap<number, ProcessOwner>,
     monitored: MonitoredProcesses,
   ): Promise<OwnedProcess[]> {
-    const below = processesBelow(listed, rootOwners(monitored));
+    const below = processesBelow(listed, roots);
     forgetGone(this.seenIn, listed);
     forgetGone(this.environments, listed);
 
@@ -235,7 +246,10 @@ export class ResourceMonitor {
   }
 }
 
-function rootOwners(monitored: MonitoredProcesses): Map<number, ProcessOwner> {
+function rootOwners(
+  monitored: MonitoredProcesses,
+  tools: readonly RunningTool[],
+): Map<number, ProcessOwner> {
   const { app, server, terminalHosts, terminals, languageServers } = monitored;
   const roots = new Map<number, ProcessOwner>();
   if (app !== null) roots.set(app, { kind: "loxel", part: "app" });
@@ -243,6 +257,9 @@ function rootOwners(monitored: MonitoredProcesses): Map<number, ProcessOwner> {
   for (const pid of terminalHosts) roots.set(pid, { kind: "loxel", part: "terminalHost" });
   for (const { id, pid } of terminals) {
     if (pid !== null) roots.set(pid, { kind: "terminal", terminalId: id });
+  }
+  for (const { pid, name, worktreePath } of tools) {
+    roots.set(pid, { kind: "tool", name, worktreePath });
   }
   for (const { pid, name, worktreePath } of languageServers) {
     roots.set(pid, { kind: "languageServer", name, worktreePath });

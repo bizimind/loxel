@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -48,6 +48,16 @@ describe("GitExecClient", () => {
     expect(result.exitCode).toBe(3);
   });
 
+  test("says which process runs the command, and what CPU time it took", async () => {
+    const { client } = trackedClient();
+    const started: number[] = [];
+    const result = await client.exec({ args: shellArgs("echo $PPID"), env }, (pid) =>
+      started.push(pid),
+    );
+    expect(started).toEqual([Number(text(result.stdout))]);
+    expect(result.cpuSeconds).toBeGreaterThan(0);
+  });
+
   test("passes env and stdin to the child", async () => {
     const { client } = trackedClient();
     const result = await client.exec({
@@ -67,7 +77,12 @@ describe("GitExecClient", () => {
 
   test("reports a git that cannot start as exit 1, without rejecting", async () => {
     const { client } = trackedClient();
-    const result = await client.exec({ args: ["--version"], env: { PATH: "/nonexistent" } });
+    const onStart = mock(() => {});
+    const result = await client.exec(
+      { args: ["--version"], env: { PATH: "/nonexistent" } },
+      onStart,
+    );
+    expect(onStart).not.toHaveBeenCalled();
     expect(result.exitCode).toBe(1);
     expect(text(result.stderr)).not.toBe("");
   });

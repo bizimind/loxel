@@ -4,13 +4,13 @@ How the Resource Monitor finds the processes Loxel runs, measures them, says wha
 
 ## Data flow
 
-The server samples only when a window asks (`GET /api/resource-usage`), and a window asks only while the dialog is mounted ([use-resource-usage.ts](../src/queries/use-resource-usage.ts)), so a closed monitor costs nothing. The server reports each process's own use and its owner ([resource-usage-model.ts](../src/api/resource-usage-model.ts)); the window adds up totals and names projects, worktrees and tabs, which only it knows ([resource-tree.ts](../src/lib/resource-tree.ts), pure and tested without a window).
+The server samples only when a window asks (`GET /api/resource-usage`), and a window asks only while the dialog is mounted ([use-resource-usage.ts](../src/queries/use-resource-usage.ts)), so a closed monitor costs nothing, except for [counting tool runs](#tools-loxel-runs). The server reports each process's own use and its owner ([resource-usage-model.ts](../src/api/resource-usage-model.ts)); the window adds up totals and names projects, worktrees and tabs, which only it knows ([resource-tree.ts](../src/lib/resource-tree.ts), pure and tested without a window).
 
 `ResourceMonitor` in [resource-monitor.ts](../src/server/resource-monitor/resource-monitor.ts) keeps the last sample. CPU and disk use are what a process's counters grew by between two samples (`perSecond`), so the first one has none (`null`, shown as "…"), and one older than `MAX_SAMPLE_GAP_MS` is not compared with. Windows asking close together share a sample.
 
 ## Whose a process is
 
-The server knows some processes by number: the app, itself, the terminal hosts, each terminal's shell and each language server (`MonitoredProcesses`). `processesBelow` in [process-owners.ts](../src/server/resource-monitor/process-owners.ts) gives every other process to the closest of these above it. So each process counts once, a shell belongs to its terminal rather than to the terminal host above it, and a language server to its worktree rather than to the server that started it.
+The server knows some processes by number: the app, itself, the terminal hosts, each terminal's shell and each language server (`MonitoredProcesses`), and the [tools](#tools-loxel-runs) running right now. `processesBelow` in [process-owners.ts](../src/server/resource-monitor/process-owners.ts) gives every other process to the closest of these above it. So each process counts once, a shell belongs to its terminal rather than to the terminal host above it, and a language server to its worktree rather than to the server that started it.
 
 A tab that uses a language server is linked to its row, never charged for it: the server is shared by the worktree's tabs, and Loxel cannot tell which one keeps it busy. The link comes from the languages the client declares (`getLanguageServerInfo` in [lsp-client.ts](../src/lib/lsp-client.ts)).
 
@@ -21,12 +21,22 @@ A tab that uses a language server is linked to its row, never charged for it: th
 
 Environments hold secrets: `readTerminalMarkers` keeps the marker only, and nothing else of them is stored, logged or sent.
 
+## Tools Loxel runs
+
+Git, ripgrep, formatters and linters mostly end within a fraction of a second, before a sample can see them. So [tool-runs.ts](../src/server/tool-runs.ts) counts them where they are started: `runGit` reports each git command, and other places wrap the process they start in `trackTool`.
+
+This is the one part that also works while the monitor is closed, since "runs in the last minute" needs the last minute. It keeps a few numbers per tool, git subcommand and worktree, in memory only, and drops them once the tool has not run for a minute. It records the tool's name, git's subcommand and the worktree, never arguments or other paths. The directory a tool works in is turned into its worktree right away (`findWorktreesWith`). A tool that works for no known worktree is listed under Loxel itself.
+
+A tool that is running when a sample is taken is a process with an owner like any other, which moves it and everything below it from the server to its worktree. The CPU time of a run is known when it ends, and counts for the sample interval it ended in. A run that a sample has already seen is left out of this, because its row has shown its CPU use, so no run counts twice. Memory and disk use are only known for running processes.
+
+To add a tool, wrap its `Bun.spawn` in `trackTool`. The name must be fixed or a program's name, not a path.
+
 ## Measuring
 
 [process-reader.ts](../src/server/resource-monitor/process-reader.ts) lists every process with one `ps`, then reads what costs more for Loxel's processes only.
 
 - **Memory** is what only that process holds, with what is compressed or swapped out. An idle process is mostly swapped out, so its resident size says little. On macOS it is the footprint Activity Monitor shows, from `proc_pid_rusage` through `bun:ffi` ([macos-rusage.ts](../src/server/resource-monitor/macos-rusage.ts)); on Linux, `RssAnon` plus `VmSwap`.
-- **CPU** comes from `ps` on macOS and `/proc/<pid>/stat` on Linux, whose `ps` rounds to seconds. A process that starts and ends between two samples is not seen.
+- **CPU** comes from `ps` on macOS and `/proc/<pid>/stat` on Linux, whose `ps` rounds to seconds. A process that starts and ends between two samples is not seen, unless it is one of the [tools Loxel runs](#tools-loxel-runs).
 - **Disk** is the data read from and written to the disk, not what the cache answers: from the same `proc_pid_rusage` call on macOS, and `/proc/<pid>/io` on Linux. Linux adds the use of an ended process to its parent, which would then seem to do all of it at once, so `withEndedDisk` takes out what the last sample already counted. That happens once the parent has collected the ended process, which can be later than its end (`unreaped`). What a process does between its last sample and its end counts for its parent on Linux, and is not seen on macOS.
 - **Last active** is the later of the terminal device's modification and access times, which also covers terminals older than the server.
 

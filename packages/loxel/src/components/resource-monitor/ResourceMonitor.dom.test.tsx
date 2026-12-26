@@ -66,6 +66,7 @@ const usage: ResourceUsage = {
       isFrozen: false,
     },
   ],
+  tools: [],
 };
 
 const endProcesses = mock((_server: ServerId, _processes: readonly ProcessIdentity[]) =>
@@ -189,6 +190,19 @@ describe("ResourceMonitor", () => {
     expect(rowOf("claude").textContent).toContain("Frozen");
     await choose("claude", "Resume");
     expect(setTerminalFrozen.mock.calls[1]?.slice(1)).toEqual(["t1", false]);
+  });
+
+  test("shows how often a tool ran, with git's subcommands in the tooltip", () => {
+    const tool = { name: "git", worktreePath: "/w/task", runs: 5, cpuPercent: 3 };
+    const commands = [
+      { name: "status", runs: 4 },
+      { name: "log", runs: 1 },
+    ];
+    current = { ...usage, tools: [{ ...tool, commands }] };
+    rerender(monitor());
+    expect(rowOf("git").textContent).toContain("5 runs in the last minute");
+    expect(screen.getByText("5 runs in the last minute").title).toBe("status: 4\nlog: 1");
+    expect(cells(rowOf("git"))[0]).toBe("3.0%");
   });
 
   test("offers to freeze whole terminals only", () => {

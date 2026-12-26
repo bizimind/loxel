@@ -104,6 +104,7 @@ import {
   isNotificationSequenceEnabled,
   terminalSpawnSettings,
 } from "./terminal-settings";
+import { toolRuns } from "./tool-runs";
 import { toolchainEnvs } from "./toolchain-envs";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
@@ -1308,6 +1309,14 @@ const lspManagers: readonly Pick<
   WorktreeLspServer,
   "name" | "runningServers" | "restartSessions"
 >[] = [yamlLspManager, ...worktreeLspManagers];
+
+toolRuns.findWorktreesWith((dir) => {
+  const project = findProjectForPath(dir);
+  if (!project) return null;
+  const worktree = project.registeredWorktrees.containing(dir);
+  // A bare repository has no files of its own to work on.
+  return worktree ?? (project.isBare ? null : project.cwd);
+});
 
 const resourceMonitor = new ResourceMonitor(
   () => ({

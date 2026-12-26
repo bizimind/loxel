@@ -6,6 +6,7 @@ import type { ProcessOwner } from "@/api/resource-usage-model";
 import { NO_PROCESS } from "@/test/no-process";
 
 import { killProcessTrees } from "../kill-process-tree";
+import { ToolRuns } from "../tool-runs";
 import {
   type MonitoredProcesses,
   ResourceMonitor,
@@ -49,7 +50,7 @@ async function shellWithChild() {
   return { shell, child };
 }
 
-function monitorOf(processes: Partial<MonitoredProcesses>): ResourceMonitor {
+function monitorOf(processes: Partial<MonitoredProcesses>, tools?: ToolRuns): ResourceMonitor {
   return new ResourceMonitor(
     () => ({
       app: null,
@@ -61,6 +62,7 @@ function monitorOf(processes: Partial<MonitoredProcesses>): ResourceMonitor {
     }),
     SOCKET,
     0,
+    tools,
   );
 }
 
@@ -126,6 +128,23 @@ describe("ResourceMonitor", () => {
     const listed = processes.find(({ pid }) => pid === shell.pid);
     expect(monitor.end([{ pid: shell.pid, started: listed?.started ?? 0 }])).toBe(0);
     expect(isRunning(shell.pid)).toBe(true);
+  });
+
+  test("gives a running tool to its worktree, and reports the CPU time of ended ones", async () => {
+    const { shell, child } = await shellWithChild();
+    const tools = new ToolRuns();
+    tools.findWorktreesWith((dir) => dir);
+    tools.start({ name: "lint", dir: "/w", pid: shell.pid });
+    const monitor = monitorOf({}, tools);
+    const owner: ProcessOwner = { kind: "tool", name: "lint", worktreePath: "/w" };
+    expect(await ownerOf(monitor, shell.pid)).toEqual(owner);
+    expect(await ownerOf(monitor, child)).toEqual(owner);
+
+    tools.start({ name: "git", command: "status", dir: "/w", pid: NO_PROCESS })(2);
+    const cpuOf = async () =>
+      (await monitor.usage()).tools.find(({ name }) => name === "git")?.cpuPercent;
+    expect(await cpuOf()).toBeGreaterThan(0);
+    expect(await cpuOf()).toBe(0);
   });
 
   test("still knows what a terminal started once it is no longer below it", async () => {

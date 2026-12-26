@@ -505,7 +505,7 @@ function ResourceRow({
           </span>
           {avatar && <ResourceAvatar avatar={avatar} />}
           {(place || node.detail) && (
-            <span className="text-muted-foreground truncate" title={node.detail}>
+            <span className="text-muted-foreground truncate" title={node.hint ?? node.detail}>
               {place || node.detail}
             </span>
           )}

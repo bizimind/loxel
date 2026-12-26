@@ -15,6 +15,8 @@ import { dirname, join, resolve } from "node:path";
 
 import { listManagedWorktrees } from "@bizimind/wt/lib";
 
+import { isWithin } from "@/lib/project-file-helpers";
+
 export interface WorktreeListChanges {
   /** Worktrees git has unregistered and whose directory is gone. */
   removed: string[];
@@ -62,6 +64,15 @@ export class RegisteredWorktrees {
     const result = this.queue.then(() => this.readChanges());
     this.queue = result.catch(() => {});
     return result;
+  }
+
+  /** The worktree that `path` is in, or null. */
+  containing(path: string): string | null {
+    let found: string | null = null;
+    for (const worktree of this.known.keys()) {
+      if (isWithin(path, worktree) && worktree.length > (found?.length ?? 0)) found = worktree;
+    }
+    return found;
   }
 
   private async readChanges(): Promise<WorktreeListChanges> {

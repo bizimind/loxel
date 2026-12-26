@@ -9,6 +9,7 @@ import type { TypeScriptDiagnostic } from "@/api/diagnostics-model";
 import { logger } from "./logger";
 import { measureSpawn } from "./spawn-metrics";
 import { stress } from "./stress-detector";
+import { trackTool } from "./tool-runs";
 import { resolveTypeScriptBinary } from "./typescript-path";
 import { INTERNAL_WORKTREE_PREFIX, REF_PATTERN, symlinkNodeModules } from "./worktree-utils";
 
@@ -130,13 +131,16 @@ async function runTypeScriptInDir(
       ...["--tsBuildInfoFile", join(tempDir, "tsconfig.tsbuildinfo")],
       ...["--generateTrace", traceSink],
     ];
-    const proc = measureSpawn("tsc", () =>
-      Bun.spawn([tsc, ...args, "-p", config], {
-        cwd: dir,
-        env: { ...process.env, NO_COLOR: "1" },
-        stdout: "pipe",
-        stderr: "ignore",
-      }),
+    const proc = trackTool(
+      { name: "tsc", dir },
+      measureSpawn("tsc", () =>
+        Bun.spawn([tsc, ...args, "-p", config], {
+          cwd: dir,
+          env: { ...process.env, NO_COLOR: "1" },
+          stdout: "pipe",
+          stderr: "ignore",
+        }),
+      ),
     );
 
     // Race against timeout

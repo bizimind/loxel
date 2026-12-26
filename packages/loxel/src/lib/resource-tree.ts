@@ -1,6 +1,6 @@
 /**
  * Builds the Resource Monitor's rows from the server's report (`api/resource-usage-model.ts`):
- * project > worktree > terminal or language server > processes. Each process is counted once. A
+ * project > worktree > terminal, language server or tool > processes. Each process is counted once. A
  * language server's row links to the tabs that use it, and they get none of its use.
  */
 import type {
@@ -8,6 +8,7 @@ import type {
   ProcessUsage,
   ResourceUsage,
   TerminalUsage,
+  ToolUsage,
 } from "@/api/resource-usage-model";
 
 /** This many processes of one name, side by side or nested in a chain, share one row. */
@@ -52,6 +53,7 @@ export function amountOf(usage: Usage, resource: Resource): number | null {
 export const RESOURCE_GROUPS = [
   { id: "terminals", label: "Terminals" },
   { id: "languageServers", label: "Language Servers" },
+  { id: "tools", label: "Git & Other Tools" },
   { id: "editors", label: "Editors" },
   { id: "browserPages", label: "Browser Pages" },
   { id: "diffs", label: "Diffs" },
@@ -81,6 +83,7 @@ export type ResourceNodeKind =
   | "worktree"
   | "terminal"
   | "languageServer"
+  | "tool"
   | "tab"
   | "process"
   | "group"
@@ -97,6 +100,8 @@ export interface ResourceNode {
   label: string;
   /** Muted text after the label, such as the command line. */
   detail?: string;
+  /** Shown when the pointer is on `detail`, in place of all of it. */
+  hint?: string;
   /** The command line of a process. `detail` is shortened for display. */
   command?: string;
   /** The row and everything below it. */
@@ -331,6 +336,12 @@ export function buildResourceTree(
     if (typeof path === "string") placed(places, path, node);
   }
 
+  const loxelTools: ResourceNode[] = [];
+  for (const { worktreePath, node } of hidden.has("tools") ? [] : toolNodes(usage)) {
+    if (worktreePath === null) loxelTools.push(node);
+    else placed(places, worktreePath, node);
+  }
+
   for (const tab of tabs) {
     if (tab.terminalId !== undefined || hidden.has(tab.group)) continue;
     placed(places, tab.worktreePath, tabNode(tab, servers));
@@ -341,13 +352,13 @@ export function buildResourceTree(
   return [
     ...projectNodes(places, names),
     ...(detached && !hidden.has("detached") ? [detached] : []),
-    ...(hidden.has("loxel") ? [] : [loxelNode(usage.processes, shared)]),
+    ...(hidden.has("loxel") ? [] : [loxelNode(usage.processes, [...shared, ...loxelTools])]),
   ];
 }
 
 /** The use of Loxel and everything it runs, hidden or not. */
-export function totalUsage({ processes }: ResourceUsage): Usage {
-  return sumUsage(processes.map(ownUsage));
+export function totalUsage({ processes, tools }: ResourceUsage): Usage {
+  return sumUsage([...processes.map(ownUsage), ...tools.map(endedUsage)]);
 }
 
 function terminalTabs(tabs: readonly MonitorTab[]): Map<string, MonitorTab> {
@@ -419,6 +430,52 @@ function languageServerNodes(
       },
     ];
   });
+}
+
+/** What the runs of a tool used that ended between two samples. */
+const endedUsage = ({ cpuPercent }: ToolUsage): Usage => ({ ...NOTHING, cpu: cpuPercent });
+
+/** One row for each tool in each worktree. Like a group, it covers its processes. */
+function toolNodes({
+  processes,
+  tools,
+}: ResourceUsage): { worktreePath: string | null; node: ResourceNode }[] {
+  const keyOf = (name: string, worktreePath: string | null) => JSON.stringify([name, worktreePath]);
+  const running = Map.groupBy(processes, ({ owner }) =>
+    owner.kind === "tool" ? keyOf(owner.name, owner.worktreePath) : null,
+  );
+  const counted = new Map(tools.map((tool) => [keyOf(tool.name, tool.worktreePath), tool]));
+  // One that started more than a minute ago and still runs is only in `processes`.
+  const all = new Map<string, Pick<ToolUsage, "name" | "worktreePath">>(counted);
+  for (const { owner } of processes) {
+    if (owner.kind === "tool") all.set(keyOf(owner.name, owner.worktreePath), owner);
+  }
+  return [...all].map(([key, { name, worktreePath }]) => {
+    const tool = counted.get(key);
+    const forest = new ProcessForest(running.get(key) ?? []);
+    const children = forest.tops.map((process) => processNode(process, forest.children(process)));
+    const ended = tool ? endedUsage(tool) : NOTHING;
+    const node: ResourceNode = {
+      id: `tool:${key}`,
+      kind: "tool",
+      label: name,
+      ...(tool && tool.runs > 0 ? runCount(tool) : {}),
+      own: add(ended, sumUsage(children.map(({ own }) => own ?? NOTHING))),
+      total: add(ended, sumUsage(children.map(({ total }) => total))),
+      children,
+      size: sizeOf(children),
+    };
+    return { worktreePath, node };
+  });
+}
+
+function runCount({ runs, commands }: ToolUsage): Pick<ResourceNode, "detail" | "hint"> {
+  return {
+    detail: `${runs} ${runs === 1 ? "run" : "runs"} in the last minute`,
+    ...(commands.length > 0
+      ? { hint: commands.map((command) => `${command.name}: ${command.runs}`).join("\n") }
+      : {}),
+  };
 }
 
 function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {
@@ -517,7 +574,8 @@ const LOXEL_PARTS = [
 
 function loxelNode(
   processes: readonly ProcessUsage[],
-  sharedServers: readonly ResourceNode[],
+  /** The language servers and tools that work for no single worktree. */
+  shared: readonly ResourceNode[],
 ): ResourceNode {
   const parts = LOXEL_PARTS.flatMap(([part, label]): ResourceNode[] => {
     const forest = new ProcessForest(
@@ -538,10 +596,7 @@ function loxelNode(
     const members = forest.tops.map((top) => processNode(top, forest.children(top)));
     return [{ ...groupNode(`loxel:${part}`, label, forest.tops, members), label }];
   });
-  return container({ id: "loxel", kind: "loxel", label: "Loxel itself" }, [
-    ...parts,
-    ...sharedServers,
-  ]);
+  return container({ id: "loxel", kind: "loxel", label: "Loxel itself" }, [...parts, ...shared]);
 }
 
 // -- The flat list --
@@ -574,8 +629,9 @@ export function flattenProcesses(tree: readonly ResourceNode[]): ProcessRow[] {
       });
     }
     // The group's row covers its members, so only their children are listed.
-    const below = node.kind === "group" ? node.children.flatMap((m) => m.children) : node.children;
-    const isPlace = node.kind !== "process" && node.kind !== "group" && node.kind !== "project";
+    const isGroup = node.kind === "group" || node.kind === "tool";
+    const below = isGroup ? node.children.flatMap((m) => m.children) : node.children;
+    const isPlace = !isGroup && node.kind !== "process" && node.kind !== "project";
     const inside = isPlace ? [...place, node.label] : place;
     for (const child of below) visit(child, inside, nearestTab, avatar);
   };
