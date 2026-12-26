@@ -62,18 +62,32 @@ export type SidebarPanelId = Exclude<PanelId, "diff" | "editor">;
 export type SidebarZone = "left" | "bottom" | "right";
 
 /**
- * A stored or synced settings slice with the fields that need it checked: an unknown `theme`
- * (hand-edited, or from a newer version) falls back to the default, dark, and the color themes are
- * parsed (`parseThemeSettings`), since their colors are written into a stylesheet. The browser's
- * per-site decisions and mutes keep only valid entries, since the Electron main process enforces
- * them, and its background tabs mode falls back to its default when missing or unknown (the count
- * it replaced, `backgroundPages`, is dropped). The terminal's "When quitting Loxel" falls back to
- * its default when it is missing (a row from before it) or unknown, as main does with the value it
- * is sent, and so does "When an Agent Starts a Terminal", as the server does; bidirectional text is
- * on only when stored as true.
+ * Fills the fields `value` lacks from `defaults`, at any depth. A stored value stays, unless its
+ * default is an object or a list and it is not. Returns `value` itself when nothing changed, so
+ * selectors do not re-render.
+ */
+function withDefaults(value: unknown, defaults: unknown): unknown {
+  if (Array.isArray(defaults)) return Array.isArray(value) ? value : defaults;
+  if (!isRecord(defaults)) return value === undefined ? defaults : value;
+  if (!isRecord(value)) return defaults;
+  const filled = Object.entries(defaults)
+    .map(([key, fallback]) => [key, withDefaults(value[key], fallback)] as const)
+    .filter(([key, field]) => field !== value[key]);
+  return filled.length === 0 ? value : { ...value, ...Object.fromEntries(filled) };
+}
+
+/**
+ * Makes a stored or synced settings slice safe to use. Nested fields it lacks get their defaults.
+ * Values that something else relies on are checked:
+ * - Theme colors, since they are written into a stylesheet.
+ * - The browser's per-site decisions and mutes, since Electron main enforces them.
+ * - Choices such as the theme or "When quitting Loxel". An unknown one becomes the default.
  */
 export function withValidSettings<T extends object>(slice: T): T {
   const valid: Record<string, unknown> = { ...(slice as Record<string, unknown>) };
+  for (const [key, defaults] of Object.entries(DEFAULT_SETTINGS)) {
+    if (key in valid) valid[key] = withDefaults(valid[key], defaults);
+  }
   if ("theme" in valid) valid.theme = parseThemePreference(valid.theme);
   if ("themes" in valid) valid.themes = parseThemeSettings(valid.themes);
   if (isRecord(valid.terminal)) {
@@ -192,7 +206,7 @@ import type {
   FormattingSettings,
   MarkdownOutputSettings,
 } from "@/lib/formatting-model";
-import { DEFAULT_FORMATTING_SETTINGS, parseMarkdownOutputSettings } from "@/lib/formatting-model";
+import { DEFAULT_FORMATTING_SETTINGS } from "@/lib/formatting-model";
 
 /** When an editor shows inlay hints; the values of Monaco's `inlayHints.enabled`. */
 export type InlayHintsMode = "on" | "off" | "onUnlessPressed" | "offUnlessPressed";
@@ -770,35 +784,6 @@ const DEFAULT_LAYOUT: LayoutSettings = {
   zonePanelOrder: buildDefaultZonePanelOrder(),
 };
 
-/**
- * Takes a removed panel out of persisted layout settings: its zone opens with the zone's first
- * remaining panel instead, or closed when none remain.
- */
-function stripPanelFromLayout(layout: unknown, panelId: string): void {
-  if (typeof layout !== "object" || layout === null) return;
-  const { zonePanelOrder, zoneDefaults } = layout as Record<string, unknown>;
-  const order =
-    typeof zonePanelOrder === "object" && zonePanelOrder !== null
-      ? (zonePanelOrder as Record<string, unknown>)
-      : {};
-  const remaining = (zone: string): unknown[] => {
-    const panels = order[zone];
-    return Array.isArray(panels) ? panels.filter((id) => id !== panelId) : [];
-  };
-  for (const zone of Object.keys(order)) {
-    if (Array.isArray(order[zone])) order[zone] = remaining(zone);
-  }
-  if (typeof zoneDefaults !== "object" || zoneDefaults === null) return;
-  const defaults = zoneDefaults as Record<string, unknown>;
-  for (const [zone, value] of Object.entries(defaults)) {
-    if (typeof value !== "object" || value === null) continue;
-    const zoneDefault = value as Record<string, unknown>;
-    if (zoneDefault.activePanel !== panelId) continue;
-    const [first] = remaining(zone);
-    defaults[zone] = first === undefined ? false : { ...zoneDefault, activePanel: first };
-  }
-}
-
 function newThemeId(): string {
   return `custom:${crypto.randomUUID()}`;
 }
@@ -820,6 +805,35 @@ export function persistedSettings(state: SettingsState) {
   };
 }
 
+/** The settings of a new install. Fields missing from a stored row are filled from these. */
+const DEFAULT_SETTINGS: ReturnType<typeof persistedSettings> = {
+  theme: "dark",
+  themes: DEFAULT_THEME_SETTINGS,
+  layout: DEFAULT_LAYOUT,
+  terminal: {
+    scrollbackLines: DEFAULT_TERMINAL_SCROLLBACK,
+    notificationSequences: DEFAULT_NOTIFICATION_SEQUENCES,
+    activatePythonEnv: true,
+    whenQuitting: DEFAULT_WHEN_QUITTING,
+    bidiText: false,
+    agentTerminals: DEFAULT_AGENT_TERMINAL_POLICY,
+  },
+  editor: DEFAULT_EDITOR_SETTINGS,
+  fonts: DEFAULT_FONT_SETTINGS,
+  schemas: [],
+  fileAssociations: [],
+  autoRevealInExplorer: false,
+  autoCheckForUpdates: true,
+  browser: {
+    notificationSites: {},
+    notificationMutes: {},
+    mediaSites: {},
+    externalAppSites: {},
+    localNetworkSites: {},
+    backgroundTabs: DEFAULT_BACKGROUND_TABS,
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
@@ -827,31 +841,7 @@ export function persistedSettings(state: SettingsState) {
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set, get) => ({
-      theme: "dark",
-      layout: structuredClone(DEFAULT_LAYOUT),
-      terminal: {
-        scrollbackLines: DEFAULT_TERMINAL_SCROLLBACK,
-        notificationSequences: { ...DEFAULT_NOTIFICATION_SEQUENCES },
-        activatePythonEnv: true,
-        whenQuitting: DEFAULT_WHEN_QUITTING,
-        bidiText: false,
-        agentTerminals: DEFAULT_AGENT_TERMINAL_POLICY,
-      },
-      themes: structuredClone(DEFAULT_THEME_SETTINGS),
-      editor: structuredClone(DEFAULT_EDITOR_SETTINGS),
-      fonts: structuredClone(DEFAULT_FONT_SETTINGS),
-      schemas: [],
-      fileAssociations: [],
-      autoRevealInExplorer: false,
-      autoCheckForUpdates: true,
-      browser: {
-        notificationSites: {},
-        notificationMutes: {},
-        mediaSites: {},
-        externalAppSites: {},
-        localNetworkSites: {},
-        backgroundTabs: DEFAULT_BACKGROUND_TABS,
-      },
+      ...structuredClone(DEFAULT_SETTINGS),
 
       isOpen: false,
       activeSection: "general",
@@ -1210,175 +1200,8 @@ export const useSettingsStore = create<SettingsState>()(
           : {}),
       }),
       version: 18,
-      migrate: (persisted, version) => {
-        if (typeof persisted !== "object" || persisted === null) return persisted as SettingsState;
-        const state = persisted as Record<string, unknown>;
-
-        if (version === 0) {
-          // v0 → v1: panelDefaultZones → zonePanelOrder
-          const layout =
-            typeof state.layout === "object" && state.layout !== null
-              ? (state.layout as Record<string, unknown>)
-              : undefined;
-          if (layout && typeof layout.panelDefaultZones === "object" && layout.panelDefaultZones) {
-            const map = layout.panelDefaultZones as Record<SidebarPanelId, SidebarZone>;
-            const order: Record<SidebarZone, SidebarPanelId[]> = {
-              left: [],
-              bottom: [],
-              right: [],
-            };
-            for (const def of SIDEBAR_PANELS) {
-              const zone = map[def.id as SidebarPanelId] ?? def.defaultZone;
-              order[zone].push(def.id as SidebarPanelId);
-            }
-            layout.zonePanelOrder = order;
-            delete layout.panelDefaultZones;
-          }
-        }
-
-        if (version <= 2) {
-          // v2 → v3: "terminal" sidebar panel was removed — strip from zonePanelOrder
-          const layout =
-            typeof state.layout === "object" && state.layout !== null
-              ? (state.layout as Record<string, unknown>)
-              : undefined;
-          if (layout && typeof layout.zonePanelOrder === "object" && layout.zonePanelOrder) {
-            const order = layout.zonePanelOrder as Record<string, string[]>;
-            for (const zone of ["left", "bottom", "right"]) {
-              if (Array.isArray(order[zone])) {
-                order[zone] = order[zone].filter((id: string) => id !== "terminal");
-              }
-            }
-          }
-        }
-
-        if (version <= 3) {
-          // v3 → v4: add terminal settings with default scrollback
-          if (!state.terminal) {
-            state.terminal = { scrollbackLines: DEFAULT_TERMINAL_SCROLLBACK };
-          }
-        }
-
-        if (version <= 4) {
-          // v4 → v5: add notification sequences to terminal settings
-          const terminal =
-            typeof state.terminal === "object" && state.terminal !== null
-              ? (state.terminal as Record<string, unknown>)
-              : undefined;
-          if (terminal && !terminal.notificationSequences) {
-            terminal.notificationSequences = { ...DEFAULT_NOTIFICATION_SEQUENCES };
-          }
-        }
-
-        if (version <= 5) {
-          // v5 → v6: add schemas array
-          if (!Array.isArray(state.schemas)) {
-            state.schemas = [];
-          }
-        }
-
-        if (version <= 6) {
-          // v6 → v7: add editor indentation settings
-          if (!state.editor) {
-            state.editor = structuredClone(DEFAULT_EDITOR_SETTINGS);
-          }
-        }
-
-        if (version <= 7) {
-          // v7 → v8: add formatting settings to editor
-          const editor =
-            typeof state.editor === "object" && state.editor !== null
-              ? (state.editor as Record<string, unknown>)
-              : undefined;
-          if (editor && !editor.formatting) {
-            editor.formatting = structuredClone(DEFAULT_FORMATTING_SETTINGS);
-          }
-        }
-
-        if (version <= 8) {
-          // v8 → v9: add file associations array
-          if (!Array.isArray(state.fileAssociations)) {
-            state.fileAssociations = [];
-          }
-        }
-
-        if (version <= 9) {
-          // v9 → v10: add auto-reveal in explorer setting
-          if (state.autoRevealInExplorer === undefined) {
-            state.autoRevealInExplorer = false;
-          }
-        }
-
-        if (version <= 10) {
-          // v10 → v11: add Python environment activation to terminal settings
-          const terminal =
-            typeof state.terminal === "object" && state.terminal !== null
-              ? (state.terminal as Record<string, unknown>)
-              : undefined;
-          if (terminal && typeof terminal.activatePythonEnv !== "boolean") {
-            terminal.activatePythonEnv = true;
-          }
-        }
-
-        if (version <= 11) {
-          // v11 → v12: add automatic update check setting
-          if (typeof state.autoCheckForUpdates !== "boolean") {
-            state.autoCheckForUpdates = true;
-          }
-        }
-
-        if (version <= 12) {
-          // v12 → v13: the built-in coding agent was removed. Its settings, and the steps that
-          // used to shape them, are gone for rows of every older version.
-          delete state.models;
-          delete state.codingAgent;
-          stripPanelFromLayout(state.layout, "forkTree");
-        }
-
-        if (version <= 13) {
-          // v13 → v14: add the inlay hints setting to editor
-          const editor =
-            typeof state.editor === "object" && state.editor !== null
-              ? (state.editor as Record<string, unknown>)
-              : undefined;
-          if (editor && !editor.inlayHints) {
-            editor.inlayHints = DEFAULT_EDITOR_SETTINGS.inlayHints;
-          }
-        }
-
-        if (version <= 15) {
-          // v15 → v16: add font settings
-          if (typeof state.fonts !== "object" || state.fonts === null) {
-            state.fonts = structuredClone(DEFAULT_FONT_SETTINGS);
-          }
-        }
-
-        if (version <= 16) {
-          // v16 → v17: add markdown output markers to formatting settings
-          const editor =
-            typeof state.editor === "object" && state.editor !== null
-              ? (state.editor as Record<string, unknown>)
-              : undefined;
-          const formatting =
-            editor && typeof editor.formatting === "object" && editor.formatting !== null
-              ? (editor.formatting as Record<string, unknown>)
-              : undefined;
-          if (formatting) {
-            formatting.markdownOutput = parseMarkdownOutputSettings(formatting.markdownOutput);
-          }
-        }
-
-        if (version <= 17) {
-          // v17 → v18: add browser settings (per-site notification decisions)
-          if (typeof state.browser !== "object" || state.browser === null) {
-            state.browser = { notificationSites: {} };
-          }
-        }
-
-        // zustand migrations receive unknown and must return the store type.
-        // Structural guards above ensure each field is valid before narrowing.
-        return state as unknown as SettingsState;
-      },
+      // Without a `migrate`, zustand discards rows of other versions. `merge` fills what they lack.
+      migrate: (persisted) => persisted as SettingsState,
     },
   ),
 );

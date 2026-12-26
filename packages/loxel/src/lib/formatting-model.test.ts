@@ -5,11 +5,7 @@ import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 
 import type { MarkdownOutputSettings } from "./formatting-model";
-import {
-  DEFAULT_MARKDOWN_OUTPUT_SETTINGS,
-  MARKDOWN_OUTPUT_CHOICES,
-  parseMarkdownOutputSettings,
-} from "./formatting-model";
+import { DEFAULT_MARKDOWN_OUTPUT_SETTINGS, MARKDOWN_OUTPUT_CHOICES } from "./formatting-model";
 
 const SOURCE = [
   "Title",
@@ -92,28 +88,5 @@ describe("markdown output options against installed remark-stringify", () => {
 
   test("setext true underlines h1", () => {
     expect(serialize({ setext: true })).toStartWith("Title\n=====\n");
-  });
-});
-
-describe("parseMarkdownOutputSettings", () => {
-  test("returns defaults for non-object input", () => {
-    expect(parseMarkdownOutputSettings(undefined)).toEqual(DEFAULT_MARKDOWN_OUTPUT_SETTINGS);
-    expect(parseMarkdownOutputSettings("nope")).toEqual(DEFAULT_MARKDOWN_OUTPUT_SETTINGS);
-  });
-
-  test("keeps valid values and replaces invalid ones", () => {
-    const parsed = parseMarkdownOutputSettings({
-      bullet: "*",
-      bulletOrdered: "?",
-      setext: true,
-      incrementListMarker: "yes",
-      listItemIndent: "tab",
-    });
-    expect(parsed).toEqual({
-      ...DEFAULT_MARKDOWN_OUTPUT_SETTINGS,
-      bullet: "*",
-      setext: true,
-      listItemIndent: "tab",
-    });
   });
 });
