@@ -110,7 +110,6 @@ import { handleLocalDbRequest } from "./localdb-routes";
 import { logger } from "./logger";
 import { handleOpenInRequest, runOpenCommand } from "./open-in-routes";
 import type { InboxMessage } from "./open-inbox";
-import { SETTINGS_STORE_KEY, stripLegacyAgentSettings } from "./persisted-settings";
 import * as projectStore from "./project-store";
 import {
   childWorktreeOptions,
@@ -4344,25 +4343,19 @@ export async function handleRequest(req: Request, ctx: RouteContext): Promise<Re
   const storeKeyMatch = pathname.match(/^\/api\/stores\/([^/]+)$/);
   if (storeKeyMatch?.[1]) {
     const storeKey = decodeURIComponent(storeKeyMatch[1]);
-    const isSettings = storeKey === SETTINGS_STORE_KEY;
     try {
       if (method === "GET") {
-        const value = storeDb.getStore(storeKey);
-        if (!isSettings || !value) return json({ value });
-        const stripped = stripLegacyAgentSettings(value);
-        if (stripped !== value) storeDb.putStore(storeKey, stripped);
-        return json({ value: stripped });
+        return json({ value: storeDb.getStore(storeKey) });
       }
       if (method === "PUT") {
         if (isRepoTrustStoreKey(storeKey)) return error("Not writable through this route", 403);
         const body = await parseBody(req);
         if (typeof body.value !== "string") return error("Missing 'value' string in body", 400);
         if (isLayoutRowOfMissingWorktree(storeKey)) return json({ success: true });
-        const stored = isSettings ? stripLegacyAgentSettings(body.value) : body.value;
-        storeDb.putStore(storeKey, stored);
+        storeDb.putStore(storeKey, body.value);
         // Broadcast to all clients for cross-tab sync
         try {
-          const parsed = JSON.parse(stored);
+          const parsed = JSON.parse(body.value);
           if (parsed?.state && typeof parsed.state === "object") {
             const nonce = typeof body.nonce === "string" ? body.nonce : undefined;
             ctx.broadcastAll({

@@ -39,7 +39,7 @@ Request body schemas (`CreateThreadRequestSchema`, `CreateReviewRequestSchema`, 
 - **Keys.** All ids are `crypto.randomUUID()`. Timestamps are ISO strings. JSON columns are parsed back through zod on read (`ReviewContextSchema`, `ContentAnchorSchema`), and every row goes through a row schema before mapping to the API model.
 - **Writes.** `createThread` inserts the thread and its first comment and bumps `reviews.updated_at` in one transaction; `addReply` does the same for a reply plus the thread's `updated_at`. `listReviews` orders by `updated_at DESC`.
 - **Author.** `authorName` is `git config user.name` read once per project at init (`getGitAuthorName`) and stamped on every comment server-side; clients cannot set it.
-- **Migration.** `PRAGMA user_version` is the schema version. `migrateToV2` drops the old tables and recreates them when the version is below 2 (the comment notes the system had not shipped). Any future migration must be additive; do not copy the drop-and-recreate pattern.
+- **Schema version.** `PRAGMA user_version` is the schema version, currently 2. `createSchema` creates the tables in a new file and sets it. Any migration must be additive: never drop tables.
 
 ## HTTP API
 

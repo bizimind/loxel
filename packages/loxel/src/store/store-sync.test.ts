@@ -6,7 +6,6 @@ import { toServerId } from "@/api/worktree-ref";
 import { useProjectStore } from "./projects";
 import { useSettingsStore } from "./settings-store";
 import { applyStoreUpdate } from "./store-sync";
-import { useUIStore } from "./ui";
 
 function persistedSlice() {
   return useSettingsStore.persist.getOptions().partialize?.(useSettingsStore.getState());
@@ -60,12 +59,5 @@ describe("applyStoreUpdate", () => {
 
     expect(useProjectStore.getState().expandedProjectIds).toEqual(["here", "there"]);
     useProjectStore.setState({ projects: [], expandedProjectIds: [] });
-  });
-
-  test("ui: darkMode from an older window is ignored", () => {
-    useUIStore.setState({ darkMode: false });
-    applyStoreUpdate("ui", { darkMode: true, diffViewMode: "unified" });
-    expect(useUIStore.getState().darkMode).toBe(false);
-    expect(useUIStore.getState().diffViewMode).toBe("unified");
   });
 });

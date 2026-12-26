@@ -28,8 +28,6 @@ import { INTERNAL_WORKTREE_PREFIX } from "./worktree-utils";
 
 export const PARENT_KEY = "loxel-parent-wt";
 export const TITLE_KEY = "loxel-title";
-/** Where titles were stored before `loxel-title`; still read, and cleared when a title is written. */
-const LEGACY_TITLE_KEY = "loxel-pretty-name";
 
 /** A listed worktree: always wt-managed, so it always has a wt name. */
 export type ProjectWorktree = Omit<WorktreeEntry, "pending"> & { wtName: string };
@@ -38,7 +36,7 @@ export type ProjectWorktree = Omit<WorktreeEntry, "pending"> & { wtName: string 
 function metaFields(meta: WorktreeMeta): Pick<WorktreeEntry, "wtId" | "parentWtId" | "title"> {
   const wtId = meta[WORKTREE_ID_KEY];
   const parentWtId = meta[PARENT_KEY];
-  const title = (meta[TITLE_KEY] ?? meta[LEGACY_TITLE_KEY])?.trim();
+  const title = meta[TITLE_KEY]?.trim();
   return {
     ...(wtId ? { wtId } : {}),
     ...(parentWtId ? { parentWtId } : {}),
@@ -185,7 +183,6 @@ export async function updateWorktreeMeta(
     const title = update.title?.trim();
     if (title) values[TITLE_KEY] = title;
     else keys.push(TITLE_KEY);
-    keys.push(LEGACY_TITLE_KEY);
   }
 
   if (Object.keys(values).length > 0)

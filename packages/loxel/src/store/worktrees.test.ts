@@ -1003,67 +1003,22 @@ describe("worktree nesting", () => {
     const merged = mergePersistedProjectStates(
       { [PK]: { worktrees: [parent] } },
       { [PK]: { collapsedRefs: [key(WT_PATH), 3], archivedRefs: "bad" } },
-      localServerId(),
     );
     expect(merged[PK]).toEqual({ worktrees: [parent], collapsedRefs: [key(WT_PATH)] });
   });
 
-  test("brings worktrees saved as hidden back archived", () => {
+  test("skips saved projects and worktrees that are not refs", () => {
     const merged = mergePersistedProjectStates(
       { [PK]: { worktrees: [parent] } },
-      { [PK]: { hiddenPaths: [WT_PATH] } },
-      localServerId(),
-    );
-    expect(merged[PK]?.archivedRefs).toEqual([key(WT_PATH)]);
-  });
-
-  test("loads lists saved as bare paths as the window's server's refs", () => {
-    const server = toServerId("window-server");
-    const project = worktreeRef(server, PROJECT);
-    const projectKey = formatWorktreeRef(project);
-    const onServer = (path: string) => worktreeKey(project, path);
-
-    const merged = mergePersistedProjectStates(
-      {},
       {
-        [PROJECT]: {
-          customOrder: [loose.path, WT_PATH],
-          archivedPaths: [WT_PATH],
-          collapsedPaths: [child.path],
-        },
+        [PROJECT]: { customOrder: [key(WT_PATH)] },
+        [PK]: { archivedRefs: [WT_PATH, key(WT_PATH)] },
       },
-      server,
     );
-
-    expect(merged).toEqual({
-      [projectKey]: {
-        worktrees: [],
-        customOrder: [onServer(loose.path), onServer(WT_PATH)],
-        archivedRefs: [onServer(WT_PATH)],
-        collapsedRefs: [onServer(child.path)],
-      },
-    });
-    // Saved back as refs, they load as they are, on whichever server they name.
-    const again = mergePersistedProjectStates({}, persistedProjectStates(merged), localServerId());
-    expect(again).toEqual(merged);
-  });
-
-  test("loads Windows paths saved bare as paths, not as refs on a drive-letter server", () => {
-    const server = toServerId("window-server");
-    const project = worktreeRef(server, "C:\\repo");
-
-    const merged = mergePersistedProjectStates(
-      {},
-      { "C:\\repo": { archivedPaths: ["C:/repo/.worktrees/a"] } },
-      server,
-    );
-
-    expect(merged).toEqual({
-      [formatWorktreeRef(project)]: {
-        worktrees: [],
-        archivedRefs: [worktreeKey(project, "C:/repo/.worktrees/a")],
-      },
-    });
+    expect(merged).toEqual({ [PK]: { worktrees: [parent], archivedRefs: [key(WT_PATH)] } });
+    // What is saved back loads the same.
+    const base = { [PK]: { worktrees: [parent] } };
+    expect(mergePersistedProjectStates(base, persistedProjectStates(merged))).toEqual(merged);
   });
 
   test("keeps the same project path on two servers apart", () => {
@@ -1071,7 +1026,6 @@ describe("worktree nesting", () => {
     const merged = mergePersistedProjectStates(
       { [PK]: { worktrees: [parent] } },
       { [formatWorktreeRef(elsewhere)]: { archivedRefs: [worktreeKey(elsewhere, WT_PATH)] } },
-      localServerId(),
     );
     expect(merged[PK]).toEqual({ worktrees: [parent] });
     expect(merged[formatWorktreeRef(elsewhere)]?.archivedRefs).toEqual([
