@@ -3,7 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import type { LogLevel } from "@/api/log-entry-model";
 import { STORAGE_PREFIX } from "@/lib/env";
-import { DEFAULT_HIDDEN_GROUPS, type ResourceGroup } from "@/lib/resource-tree";
+import { DEFAULT_HIDDEN_GROUPS, type ColumnId, type ResourceGroup } from "@/lib/resource-tree";
 import { toggleSet } from "@/lib/set-utils";
 import { readCachedDarkMode } from "@/lib/theme-cache";
 
@@ -51,6 +51,9 @@ interface UIState {
   /** What the Resource Monitor leaves out. */
   resourceMonitorHidden: readonly ResourceGroup[];
   setResourceMonitorHidden: (hidden: readonly ResourceGroup[]) => void;
+  /** The columns the user showed or hid in the Resource Monitor. See `isColumnShown`. */
+  resourceMonitorShown: Readonly<Partial<Record<ColumnId, boolean>>>;
+  setResourceMonitorShown: (column: ColumnId, shown: boolean) => void;
   /** Column widths of the Resource Monitor in px. Columns the user did not resize are left out. */
   resourceMonitorColumns: Record<string, number>;
   /** Set a column's width, or go back to the default with null. */
@@ -89,6 +92,9 @@ export const useUIStore = create<UIState>()(
 
       resourceMonitorHidden: DEFAULT_HIDDEN_GROUPS,
       setResourceMonitorHidden: (hidden) => set({ resourceMonitorHidden: hidden }),
+      resourceMonitorShown: {},
+      setResourceMonitorShown: (column, shown) =>
+        set((s) => ({ resourceMonitorShown: { ...s.resourceMonitorShown, [column]: shown } })),
       resourceMonitorColumns: {},
       setResourceMonitorColumn: (column, width) =>
         set((s) => {
@@ -111,6 +117,7 @@ export const useUIStore = create<UIState>()(
         logFilterSidebarOpen: state.logFilterSidebarOpen,
         logTextFilter: state.logTextFilter,
         resourceMonitorHidden: state.resourceMonitorHidden,
+        resourceMonitorShown: state.resourceMonitorShown,
         resourceMonitorColumns: state.resourceMonitorColumns,
       }),
       merge: (persisted, current) => ({

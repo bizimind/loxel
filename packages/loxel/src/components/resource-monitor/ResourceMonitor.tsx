@@ -4,6 +4,8 @@ import { Input } from "@/components/ui/input";
 import {
   MAX_GROUP_ROWS,
   type MonitorTab,
+  RESOURCES,
+  type Resource,
   type ResourceNode,
   type Sort,
   type SortColumn,
@@ -11,6 +13,7 @@ import {
   compareNodes,
   filterTree,
   flattenProcesses,
+  isColumnShown,
   matchesQuery,
   totalUsage,
 } from "@/lib/resource-tree";
@@ -35,8 +38,16 @@ const VIEWS: readonly { id: View; label: string }[] = [
 /** Each view keeps its own order. The flat list is for finding a single heavy process. */
 const INITIAL_SORTS: Record<View, Sort> = {
   tree: { column: "cpu", descending: true },
-  processes: { column: "ownCpu", descending: true },
+  processes: { column: "cpu", own: true, descending: true },
 };
+
+/** The order of a view. A column that is hidden cannot sort: the user would not see why. */
+function visibleSort(chosen: Sort, view: View, resources: readonly Resource[]): Sort {
+  const { column } = chosen;
+  if (column === "name" || column === "lastActive" || resources.includes(column)) return chosen;
+  const [first] = resources;
+  return first ? { ...INITIAL_SORTS[view], column: first } : { column: "name", descending: false };
+}
 
 /** The most rows the All Processes list shows. */
 const MAX_FLAT_ROWS = 300;
@@ -50,7 +61,7 @@ interface ResourceMonitorProps {
 }
 
 /**
- * CPU and memory of everything Loxel runs, as a tree or a flat list. See docs/RESOURCE_MONITOR.md.
+ * What everything Loxel runs uses, as a tree or a flat list. See docs/RESOURCE_MONITOR.md.
  */
 export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   const { data: usage, error, refetch } = useResourceUsage();
@@ -59,7 +70,12 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   const [view, setView] = useState<View>("tree");
   const [sorts, setSorts] = useState(INITIAL_SORTS);
-  const sort = sorts[view];
+  const shownColumns = useUIStore((s) => s.resourceMonitorShown);
+  const resources = useMemo(
+    () => RESOURCES.filter((id) => isColumnShown(shownColumns, id)),
+    [shownColumns],
+  );
+  const sort = useMemo(() => visibleSort(sorts[view], view, resources), [sorts, view, resources]);
   const hiddenGroups = useUIStore((s) => s.resourceMonitorHidden);
   const hidden = useMemo(() => new Set(hiddenGroups), [hiddenGroups]);
   const [filter, setFilter] = useState("");
@@ -148,15 +164,13 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
   }, []);
 
   const sortBy = useCallback(
-    (column: SortColumn) => {
+    (column: SortColumn, own: boolean) => {
       setIsHeld(false);
-      setSorts((all) => {
-        const now = all[view];
-        const descending = now.column === column ? !now.descending : column !== "name";
-        return { ...all, [view]: { column, descending } };
-      });
+      const isSame = sort.column === column && Boolean(sort.own) === own;
+      const descending = isSame ? !sort.descending : column !== "name";
+      setSorts((all) => ({ ...all, [view]: { column, own, descending } }));
     },
-    [view],
+    [view, sort],
   );
 
   const openMenu = useCallback((e: MouseEvent, node: ResourceNode) => {
@@ -240,6 +254,7 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
       ) : usage ? (
         <ResourceTable
           rows={rows}
+          resources={resources}
           sort={sort}
           highlighted={highlighted}
           onSort={sortBy}

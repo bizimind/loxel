@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 
 import { PS_ENV, isStoppedState, parseProcessStart } from "@/lib/process-tree";
 
-import { memoryFootprint } from "./macos-memory";
+import { readMacUsage } from "./macos-rusage";
 
 /** Only extreme command lines are longer. They are cut, and marked so that a copy shows it. */
 const MAX_COMMAND_LENGTH = 10_000;
@@ -30,11 +30,19 @@ export interface ListedProcess {
   name: string;
 }
 
+/** Data a process moved from and to the disk since it started. Reads from the cache do not count. */
+export interface DiskBytes {
+  read: number;
+  written: number;
+}
+
 export interface ProcessDetails {
   command: string;
   /** CPU time used since it started. */
   cpuSeconds: number;
   memoryBytes: number;
+  /** Null if it cannot be read, such as for another user's process. */
+  disk: DiskBytes | null;
 }
 
 /** The terminal a process was started in, from its environment variables. */
@@ -105,10 +113,12 @@ async function readMacDetails(
     if (!match) continue;
     const [, number, time = "", command = ""] = match;
     const pid = Number(number);
+    const usage = readMacUsage(pid);
     details.set(pid, {
       command: limitCommand(command),
       cpuSeconds: parseCpuTime(time),
-      memoryBytes: memoryFootprint(pid) ?? resident.get(pid) ?? 0,
+      memoryBytes: usage?.footprintBytes ?? resident.get(pid) ?? 0,
+      disk: usage && { read: usage.diskReadBytes, written: usage.diskWrittenBytes },
     });
   }
   return details;
@@ -120,14 +130,17 @@ async function readLinuxDetails(
   const read = await Promise.all(
     processes.map(async ({ pid, name, residentBytes }) => {
       try {
-        const [stat, status, cmdline] = await Promise.all(
-          ["stat", "status", "cmdline"].map((file) => readFile(`/proc/${pid}/${file}`, "utf8")),
-        );
+        const [stat, status, cmdline, io] = await Promise.all([
+          ...["stat", "status", "cmdline"].map((file) => readFile(`/proc/${pid}/${file}`, "utf8")),
+          // Some processes of the same user do not allow this one.
+          readFile(`/proc/${pid}/io`, "utf8").catch(() => ""),
+        ]);
         const command = cmdline?.replaceAll("\0", " ").trim();
         const details: ProcessDetails = {
           command: limitCommand(command || name),
           cpuSeconds: parseLinuxCpuSeconds(stat ?? ""),
           memoryBytes: parseLinuxMemory(status ?? "") ?? residentBytes,
+          disk: parseLinuxDisk(io ?? ""),
         };
         return [[pid, details] as const];
       } catch {
@@ -156,6 +169,14 @@ export function parseLinuxMemory(status: string): number | null {
   };
   const allocated = kilobytes("RssAnon");
   return allocated === null ? null : (allocated + (kilobytes("VmSwap") ?? 0)) * 1024;
+}
+
+/** Parses `/proc/<pid>/io`. Its `rchar` and `wchar` also count pipes and the cache. */
+export function parseLinuxDisk(io: string): DiskBytes | null {
+  const [, read] = /^read_bytes: (\d+)$/m.exec(io) ?? [];
+  const [, written] = /^write_bytes: (\d+)$/m.exec(io) ?? [];
+  if (read === undefined || written === undefined) return null;
+  return { read: Number(read), written: Number(written) };
 }
 
 const ENV_TERMINAL_ID = /(?:^|\s)LOXEL_TERMINAL_ID=([0-9a-f-]{36})(?=\s|$)/;

@@ -6,7 +6,7 @@ How the Resource Monitor finds the processes Loxel runs, measures them, says wha
 
 The server samples only when a window asks (`GET /api/resource-usage`), and a window asks only while the dialog is mounted ([use-resource-usage.ts](../src/queries/use-resource-usage.ts)), so a closed monitor costs nothing. The server reports each process's own use and its owner ([resource-usage-model.ts](../src/api/resource-usage-model.ts)); the window adds up totals and names projects, worktrees and tabs, which only it knows ([resource-tree.ts](../src/lib/resource-tree.ts), pure and tested without a window).
 
-`ResourceMonitor` in [resource-monitor.ts](../src/server/resource-monitor/resource-monitor.ts) keeps the last sample. CPU use is the CPU time used between two samples, so the first one has none (`null`, shown as "…"), and one older than `MAX_SAMPLE_GAP_MS` is not compared with. Windows asking close together share a sample.
+`ResourceMonitor` in [resource-monitor.ts](../src/server/resource-monitor/resource-monitor.ts) keeps the last sample. CPU and disk use are what a process's counters grew by between two samples (`perSecond`), so the first one has none (`null`, shown as "…"), and one older than `MAX_SAMPLE_GAP_MS` is not compared with. Windows asking close together share a sample.
 
 ## Whose a process is
 
@@ -25,8 +25,9 @@ Environments hold secrets: `readTerminalMarkers` keeps the marker only, and noth
 
 [process-reader.ts](../src/server/resource-monitor/process-reader.ts) lists every process with one `ps`, then reads what costs more for Loxel's processes only.
 
-- **Memory** is what only that process holds, with what is compressed or swapped out. An idle process is mostly swapped out, so its resident size says little. On macOS it is the footprint Activity Monitor shows, from `proc_pid_rusage` through `bun:ffi` ([macos-memory.ts](../src/server/resource-monitor/macos-memory.ts)); on Linux, `RssAnon` plus `VmSwap`.
+- **Memory** is what only that process holds, with what is compressed or swapped out. An idle process is mostly swapped out, so its resident size says little. On macOS it is the footprint Activity Monitor shows, from `proc_pid_rusage` through `bun:ffi` ([macos-rusage.ts](../src/server/resource-monitor/macos-rusage.ts)); on Linux, `RssAnon` plus `VmSwap`.
 - **CPU** comes from `ps` on macOS and `/proc/<pid>/stat` on Linux, whose `ps` rounds to seconds. A process that starts and ends between two samples is not seen.
+- **Disk** is the data read from and written to the disk, not what the cache answers: from the same `proc_pid_rusage` call on macOS, and `/proc/<pid>/io` on Linux. Linux adds the use of an ended process to its parent, which would then seem to do all of it at once, so `withEndedDisk` takes out what the last sample already counted. That happens once the parent has collected the ended process, which can be later than its end (`unreaped`). What a process does between its last sample and its end counts for its parent on Linux, and is not seen on macOS.
 - **Last active** is the later of the terminal device's modification and access times, which also covers terminals older than the server.
 
 ## Stopping things
@@ -54,8 +55,10 @@ Rows keep their places while the pointer is on the table, so that a refresh cann
 
 Columns are resized by their left edges, because the first column takes the remaining space. The handle and the drag are shared with the commit graph ([column-resize-handle.tsx](../src/components/ui/column-resize-handle.tsx)). The widths are kept in the UI store. Rows use the sidebar's avatars and the explorer's file icons; a new language server needs an entry in [ResourceIcon.tsx](../src/components/resource-monitor/ResourceIcon.tsx).
 
-A cell shows the total, and beside it a smaller number for the own use where it differs, because most processes have nothing below them. Each view keeps its own sort order: the tree starts with the total and the flat list with the own use.
+A cell shows the total, and beside it a smaller number for the own use where it differs, because most processes have nothing below them. Each view keeps its own sort order (`Sort`, where `own` picks the own use): the tree starts with the total and the flat list with the own use.
 
-A row's actions are in its context menu ([RowMenu.tsx](../src/components/resource-monitor/RowMenu.tsx)), and a header's menu picks what the column sorts by. Both menus are rendered inside the dialog (`container` of [context-menu.tsx](../src/components/ui/context-menu.tsx)), since a modal dialog covers everything outside it. The order of the rows stays fixed while a row's menu is open.
+**Adding a resource**: add it to `ProcessUsageSchema`, then to `RESOURCES`, `Usage` and its sum in [resource-tree.ts](../src/lib/resource-tree.ts), give it an icon in `RESOURCE_ICONS` in [ResourceIcon.tsx](../src/components/resource-monitor/ResourceIcon.tsx), and describe its column in `RESOURCE_COLUMNS` in [ResourceTable.tsx](../src/components/resource-monitor/ResourceTable.tsx). Sorting, bars and widths follow from these. One that is near zero for most rows goes in `DEFAULT_HIDDEN_COLUMNS`, so that its column is hidden until the user shows it.
+
+A row's actions are in its context menu ([RowMenu.tsx](../src/components/resource-monitor/RowMenu.tsx)), and a header's menu picks what the column sorts by and which columns are shown. The UI store keeps only the columns the user changed (`isColumnShown`), so a new column starts with its own default for everyone. A view whose sort column is hidden sorts by the first resource shown, or by name. Both menus are rendered inside the dialog (`container` of [context-menu.tsx](../src/components/ui/context-menu.tsx)), since a modal dialog covers everything outside it. The order of the rows stays fixed while a row's menu is open.
 
 The user can hide groups of rows (`RESOURCE_GROUPS` in [resource-tree.ts](../src/lib/resource-tree.ts)). This applies to tabs and top-level processes, never to what runs below them. Project and worktree totals only count what is listed, so that they match the rows below them. The bars at the top count everything (`totalUsage`).

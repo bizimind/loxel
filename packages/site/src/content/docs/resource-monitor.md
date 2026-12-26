@@ -1,6 +1,6 @@
 ---
 title: Resource Monitor
-description: See which project, worktree and tab is using your CPU and memory, go straight to it, freeze it for a while, or end what is running away.
+description: See which project, worktree and tab is using your CPU, memory and disk, go straight to it, freeze it for a while, or end what is running away.
 section: "Agents"
 order: 3
 ---
@@ -11,13 +11,16 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 
 ## Find what's heavy
 
-**By Worktree** shows a tree: project, worktree, then its terminals and language servers. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU** or **Memory** to sort by own use instead, or drag the line beside its name to resize it.
+**By Worktree** shows a tree: project, worktree, then its terminals and language servers. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU**, **Memory** or **Disk** to sort by own use instead, or drag the line beside its name to resize it.
 
 | Column        | What it shows                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------- |
 | **CPU**       | Use by the row and everything below it. 100% is one core, so a busy build can go well past that          |
 | **Memory**    | Memory held by the row and everything below it, including what your computer compressed or moved to disk |
+| **Disk**      | Data read and written per second by the row and everything below it. Hidden at first                     |
 | **Linked to** | The tabs that use a language server. Click one to go to it                                               |
+
+Right-click any column's name to pick which columns are shown. Your choice is remembered, and **Name** always stays. Point at a number under **Disk** to see how much is read and how much is written.
 
 A process that started others has a second, smaller number: what it uses itself. In the bar behind the numbers, the strong color is its own use and the light color is everything below it. A mostly light bar means the load comes from something it started. The bars compare each row with the heaviest one.
 

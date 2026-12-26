@@ -35,6 +35,7 @@ function proc(pid: number, parent: number | null, name: string, cpuPercent: numb
     owner,
     cpuPercent,
     memoryBytes: 1024 ** 2,
+    disk: { read: 0, written: pid * 1024 ** 2 },
   };
 }
 
@@ -144,7 +145,10 @@ afterEach(() => {
   closeTabsNow.mockClear();
   goToTab.mockClear();
   onLeave.mockClear();
-  act(() => useUIStore.getState().setResourceMonitorHidden(DEFAULT_HIDDEN_GROUPS));
+  act(() => {
+    useUIStore.getState().setResourceMonitorHidden(DEFAULT_HIDDEN_GROUPS);
+    useUIStore.setState({ resourceMonitorShown: {} });
+  });
 });
 
 const bodyRows = () => screen.getAllByRole("row").slice(1);
@@ -205,6 +209,68 @@ describe("ResourceMonitor", () => {
     fireEvent.click(within(header).getByRole("button", { name: "CPU (own)" }));
     expect(header.textContent).toBe("CPU");
     expect(inTask()).toEqual(["claude", "TypeScript"]);
+  });
+
+  const headers = () =>
+    screen.getAllByRole("columnheader").map((header) => header.textContent?.trim());
+  const sortOf = (name: RegExp) =>
+    screen.getByRole("columnheader", { name }).getAttribute("aria-sort");
+  const openColumnMenu = async (name: RegExp) => {
+    fireEvent.contextMenu(screen.getByRole("columnheader", { name }));
+    await screen.findByRole("menu");
+  };
+  const toggleColumn = (name: string) =>
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name }));
+
+  test("shows and hides columns from any header's menu, and remembers them", async () => {
+    expect(headers()).toEqual(["Name", "CPU", "Memory", "Linked to"]);
+    await openColumnMenu(/^Name/);
+    const items = screen
+      .getAllByRole("menuitemcheckbox")
+      .map((item) => [item.textContent, item.getAttribute("aria-checked")]);
+    // The name has no item, because it is always shown.
+    expect(items.slice(-4)).toEqual([
+      ["CPU", "true"],
+      ["Memory", "true"],
+      ["Disk", "false"],
+      ["Linked to", "true"],
+    ]);
+    toggleColumn("Disk");
+    expect(headers()).toEqual(["Name", "CPU", "Memory", "Disk", "Linked to"]);
+    // The menu stays open to change more.
+    toggleColumn("Memory");
+    toggleColumn("Linked to");
+    expect(headers()).toEqual(["Name", "CPU", "Disk"]);
+    cleanup();
+    render(monitor());
+    expect(headers()).toEqual(["Name", "CPU", "Disk"]);
+    expect(within(rowOf("claude")).getAllByRole("cell")).toHaveLength(3);
+  });
+
+  test("sorts by a column that is shown when the one it sorted by is hidden", async () => {
+    await openColumnMenu(/^Name/);
+    toggleColumn("CPU");
+    expect(sortOf(/Memory$/)).toBe("descending");
+    toggleColumn("Memory");
+    expect(headers()).toEqual(["Name", "Linked to"]);
+    expect(sortOf(/^Name/)).toBe("ascending");
+    toggleColumn("CPU");
+    expect(sortOf(/CPU$/)).toBe("descending");
+  });
+
+  test("shows reads and writes together, and apart in the tooltip", () => {
+    act(() => useUIStore.getState().setResourceMonitorShown("disk", true));
+    const disk = () => within(rowOf("claude")).getAllByRole("cell")[3]!;
+    expect(disk().textContent).toBe("1 MB/s6 MB/s");
+    expect(disk().title).toBe("Total 6 MB/s, own 1 MB/s\nRead 0 KB/s, written 6 MB/s");
+    // One that is not measured yet, and one that cannot be read.
+    const shell = usage.processes[0]!;
+    current = { ...usage, processes: [{ ...shell, cpuPercent: null, disk: null }] };
+    rerender(monitor());
+    expect(disk().textContent).toBe("…");
+    current = { ...usage, processes: [{ ...shell, disk: null }] };
+    rerender(monitor());
+    expect(disk().textContent).toBe("–");
   });
 
   test("shows Loxel's share of the whole computer", () => {

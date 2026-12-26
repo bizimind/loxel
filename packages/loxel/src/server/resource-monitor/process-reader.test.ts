@@ -4,6 +4,7 @@ import {
   limitCommand,
   parseCpuTime,
   parseLinuxCpuSeconds,
+  parseLinuxDisk,
   parseLinuxMemory,
   parseProcessList,
   parseTerminalMarker,
@@ -72,6 +73,13 @@ test("parseLinuxMemory adds what is swapped out", () => {
   const status = "Name:\tnode\nVmRSS:\t  900 kB\nRssAnon:\t  500 kB\nVmSwap:\t  100 kB\n";
   expect(parseLinuxMemory(status)).toBe(600 * 1024);
   expect(parseLinuxMemory("Name:\tkthread\n")).toBeNull();
+});
+
+test("parseLinuxDisk reads what reached the disk, and nothing from a file it may not read", () => {
+  const io =
+    "rchar: 900\nwchar: 800\nsyscr: 7\nsyscw: 6\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 1\n";
+  expect(parseLinuxDisk(io)).toEqual({ read: 4096, written: 8192 });
+  expect(parseLinuxDisk("")).toBeNull();
 });
 
 describe("parseTerminalMarker", () => {

@@ -1,9 +1,12 @@
+import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { MachineUsage } from "@/api/resource-usage-model";
 import { formatBytes, formatCpu } from "@/lib/format-usage";
 import type { Usage } from "@/lib/resource-tree";
 import { cn } from "@/lib/utils";
+
+import { RESOURCE_ICONS } from "./ResourceIcon";
 
 interface UsageSummaryProps {
   /** Loxel and everything it runs. CPU is in percent of one core. */
@@ -18,6 +21,7 @@ export function UsageSummary({ loxel, machine }: UsageSummaryProps) {
   return (
     <div className="border-border divide-border grid shrink-0 grid-cols-2 divide-x border-b text-xs">
       <Meter
+        icon={RESOURCE_ICONS.cpu}
         label="CPU"
         value={cpuPercent === null ? "…" : `${Math.round(cpuPercent)}%`}
         limit={`${cores} cores`}
@@ -27,6 +31,7 @@ export function UsageSummary({ loxel, machine }: UsageSummaryProps) {
         loxelTitle={`${formatCpu(loxel.cpu ?? 0)} of one core, as in the table`}
       />
       <Meter
+        icon={RESOURCE_ICONS.memory}
         label="Memory"
         value={memoryUsedBytes === null ? "…" : formatBytes(memoryUsedBytes)}
         limit={formatBytes(memoryTotalBytes)}
@@ -42,6 +47,7 @@ export function UsageSummary({ loxel, machine }: UsageSummaryProps) {
 }
 
 interface MeterProps {
+  icon: LucideIcon;
   label: string;
   value: string;
   limit: string;
@@ -53,14 +59,27 @@ interface MeterProps {
   children?: ReactNode;
 }
 
-function Meter({ label, value, limit, loxel, used, loxelValue, loxelTitle, children }: MeterProps) {
+function Meter({
+  icon: Icon,
+  label,
+  value,
+  limit,
+  loxel,
+  used,
+  loxelValue,
+  loxelTitle,
+  children,
+}: MeterProps) {
   const usedShare = Math.min(1, used);
   // Swapped memory counts for Loxel but not for the memory in use.
   const loxelShare = Math.min(usedShare, loxel);
   return (
     <div className="flex flex-col gap-1.5 px-5 py-3">
       <div className="flex items-baseline justify-between tabular-nums">
-        <span className="text-foreground font-medium">{label}</span>
+        <span className="text-foreground flex items-baseline gap-1.5 font-medium">
+          <Icon className="text-muted-foreground size-3.5 shrink-0 self-center" aria-hidden />
+          {label}
+        </span>
         <span className="text-muted-foreground">
           <span className="text-foreground text-sm font-medium">{value}</span> of {limit}
         </span>
