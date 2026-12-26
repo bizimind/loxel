@@ -92,7 +92,7 @@ Each package README is the authoritative doc for that package; this list only or
 
 **Privacy and Licensing**: Loxel never collects data about users without consent and does not require an account today. Load the `legal` skill before adding a network request, telemetry, a login, or a third-party dependency, binary or asset, or before any privacy, licensing or legal decision.
 
-**Migrations of Saved Data**: Never add "convert old data" code beside the feature that changed a format. In Loxel it goes in one dated file under `packages/loxel/src/server/migrations/`, which runs at server startup. A new field with a default is not a migration. See `packages/loxel/docs/STATE_AND_STORAGE.md#migrations`.
+**Migrations of Saved Data**: Never add "convert old data" code beside the feature that changed a format. In Loxel it goes in one dated file under `packages/loxel/src/server/migrations/`, which runs at server startup and is removed a grace period after its first published release. A new field with a default is not a migration. See `packages/loxel/docs/STATE_AND_STORAGE.md#migrations`.
 
 **Standalone Binaries**: Packages compile to standalone executables via `bun build --compile`, always with `--no-compile-autoload-bunfig --no-compile-autoload-dotenv` so a binary never reads `bunfig.toml` or `.env` from the directory it runs in. Production binaries are built and signed in CI and placed in `~/.local/bin/`. If specifically requested to use a locally built binary, copy it to `~/.local/bin/` and ad-hoc sign with `codesign -s -` (required on macOS or the binary gets SIGKILL'd).
 
