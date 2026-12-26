@@ -219,6 +219,12 @@ describe("ResourceMonitor", () => {
     expect(rowOf("git").textContent).toContain("5 runs in the last minute");
     expect(screen.getByText("5 runs in the last minute").title).toBe("status: 4\nlog: 1");
     expect(cells(rowOf("git"))[0]).toBe("3.0%");
+
+    // The group counts them too when nothing else is in it.
+    const processes = usage.processes.filter(({ name }) => name !== "tsc");
+    current = { ...usage, processes, tools: [{ ...tool, commands }] };
+    rerender(monitor());
+    expect(cells(rowOf("Loxel internals"))[0]).toBe("3.0%");
   });
 
   test("offers to freeze whole terminals only", () => {

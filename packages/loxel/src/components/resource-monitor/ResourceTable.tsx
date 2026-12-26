@@ -806,8 +806,12 @@ interface UsageCellProps {
   isDimmed: boolean;
 }
 
-/** Whether the row has numbers. Runs of a tool that have ended still count. */
-const hasProcess = ({ kind, size }: ResourceNode) => size > 0 || kind === "tool";
+/**
+ * Whether the row has numbers. Runs of a tool that have ended still count, for the rows above it
+ * too.
+ */
+const hasProcess = ({ kind, size, total }: ResourceNode) =>
+  size > 0 || kind === "tool" || total.cpu !== null;
 
 /** The numbers of a cell. `own` is null if it reads the same as the total. */
 function usageTexts(node: ResourceNode, { id, format }: ResourceColumn) {
