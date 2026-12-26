@@ -1,6 +1,6 @@
 # Resource Monitor
 
-How the Resource Monitor finds the processes Loxel runs, measures them, says what each works for, and ends them. What it offers users is in the site's [Resource Monitor page](../../site/src/content/docs/resource-monitor.md).
+How the Resource Monitor finds the processes Loxel runs, measures them, says what each works for, and ends or freezes them. What it offers users is in the site's [Resource Monitor page](../../site/src/content/docs/resource-monitor.md).
 
 ## Data flow
 
@@ -31,9 +31,20 @@ Environments hold secrets: `readTerminalMarkers` keeps the marker only, and noth
 
 ## Stopping things
 
-- **End Process** posts to `/api/resource-usage/end`. The server takes only processes the last sample listed as a terminal's or detached, never Loxel's own nor one Loxel runs below, each named by its number and start time, since an ended process's number can be reused. `endProcessTrees` in [kill-process-tree.ts](../src/server/kill-process-tree.ts) sends SIGTERM to the tree, keeps looking for processes started meanwhile, and sends SIGKILL to what is left after 3 seconds. It gives up on a process that does not go even then, such as another user's.
+- **End Process** posts to `/api/resource-usage/end`. The server takes only processes the last sample listed as a terminal's or detached, never Loxel's own nor one Loxel runs below, each named by its number and start time, since an ended process's number can be reused. `endProcessTrees` in [kill-process-tree.ts](../src/server/kill-process-tree.ts) sends SIGTERM to the tree (and SIGCONT, without which a stopped process would not act on it), keeps looking for processes started meanwhile, and sends SIGKILL to what is left after 3 seconds. It gives up on a process that does not go even then, such as another user's.
 - **Close Terminal** closes the tab, which ends the shell. A terminal shown in another window is closed there.
 - **Restart** on a language server has its client reconnect to a fresh one (`restartSessions`).
+
+## Freezing a terminal
+
+**Freeze** and **Resume** post to `/api/terminals/frozen`, and `TerminalManager.freeze` and `resume` in [terminal-manager.ts](../src/server/terminal-manager.ts) stop and continue the shell with everything below it ([process-tree.ts](../src/lib/process-tree.ts), which the terminal host uses too). Only a whole terminal can be frozen, never one Loxel itself runs in, and only if a terminal host is the shell's parent, so that a reused number is not taken for the shell. What has detached from the terminal keeps running.
+
+- **Order.** SIGSTOP goes to the shell first and to its programs after it, and SIGCONT the other way. A shell that sees its program stop treats it as suspended with Ctrl+Z and takes the terminal back. This was tried with zsh, bash 3.2 and 5.3, and fish, also nested, and with vim, less and Claude Code.
+- **Jobs the user had suspended with Ctrl+Z** stay suspended. `ps` shows them like frozen ones, so `suspendedJobs` in the session's meta lists them, which the terminal host keeps across server restarts.
+- **Input** to a frozen terminal is dropped. The kernel would keep it for the program, and a Ctrl+C typed while nothing answered would end the program as soon as it is resumed.
+- **Redrawing.** Claude Code draws below its old screen when it is resumed, but clears the screen when the height changes. So a resumed terminal is one row shorter for a moment.
+- **The state** is that of the shell in `ps`. The server reads it when it takes over the terminals after a restart, and again when a sample of the monitor disagrees with it, except just after a freeze or resume, which a busy computer can take a moment to carry out. `GET /api/terminals` reports it as `isFrozen`, and `terminals_changed` announces a change, so tabs show it without the monitor.
+- **Nothing stays frozen without its terminal.** Stopped processes do not act on a hangup. So the manager resumes a frozen terminal before it ends it (its tab closed, its worktree removed, Loxel quit) and when its host is lost, and a host resumes every session it ends, with or without a server. The limit is a shell or host killed from outside: programs in sessions of their own can stay stopped, and are ended from **Detached**. Quit and Keep Terminals, Restart Loxel and an update leave a terminal frozen, and its tab still offers to resume it.
 
 ## Showing it
 

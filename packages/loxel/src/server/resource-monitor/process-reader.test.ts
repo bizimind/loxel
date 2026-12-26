@@ -25,6 +25,7 @@ describe("parseProcessList", () => {
         started: Date.UTC(2026, 11, 4, 15, 10, 15) / 1000,
         tty: null,
         residentBytes: 2048 * 1024,
+        stopped: false,
         name: "Loxel Helper (Renderer)",
       },
       expect.objectContaining({ pid: 502, tty: "ttys012", name: "zsh" }),
@@ -38,6 +39,12 @@ describe("parseProcessList", () => {
       ["node", null],
       ["bash", "pts/3"],
     ]);
+  });
+
+  test("tells a stopped process, but not one a debugger holds", () => {
+    const row = (state: string) => `78 77 ${state} pts/3 900 Fri Dec 25 05:01:02 2026 bash`;
+    const stopped = ["Ss", "Ts", "T+", "TN+", "t"].map((state) => parseProcessList(row(state)));
+    expect(stopped.map(([process]) => process?.stopped)).toEqual([false, true, true, true, false]);
   });
 });
 

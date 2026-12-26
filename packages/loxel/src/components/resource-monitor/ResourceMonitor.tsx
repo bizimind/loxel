@@ -19,7 +19,7 @@ import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
 import { useUIStore } from "@/store/ui";
 
 import { GroupFilter } from "./GroupFilter";
-import { type StopKind, showMonitorTab, stopNode } from "./resource-actions";
+import { type StopKind, setNodeFrozen, showMonitorTab, stopNode } from "./resource-actions";
 import { type ResourceRowData, ResourceTable } from "./ResourceTable";
 import { hasRowMenu, RowMenu, type RowMenuState } from "./RowMenu";
 import { UsageSummary } from "./UsageSummary";
@@ -53,7 +53,7 @@ interface ResourceMonitorProps {
  * CPU and memory of everything Loxel runs, as a tree or a flat list. See docs/RESOURCE_MONITOR.md.
  */
 export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
-  const { data: usage, error } = useResourceUsage();
+  const { data: usage, error, refetch } = useResourceUsage();
   const tabs = useMonitorTabs(usage);
   const names = useResourceNames();
 
@@ -173,12 +173,27 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     [onLeave],
   );
 
-  const stop = useCallback((node: ResourceNode, kind: StopKind) => {
-    setFailure(null);
-    stopNode(node, kind).catch((err: unknown) => {
-      setFailure(err instanceof Error ? err.message : String(err));
-    });
+  const showFailure = useCallback((err: unknown) => {
+    setFailure(err instanceof Error ? err.message : String(err));
   }, []);
+
+  const stop = useCallback(
+    (node: ResourceNode, kind: StopKind) => {
+      setFailure(null);
+      stopNode(node, kind).catch(showFailure);
+    },
+    [showFailure],
+  );
+
+  const setFrozen = useCallback(
+    (node: ResourceNode, isFrozen: boolean) => {
+      setFailure(null);
+      setNodeFrozen(node, isFrozen)
+        .then(() => refetch())
+        .catch(showFailure);
+    },
+    [refetch, showFailure],
+  );
 
   return (
     <>
@@ -238,7 +253,15 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
       ) : (
         <p className="text-muted-foreground p-5 text-xs">Reading processes…</p>
       )}
-      {menu && <RowMenu menu={menu} onClose={() => setMenu(null)} onShowTab={show} onStop={stop} />}
+      {menu && (
+        <RowMenu
+          menu={menu}
+          onClose={() => setMenu(null)}
+          onShowTab={show}
+          onSetFrozen={setFrozen}
+          onStop={stop}
+        />
+      )}
     </>
   );
 }

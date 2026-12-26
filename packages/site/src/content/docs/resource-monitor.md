@@ -1,6 +1,6 @@
 ---
 title: Resource Monitor
-description: See which project, worktree and tab is using your CPU and memory, go straight to it, or end what is running away.
+description: See which project, worktree and tab is using your CPU and memory, go straight to it, freeze it for a while, or end what is running away.
 section: "Agents"
 order: 3
 ---
@@ -31,16 +31,28 @@ Type in the filter to find a process by its name or command.
 
 **Show** picks what is listed: terminals, language servers, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors, browser pages and diffs are hidden at first: editors and diffs have no process of their own, and browser pages are counted under **Loxel itself**.
 
-## Go to it, or stop it
+## Go to it, freeze it, or stop it
 
 Right-click a row for its actions:
 
 - **Go to Tab** closes the monitor and takes you to the tab, switching worktrees if needed.
+- **Freeze** pauses a terminal with everything running in it, and **Resume** lets it continue where it was.
 - **End Process** ends a process and everything it started. It's asked to exit first, and stopped if it's still running 3 seconds later.
 - **Close Terminal** ends a terminal's shell with everything running in it, and closes its tab.
 - **Restart** gives a worktree a fresh language server.
 
 Anything that stops something asks you first.
+
+## Freeze a terminal
+
+When you need your computer for something else, you don't have to give up a long build or an agent's work. Right-click its terminal and choose **Freeze**: everything in it stops using the CPU at once, and picks up where it left off when you choose **Resume**.
+
+The terminal's tab shows a snowflake while it's frozen, and the terminal itself has a **Resume** button. Until then it ignores typing.
+
+- Freezing doesn't free memory. A frozen terminal keeps what it had.
+- A program that was talking to a server, like an agent waiting for an answer, may find its connection closed and have to retry.
+- [Detached processes](#detached-processes) keep running.
+- A terminal stays frozen if you restart Loxel, or quit and keep your terminals. Closing its tab ends it like any other.
 
 ## Detached processes
 

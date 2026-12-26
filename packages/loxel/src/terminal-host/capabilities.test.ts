@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import { createNoopLogger } from "@/api/log-entry-model";
 import { TERMINAL_HOST_PROTOCOL } from "@/api/terminal-host-protocol-version";
+import { NO_PROCESS } from "@/test/no-process";
 import { until } from "@/test/until";
 
 import { openHostConnection } from "./host-connection";
@@ -84,7 +85,7 @@ async function startFakeHost(
           answer(message.requestId, foreground);
         } else if (message.type === "spawn" && message.request) {
           const { id, epoch, cols, rows, meta } = message.request;
-          answer(message.requestId, { id, epoch, offset: 0, pid: 1, cols, rows, meta });
+          answer(message.requestId, { id, epoch, offset: 0, pid: NO_PROCESS, cols, rows, meta });
         } else if (message.type === "list") {
           answer(message.requestId, []);
         }

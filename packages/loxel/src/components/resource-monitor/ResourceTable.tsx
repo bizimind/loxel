@@ -1,4 +1,10 @@
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  SnowflakeIcon,
+} from "lucide-react";
 import { type MouseEvent, type TouchEvent, useState } from "react";
 
 import { ColumnResizeHandle, startLeftEdgeResize } from "@/components/ui/column-resize-handle";
@@ -398,7 +404,14 @@ function ResourceRow({
               {place || node.detail}
             </span>
           )}
-          {node.lastActiveAt ? <LastActive at={node.lastActiveAt} /> : null}
+          {node.isFrozen ? (
+            <span className="text-link flex shrink-0 items-center gap-1">
+              <SnowflakeIcon className="size-3" aria-hidden />
+              Frozen
+            </span>
+          ) : (
+            node.lastActiveAt && <LastActive at={node.lastActiveAt} />
+          )}
         </div>
       </td>
       <UsageCell

@@ -96,6 +96,8 @@ export interface ResourceNode {
   terminalId?: string;
   /** Whether a window has the terminal open. */
   isShown?: boolean;
+  /** Whether the user froze the terminal. */
+  isFrozen?: boolean;
   languageServer?: { name: string; worktreePath: string | null };
   lastActiveAt?: number | null;
 }
@@ -326,7 +328,7 @@ function terminalTabs(tabs: readonly MonitorTab[]): Map<string, MonitorTab> {
 
 /** The row of a terminal. It stands for the shell too. */
 function terminalNode(
-  { id, isShown, lastActiveAt }: TerminalUsage,
+  { id, isShown, isFrozen, lastActiveAt }: TerminalUsage,
   processes: readonly ProcessUsage[],
   tabOfTerminal: ReadonlyMap<string, MonitorTab>,
 ): ResourceNode {
@@ -351,6 +353,7 @@ function terminalNode(
     size: sizeOf(children) + (shell ? 1 : 0),
     terminalId: id,
     isShown,
+    isFrozen,
     lastActiveAt,
     ...(tab ? { tab } : {}),
   };
