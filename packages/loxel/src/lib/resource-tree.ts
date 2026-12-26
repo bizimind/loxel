@@ -1,7 +1,8 @@
 /**
  * Builds the Resource Monitor's rows from the server's report (`api/resource-usage-model.ts`):
- * project > worktree > terminal, language server or tool > processes. Each process is counted once. A
- * language server's row links to the tabs that use it, and they get none of its use.
+ * project > worktree > terminal, language server, tool or browser page > processes. Each process is
+ * counted once. What several tabs use, a language server or a process that browser pages share, has
+ * a row of its own that links to them, and they get none of its use.
  */
 import type {
   ProcessIdentity,
@@ -10,6 +11,7 @@ import type {
   TerminalUsage,
   ToolUsage,
 } from "@/api/resource-usage-model";
+import type { BrowserPageProcesses } from "@/electron/browser-page-protocol";
 
 /** This many processes of one name, side by side or nested in a chain, share one row. */
 const MIN_GROUP_SIZE = 4;
@@ -38,6 +40,8 @@ export function isColumnShown(
 export interface Usage {
   /** Percent of one core. Null if not measured yet. */
   cpu: number | null;
+  /** The part of `cpu` from commands that have ended, most too short to be listed. */
+  finishedCpu: number;
   memory: number;
   /** Bytes per second. Null if not measured yet, or if it cannot be read. */
   disk: { read: number; written: number } | null;
@@ -62,7 +66,14 @@ export const RESOURCE_GROUPS = [
 ] as const;
 export type ResourceGroup = (typeof RESOURCE_GROUPS)[number]["id"];
 /** Hidden until the user shows them: these tabs have no process of their own. */
-export const DEFAULT_HIDDEN_GROUPS: readonly ResourceGroup[] = ["editors", "browserPages", "diffs"];
+export const DEFAULT_HIDDEN_GROUPS: readonly ResourceGroup[] = ["editors", "diffs"];
+
+/** The groups the user showed or hid. The others keep their default. */
+export type GroupChoices = Readonly<Partial<Record<ResourceGroup, boolean>>>;
+
+export function isGroupShown(chosen: GroupChoices, id: ResourceGroup): boolean {
+  return chosen[id] ?? !DEFAULT_HIDDEN_GROUPS.includes(id);
+}
 
 /** A tab open in one of Loxel's windows. */
 export interface MonitorTab {
@@ -85,6 +96,9 @@ export type ResourceNodeKind =
   | "languageServer"
   | "tool"
   | "tab"
+  | "browserPage"
+  | "sharedPageProcess"
+  | "sharedPageProcesses"
   | "process"
   | "group"
   | "loxel"
@@ -113,8 +127,11 @@ export interface ResourceNode {
   tab?: MonitorTab;
   /** The tabs that use it. */
   usedBy?: MonitorTab[];
-  /** The language servers a tab uses. `id` is the server's row, `name` its name on the server. */
-  uses?: { id: string; label: string; name: string }[];
+  /**
+   * The rows of what a tab uses together with others. `languageServer` is its name on the server,
+   * and unset for a process that browser pages share.
+   */
+  uses?: { id: string; label: string; languageServer?: string }[];
   /** The number of processes in a group. */
   count?: number;
   /** The number of processes in the row and below it. */
@@ -150,15 +167,18 @@ export interface ResourceNames {
 export interface ResourceTreeOptions {
   names: ResourceNames;
   tabs: readonly MonitorTab[];
+  /** The browser pages of every window. */
+  pages: readonly BrowserPageProcesses[];
   /** The groups to leave out. */
   hidden: ReadonlySet<ResourceGroup>;
 }
 
-const NOTHING: Usage = { cpu: null, memory: 0, disk: null };
+const NOTHING: Usage = { cpu: null, finishedCpu: 0, memory: 0, disk: null };
 
 function add(a: Usage, b: Usage): Usage {
   return {
     cpu: a.cpu === null && b.cpu === null ? null : (a.cpu ?? 0) + (b.cpu ?? 0),
+    finishedCpu: a.finishedCpu + b.finishedCpu,
     memory: a.memory + b.memory,
     disk:
       a.disk && b.disk
@@ -173,9 +193,17 @@ function sumUsage(usages: readonly Usage[]): Usage {
 
 const ownUsage = ({ cpuPercent, memoryBytes, disk }: ProcessUsage): Usage => ({
   cpu: cpuPercent,
+  finishedCpu: 0,
   memory: memoryBytes,
   disk,
 });
+
+/** The use of `process`, of the commands it started that have ended, and of `children`. */
+function totalOf(process: ProcessUsage, children: readonly ResourceNode[] = []): Usage {
+  const { finishedCpuPercent } = process;
+  const finished = { ...NOTHING, cpu: finishedCpuPercent, finishedCpu: finishedCpuPercent ?? 0 };
+  return sumUsage([ownUsage(process), finished, ...children.map(({ total }) => total)]);
+}
 
 const sizeOf = (nodes: readonly ResourceNode[]) =>
   nodes.reduce((count, { size }) => count + size, 0);
@@ -204,7 +232,6 @@ function canEnd({ owner }: ProcessUsage): boolean {
 }
 
 function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceNode {
-  const own = ownUsage(process);
   const { pid, started, name, command } = process;
   return {
     id: processId(process),
@@ -212,8 +239,8 @@ function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceN
     label: name,
     ...(command && command !== name ? { detail: command.slice(0, MAX_DETAIL_LENGTH) } : {}),
     command,
-    own,
-    total: add(own, sumUsage(children.map(({ total }) => total))),
+    own: ownUsage(process),
+    total: totalOf(process, children),
     children,
     size: 1 + sizeOf(children),
     ...(canEnd(process) ? { processes: [{ pid, started }] } : {}),
@@ -316,7 +343,7 @@ function placed(places: Places, path: string | null, node: ResourceNode): void {
 
 export function buildResourceTree(
   usage: ResourceUsage,
-  { names, tabs, hidden }: ResourceTreeOptions,
+  { names, tabs, pages, hidden }: ResourceTreeOptions,
 ): ResourceNode[] {
   const places: Places = new Map();
   const tabOfTerminal = terminalTabs(tabs);
@@ -341,6 +368,12 @@ export function buildResourceTree(
     placed(places, tab.worktreePath, tabNode(tab, servers));
   }
 
+  const browser = browserPageNodes(usage.processes, pages);
+  const showsPages = !hidden.has("browserPages");
+  for (const { worktreePath, node } of showsPages ? browser.placed : []) {
+    placed(places, worktreePath, node);
+  }
+
   // After everything else, because tools alone do not make a worktree worth a row.
   const loxelTools: ResourceNode[] = [];
   const listedPaths = new Set(places.keys());
@@ -353,14 +386,25 @@ export function buildResourceTree(
   const detached = detachedNode(usage.processes, names, tabOfTerminal);
   return [
     ...projectNodes(places, names),
+    ...(showsPages && browser.acrossWorktrees.length > 0
+      ? [
+          container(
+            { id: "shared-pages", kind: "sharedPageProcesses", label: "Shared browser processes" },
+            browser.acrossWorktrees,
+          ),
+        ]
+      : []),
     ...(detached && !hidden.has("detached") ? [detached] : []),
-    ...(hidden.has("loxel") ? [] : [loxelNode(usage.processes, [...shared, ...loxelTools])]),
+    ...(hidden.has("loxel") ? [] : [loxelNode(browser.others, [...shared, ...loxelTools])]),
   ];
 }
 
 /** The use of Loxel and everything it runs, hidden or not. */
 export function totalUsage({ processes, tools }: ResourceUsage): Usage {
-  return sumUsage([...processes.map(ownUsage), ...tools.map(endedUsage)]);
+  return sumUsage([
+    ...processes.map((process) => totalOf(process)),
+    ...tools.map((tool) => endedUsage(tool)),
+  ]);
 }
 
 function terminalTabs(tabs: readonly MonitorTab[]): Map<string, MonitorTab> {
@@ -383,15 +427,14 @@ function terminalNode(
     ...(shell ? forest.children(shell) : []),
     ...forest.nodes(orphans, `terminal:${id}`),
   ];
-  const own = shell ? ownUsage(shell) : NOTHING;
   const tab = tabOfTerminal.get(id);
   return {
     id: `terminal:${id}`,
     kind: "terminal",
     label: tab?.title || "Terminal",
     ...(shell ? { detail: shell.name } : {}),
-    own,
-    total: add(own, sumUsage(children.map(({ total }) => total))),
+    own: shell ? ownUsage(shell) : NOTHING,
+    total: shell ? totalOf(shell, children) : sumUsage(children.map(({ total }) => total)),
     children,
     size: sizeOf(children) + (shell ? 1 : 0),
     terminalId: id,
@@ -515,7 +558,9 @@ function toolTexts({ usages, others }: ToolRow): Pick<ResourceNode, "detail" | "
 
 function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {
   const uses = servers.flatMap(({ id, label, languageServer, usedBy }) =>
-    languageServer && usedBy?.includes(tab) ? [{ id, label, name: languageServer.name }] : [],
+    languageServer && usedBy?.includes(tab)
+      ? [{ id, label, languageServer: languageServer.name }]
+      : [],
   );
   return {
     id: `tab:${tab.windowId}:${tab.worktreePath ?? ""}:${tab.id}`,
@@ -528,6 +573,101 @@ function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNod
     tab,
     uses,
   };
+}
+
+interface BrowserPageNodes {
+  placed: { worktreePath: string | null; node: ResourceNode }[];
+  /** The rows of processes shared by pages of several worktrees. */
+  acrossWorktrees: ResourceNode[];
+  /** The processes that no page runs in. */
+  others: ProcessUsage[];
+}
+
+/**
+ * The rows of browser pages. The server counts their processes for the app, since only the app knows
+ * which page each belongs to. A process that several pages share gets a row of its own, linked to
+ * them: how much of it each page uses is not known.
+ */
+function browserPageNodes(
+  processes: readonly ProcessUsage[],
+  pages: readonly BrowserPageProcesses[],
+): BrowserPageNodes {
+  const ofApp = new Map(
+    processes.flatMap((process) =>
+      process.owner.kind === "loxel" && process.owner.part === "app"
+        ? [[process.pid, process] as const]
+        : [],
+    ),
+  );
+  const pagesIn = new Map<number, BrowserPageProcesses[]>();
+  for (const page of pages) {
+    for (const pid of page.pids) {
+      if (!ofApp.has(pid)) continue;
+      const sharing = pagesIn.get(pid);
+      if (sharing) sharing.push(page);
+      else pagesIn.set(pid, [page]);
+    }
+  }
+
+  const placed: BrowserPageNodes["placed"] = [];
+  const acrossWorktrees: ResourceNode[] = [];
+  const sharedOf = new Map<number, ResourceNode>();
+  for (const [pid, sharing] of pagesIn) {
+    const process = ofApp.get(pid);
+    const [first] = sharing;
+    if (!process || !first || sharing.length === 1) continue;
+    const node: ResourceNode = {
+      ...processNode(process, []),
+      kind: "sharedPageProcess",
+      label: `Shared by ${sharing.length} pages`,
+      detail: undefined,
+      usedBy: sharing.flatMap((page) => pageTab(page) ?? []),
+    };
+    sharedOf.set(pid, node);
+    const { worktreePath } = first;
+    if (sharing.every((page) => page.worktreePath === worktreePath)) {
+      placed.push({ worktreePath, node });
+    } else {
+      acrossWorktrees.push(node);
+    }
+  }
+
+  for (const page of pages) {
+    const known = page.pids.filter((pid) => pagesIn.has(pid));
+    // Its processes started after the sample, or it crashed.
+    if (known.length === 0) continue;
+    const alone = known.flatMap((pid) => (sharedOf.has(pid) ? [] : (ofApp.get(pid) ?? [])));
+    const main = alone.find(({ pid }) => pid === page.pids[0]);
+    const children = alone
+      .filter((process) => process !== main)
+      .map((process): ResourceNode => ({
+        ...processNode(process, []),
+        label: "Embedded page",
+        detail: undefined,
+      }));
+    const own = main ? ownUsage(main) : null;
+    const tab = pageTab(page);
+    const node: ResourceNode = {
+      id: `page:${page.webContentsId}`,
+      kind: "browserPage",
+      label: tab?.title ?? "Incognito",
+      own,
+      total: sumUsage([...(own ? [own] : []), ...children.map(({ total }) => total)]),
+      children,
+      size: alone.length,
+      ...(tab ? { tab } : {}),
+      uses: known.flatMap((pid) => {
+        const shared = sharedOf.get(pid);
+        return shared ? [{ id: shared.id, label: shared.label }] : [];
+      }),
+    };
+    placed.push({ worktreePath: page.worktreePath, node });
+  }
+  return { placed, acrossWorktrees, others: processes.filter(({ pid }) => !pagesIn.has(pid)) };
+}
+
+function pageTab({ tab, worktreePath }: BrowserPageProcesses): MonitorTab | null {
+  return tab && { ...tab, worktreePath, group: "browserPages" };
 }
 
 function folderName(path: string): string {
@@ -709,7 +849,7 @@ function sortValue(node: ResourceNode, { column, own }: Sort): number | string |
 }
 
 /** These rows come last in every order. */
-const LAST_KINDS: readonly ResourceNodeKind[] = ["detached", "loxel"];
+const LAST_KINDS: readonly ResourceNodeKind[] = ["sharedPageProcesses", "detached", "loxel"];
 
 export function compareNodes(a: ResourceNode, b: ResourceNode, sort: Sort): number {
   const rank = LAST_KINDS.indexOf(a.kind) - LAST_KINDS.indexOf(b.kind);

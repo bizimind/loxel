@@ -111,6 +111,7 @@ import {
 } from "./browser-media";
 import { installBrowserNotifications, trackWebviewNotifications } from "./browser-notifications";
 import { installBrowserPageLifecycle } from "./browser-page-lifecycle";
+import { installBrowserPageProcesses } from "./browser-page-processes";
 import { BROWSER_PARTITION, isIncognitoSession } from "./browser-partition";
 import { installBrowserPermissions } from "./browser-permissions";
 import { installSiteAccess, trackWebviewSiteAccess } from "./browser-site-access";
@@ -867,6 +868,7 @@ if (process.platform === "darwin") {
 installWebviewKeystrokeForwarding();
 installWebviewCopyImage();
 installBrowserPageLifecycle();
+installBrowserPageProcesses();
 installJavaScriptDialogs();
 installNativeTheme();
 installBrowserNotifications();

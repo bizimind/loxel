@@ -20,9 +20,14 @@ function placeOf({ worktreePath }: MonitorTab): WorktreeRef | null {
 export async function showMonitorTab(tab: MonitorTab): Promise<void> {
   const place = placeOf(tab);
   try {
-    if (tab.windowId === WINDOW_ID || place === null) {
+    if (tab.windowId === WINDOW_ID) {
       const result = await inOrder(() => goToTab(place, tab.id));
       if (result === "gone") showToast("That tab is no longer open.", "info");
+      return;
+    }
+    if (place === null) {
+      // Only a worktree's tabs can be shown from another window.
+      showToast(`${tab.title} is open in Home, in another Loxel window.`, "info");
       return;
     }
     const { failures } = await api.postTabsCommand(place, tab.windowId, {

@@ -1,4 +1,8 @@
-/** What `getBrowserPageUsage` answers (see `browser-page-lifecycle.ts`). */
+/**
+ * What main and the windows tell each other about browser pages: their cost
+ * (`browser-page-lifecycle.ts`) and their processes (`browser-page-processes.ts`).
+ */
+import { z } from "zod";
 
 /** One page's share of its renderer process. */
 export interface BrowserPageUsage {
@@ -17,4 +21,24 @@ export interface BrowserPagesUsage {
   /** The machine's physical memory, in KB. */
   totalMemoryKB: number;
   pages: BrowserPageUsage[];
+}
+
+/** Where a page's tab is, as its window tells main. */
+export const BrowserPagePlaceSchema = z.object({
+  /** Null for a tab in Home. */
+  worktreePath: z.string().nullable(),
+  windowId: z.string(),
+  /** The tab's id in that window's layout. */
+  panelId: z.string(),
+});
+export type BrowserPagePlace = z.infer<typeof BrowserPagePlaceSchema>;
+
+/** A loaded page of any window, and the processes it runs in. */
+export interface BrowserPageProcesses {
+  webContentsId: number;
+  worktreePath: string | null;
+  /** The page's own process first, then those of frames from other sites. Pages can share them. */
+  pids: number[];
+  /** Null for an incognito page. */
+  tab: { windowId: string; id: string; title: string } | null;
 }

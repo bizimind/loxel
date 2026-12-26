@@ -51,11 +51,14 @@ describe("GitExecClient", () => {
   test("says which process runs the command, and what CPU time it took", async () => {
     const { client } = trackedClient();
     const started: number[] = [];
-    const result = await client.exec({ args: shellArgs("echo $PPID"), env }, (pid) =>
-      started.push(pid),
-    );
+    const onExit = mock((_cpuSeconds: number | null) => {});
+    const result = await client.exec({ args: shellArgs("echo $PPID"), env }, (pid) => {
+      started.push(pid);
+      return onExit;
+    });
     expect(started).toEqual([Number(text(result.stdout))]);
-    expect(result.cpuSeconds).toBeGreaterThan(0);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(onExit.mock.calls[0]?.[0]).toBeGreaterThan(0);
   });
 
   test("passes env and stdin to the child", async () => {
@@ -77,7 +80,7 @@ describe("GitExecClient", () => {
 
   test("reports a git that cannot start as exit 1, without rejecting", async () => {
     const { client } = trackedClient();
-    const onStart = mock(() => {});
+    const onStart = mock(() => () => {});
     const result = await client.exec(
       { args: ["--version"], env: { PATH: "/nonexistent" } },
       onStart,

@@ -1,7 +1,7 @@
 import { gitExecClient } from "../git-exec-client";
 import { recordWorkerSpawn } from "../spawn-metrics";
 import { toolRuns } from "../tool-runs";
-import { gitCommandLabel, type GitExecResult, gitSubcommand } from "./git-exec";
+import { gitCommandLabel, gitSubcommand } from "./git-exec";
 
 export interface RunGitOptions {
   /** Passed as a leading `-C`, so a missing directory is git's exit 128 rather than a spawn error. */
@@ -57,25 +57,15 @@ export async function runGit(
   args: readonly string[],
   { cwd, env, stdin, nothrow = false, timeoutMs }: RunGitOptions = {},
 ): Promise<GitResult> {
-  let end: ((cpuSeconds: number) => void) | undefined;
-  let cpuSeconds = 0;
-  let executed: GitExecResult;
-  try {
-    executed = await gitExecClient.exec(
-      {
-        args: cwd === undefined ? args : ["-C", cwd, ...args],
-        env: env ?? inheritedGitEnv(),
-        stdin: typeof stdin === "string" ? Buffer.from(stdin) : stdin,
-        timeoutMs,
-      },
-      (pid) => {
-        end = toolRuns.start({ name: "git", command: gitSubcommand(args), dir: cwd, pid });
-      },
-    );
-    ({ cpuSeconds } = executed);
-  } finally {
-    end?.(cpuSeconds);
-  }
+  const executed = await gitExecClient.exec(
+    {
+      args: cwd === undefined ? args : ["-C", cwd, ...args],
+      env: env ?? inheritedGitEnv(),
+      stdin: typeof stdin === "string" ? Buffer.from(stdin) : stdin,
+      timeoutMs,
+    },
+    (pid) => toolRuns.start({ name: "git", command: gitSubcommand(args), dir: cwd, pid }),
+  );
   recordWorkerSpawn(gitCommandLabel(args), executed.spawnBlockMs, executed.wallMs);
 
   const result: GitResult = {

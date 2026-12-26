@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import type { ProcessIdentity, ProcessOwner, ResourceUsage } from "@/api/resource-usage-model";
+import type { ProcessIdentity, ProcessOwner } from "@/api/resource-usage-model";
 import type { ServerId } from "@/api/worktree-ref";
 import type { MonitorTab } from "@/lib/resource-tree";
+import type { MonitorUsage } from "@/queries/use-resource-usage";
 
 const TAB: MonitorTab = {
   worktreePath: "/w/task",
@@ -34,12 +35,14 @@ function proc(pid: number, parent: number | null, name: string, cpuPercent: numb
     command: name,
     owner,
     cpuPercent,
+    finishedCpuPercent: 0,
     memoryBytes: 1024 ** 2,
     disk: { read: 0, written: pid * 1024 ** 2 },
   };
 }
 
-const usage: ResourceUsage = {
+const usage: MonitorUsage = {
+  pages: [],
   machine: {
     cpuPercent: 40,
     cores: 10,
@@ -117,7 +120,6 @@ mock.module("@/api/client", () => ({
 
 const { ResourceMonitor } = await import("./ResourceMonitor");
 const { useUIStore } = await import("@/store/ui");
-const { DEFAULT_HIDDEN_GROUPS } = await import("@/lib/resource-tree");
 const { ConfirmDialogHost } = await import("@/components/ui/confirm-dialog-host");
 
 const onLeave = mock(() => {});
@@ -147,8 +149,7 @@ afterEach(() => {
   goToTab.mockClear();
   onLeave.mockClear();
   act(() => {
-    useUIStore.getState().setResourceMonitorHidden(DEFAULT_HIDDEN_GROUPS);
-    useUIStore.setState({ resourceMonitorShown: {} });
+    useUIStore.setState({ resourceMonitorGroups: {}, resourceMonitorShown: {} });
   });
 });
 
@@ -279,12 +280,24 @@ describe("ResourceMonitor", () => {
     expect(disk().title).toBe("Total 6 MB/s, own 1 MB/s\nRead 0 KB/s, written 6 MB/s");
     // One that is not measured yet, and one that cannot be read.
     const shell = usage.processes[0]!;
-    current = { ...usage, processes: [{ ...shell, cpuPercent: null, disk: null }] };
+    current = {
+      ...usage,
+      processes: [{ ...shell, cpuPercent: null, finishedCpuPercent: null, disk: null }],
+    };
     rerender(monitor());
     expect(disk().textContent).toBe("…");
     current = { ...usage, processes: [{ ...shell, disk: null }] };
     rerender(monitor());
     expect(disk().textContent).toBe("–");
+  });
+
+  test("counts finished commands in the total, and says so in the tooltip", () => {
+    const [shell, claude] = usage.processes;
+    current = { ...usage, processes: [shell!, { ...claude!, finishedCpuPercent: 40 }] };
+    rerender(monitor());
+    const cpu = within(rowOf("claude")).getAllByRole("cell")[1]!;
+    expect(cpu.textContent).toBe("0%42%");
+    expect(cpu.title).toBe("Total 42%, own 0%\n40% from commands that have ended");
   });
 
   test("shows Loxel's share of the whole computer", () => {
@@ -431,6 +444,34 @@ describe("ResourceMonitor", () => {
     await choose("bun", "Copy Command");
     expect(writeText).toHaveBeenCalledWith(command);
     writeText.mockRestore();
+  });
+
+  test("lists browser pages with their numbers, and links those that share a process", async () => {
+    const app = (pid: number, cpu: number) => ({
+      ...proc(pid, null, "Loxel Helper", cpu),
+      owner: { kind: "loxel" as const, part: "app" as const },
+    });
+    const page = (id: number, pids: number[]) => ({
+      webContentsId: id,
+      worktreePath: "/w/task",
+      pids,
+      tab: { windowId: "w", id: `browser-${id}`, title: `Page ${id}` },
+    });
+    current = {
+      ...usage,
+      processes: [...usage.processes, app(20, 30), app(21, 40)],
+      pages: [page(1, [20]), page(2, [21]), page(3, [21])],
+    };
+    rerender(monitor());
+    expect(cells(rowOf("Page 1"))).toEqual(["30%", "1 MB"]);
+    expect(cells(rowOf("Page 2"))).toEqual(["–", "–"]);
+    expect(rowOf("Page 2").textContent).toContain("Shared by 2 pages");
+    expect(cells(rowOf("Shared by 2 pages"))).toEqual(["40%", "1 MB"]);
+    fireEvent.contextMenu(rowOf("Page 1"));
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Go to Tab"]);
+    fireEvent.click(items[0]!);
+    await waitFor(() => expect(goToTab).toHaveBeenCalledTimes(1));
   });
 
   test("only freezes a terminal that only another window has open, and has no menu for a worktree", () => {

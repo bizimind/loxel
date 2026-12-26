@@ -13,6 +13,9 @@ import { cpuSecondsOf } from "./git-commands/git-exec";
 const SLOT_MS = 5000;
 const SLOTS = 12;
 
+/** CPU times of ended runs are kept for the next sample if the last one is not older than this. */
+const SAMPLED_MS = 15_000;
+
 interface Tool {
   name: string;
   /** For git its subcommand, such as `status`. */
@@ -24,23 +27,17 @@ interface Counts extends Tool {
   /** Runs started in each slot. The slot at `latest % SLOTS` is the newest. */
   runs: number[];
   latest: number;
-  /** CPU time of the runs that ended since the last sample and that no sample has seen. */
-  unseenCpuSeconds: number;
 }
 
-export interface RunningTool extends Tool {
+export interface ToolRun extends Tool {
   pid: number;
+  /** With that of the processes it waited for. Null while it runs, and if it is not known. */
+  cpuSeconds: number | null;
 }
 
-interface Run extends RunningTool {
-  /** Whether a sample listed its process, and so has shown its CPU use. */
-  isSeen: boolean;
-  /** Set when it ended while a sample was being taken. */
-  cpuSeconds?: number;
+interface TrackedRun extends ToolRun {
+  ended: Promise<void>;
 }
-
-/** The runs of one tool in one worktree. The CPU time is what no sample has shown yet. */
-export type ToolCounts = Omit<ToolUsage, "cpuPercent"> & { cpuSeconds: number };
 
 export interface ToolStart {
   name: string;
@@ -51,10 +48,11 @@ export interface ToolStart {
 }
 
 export class ToolRuns {
-  private readonly counts = new Map<string, Counts>();
-  private readonly running = new Map<number, Run>();
-  /** The runs that the sample being taken has asked for. */
-  private sampling: readonly Run[] = [];
+  private readonly countsByTool = new Map<string, Counts>();
+  private readonly running = new Map<number, TrackedRun>();
+  /** The runs that ended since the last sample. Empty while nothing samples. */
+  private ended: ToolRun[] = [];
+  private sampledAt = Number.NEGATIVE_INFINITY;
   private worktreeOf: (dir: string) => string | null = () => null;
   private pruned = 0;
 
@@ -65,10 +63,18 @@ export class ToolRuns {
     this.worktreeOf = worktreeOf;
   }
 
-  /** Count a run. Call the returned function with its CPU time when it has ended. */
-  start({ name, command, dir, pid }: ToolStart): (cpuSeconds: number) => void {
+  /**
+   * Count a run. Call the returned function when its process has ended, with its CPU time, or null
+   * if that is not known.
+   */
+  start({ name, command, dir, pid }: ToolStart): (cpuSeconds: number | null) => void {
     const worktreePath = dir === undefined ? null : this.worktreeOf(dir);
-    const run: Run = { name, command, worktreePath, pid, isSeen: false };
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const run: TrackedRun = {
+      ...{ name, command, worktreePath, pid },
+      cpuSeconds: null,
+      ended: promise,
+    };
     const counts = this.countsOf(run);
     const slot = counts.latest % SLOTS;
     counts.runs[slot] = (counts.runs[slot] ?? 0) + 1;
@@ -76,47 +82,54 @@ export class ToolRuns {
     return (cpuSeconds) => {
       // Another run can have its process number by now.
       if (this.running.get(pid) === run) this.running.delete(pid);
-      // The sample can have its process or not, so `sample` decides.
-      if (this.sampling.includes(run)) run.cpuSeconds = cpuSeconds;
-      else this.addUnseen(run, cpuSeconds);
+      run.cpuSeconds = cpuSeconds;
+      // Keeps the tool in `counts` if it ran for longer than they cover.
+      this.countsOf(run);
+      if (this.now() - this.sampledAt <= SAMPLED_MS) this.ended.push(run);
+      else this.ended = [];
+      resolve();
     };
   }
 
-  /** The runs whose processes a sample can find. The sample ends with a call of `sample`. */
-  runningTools(): readonly RunningTool[] {
-    this.sampling = [...this.running.values()];
-    return this.sampling;
+  runningTools(): ToolRun[] {
+    return [...this.running.values()];
   }
 
-  /**
-   * The runs of the last minute, and the CPU time since the last call. `sampled` has the processes
-   * whose own CPU use is shown from now on.
-   */
-  sample(sampled: { has: (pid: number) => boolean }): ToolCounts[] {
-    for (const run of new Set([...this.sampling, ...this.running.values()])) {
-      if (sampled.has(run.pid)) run.isSeen = true;
-      if (run.cpuSeconds !== undefined) this.addUnseen(run, run.cpuSeconds);
-    }
-    this.sampling = [];
+  /** The runs that ended since the last call. */
+  takeEnded(): ToolRun[] {
+    const { ended } = this;
+    this.ended = [];
+    this.sampledAt = this.now();
+    return ended;
+  }
+
+  /** Waits for the end of `runs`, whose processes are gone, and takes them like `takeEnded`. */
+  async takeOnceEnded(runs: readonly ToolRun[]): Promise<ToolRun[]> {
+    const taken = new Set(runs);
+    await Promise.all([...this.running.values()].filter((r) => taken.has(r)).map((r) => r.ended));
+    this.ended = this.ended.filter((run) => !taken.has(run));
+    return [...taken];
+  }
+
+  /** Whether a run has ended that is not in `known`. */
+  hasEndedSince(known: readonly ToolRun[]): boolean {
+    return this.ended.some((run) => !known.includes(run));
+  }
+
+  /** The runs of the last minute, for each tool and worktree. It can be none for one that ended. */
+  counts(): Omit<ToolUsage, "cpuPercent">[] {
     this.prune(this.slotNow());
-    const tools = new Map<string, ToolCounts>();
-    for (const counts of this.counts.values()) {
-      const { name, worktreePath, command, unseenCpuSeconds } = counts;
-      counts.unseenCpuSeconds = 0;
+    const tools = new Map<string, Omit<ToolUsage, "cpuPercent">>();
+    for (const { name, worktreePath, command, runs: slots } of this.countsByTool.values()) {
       const key = JSON.stringify([name, worktreePath]);
-      const tool = tools.get(key) ?? { name, worktreePath, runs: 0, commands: [], cpuSeconds: 0 };
+      const tool = tools.get(key) ?? { name, worktreePath, runs: 0, commands: [] };
       tools.set(key, tool);
-      const runs = counts.runs.reduce((sum, count) => sum + count, 0);
+      const runs = slots.reduce((sum, count) => sum + count, 0);
       tool.runs += runs;
-      tool.cpuSeconds += unseenCpuSeconds;
       if (command !== undefined && runs > 0) tool.commands.push({ name: command, runs });
     }
     for (const { commands } of tools.values()) commands.sort((a, b) => b.runs - a.runs);
     return [...tools.values()];
-  }
-
-  private addUnseen(run: Run, cpuSeconds: number): void {
-    if (!run.isSeen) this.countsOf(run).unseenCpuSeconds += cpuSeconds;
   }
 
   private slotNow(): number {
@@ -127,11 +140,11 @@ export class ToolRuns {
     const slot = this.slotNow();
     this.prune(slot);
     const key = JSON.stringify([name, command, worktreePath]);
-    let counts = this.counts.get(key);
+    let counts = this.countsByTool.get(key);
     if (!counts) {
       const runs = Array.from({ length: SLOTS }, () => 0);
-      counts = { name, command, worktreePath, runs, latest: slot, unseenCpuSeconds: 0 };
-      this.counts.set(key, counts);
+      counts = { name, command, worktreePath, runs, latest: slot };
+      this.countsByTool.set(key, counts);
     }
     counts.latest = slot;
     return counts;
@@ -142,9 +155,9 @@ export class ToolRuns {
     if (slot === this.pruned) return;
     const passed = Math.min(slot - this.pruned, SLOTS);
     this.pruned = slot;
-    for (const [key, counts] of this.counts) {
+    for (const [key, counts] of this.countsByTool) {
       if (slot - counts.latest >= SLOTS) {
-        this.counts.delete(key);
+        this.countsByTool.delete(key);
         continue;
       }
       for (let back = 0; back < passed; back++) counts.runs[(slot - back) % SLOTS] = 0;

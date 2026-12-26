@@ -22,8 +22,11 @@ export interface GitExecResult {
   spawnBlockMs: number;
   /** From before the spawn until the child exited and its output was read. */
   wallMs: number;
-  /** CPU time of git and the helpers it waited for. */
-  cpuSeconds: number;
+}
+
+export interface GitExecEvents {
+  onStart?: (pid: number) => void;
+  onExit?: (cpuSeconds: number | null) => void;
 }
 
 /** The subcommand, skipping git's global options, or undefined if there is none. */
@@ -42,19 +45,21 @@ export function gitCommandLabel(args: readonly string[]): string {
   return subcommand === undefined ? "git" : `git ${subcommand}`;
 }
 
-/** The CPU time of an ended process and of the processes it waited for. */
-export function cpuSecondsOf(proc: Pick<Bun.Subprocess, "resourceUsage">): number {
+/** The CPU time of an ended process and of the processes it waited for. Null if it is not known. */
+export function cpuSecondsOf(proc: Pick<Bun.Subprocess, "resourceUsage">): number | null {
+  const usage = proc.resourceUsage();
   // In microseconds.
-  return Number(proc.resourceUsage()?.cpuTime.total ?? 0) / 1e6;
+  return usage ? Number(usage.cpuTime.total) / 1e6 : null;
 }
 
 /**
  * A git that cannot be started reports exit code 1 with the reason on stderr, without rejecting.
- * `onStart` gets the process number of one that can.
+ * `onStart` gets the process number of one that can. `onExit` gets its CPU time as soon as it ends,
+ * which can be before its output does.
  */
 export async function execGit(
   { args, env, stdin, timeoutMs }: GitExecRequest,
-  onStart?: (pid: number) => void,
+  { onStart, onExit }: GitExecEvents = {},
 ): Promise<GitExecResult> {
   const start = performance.now();
   let proc;
@@ -76,11 +81,11 @@ export async function execGit(
       stderr: new TextEncoder().encode(`${err instanceof Error ? err.message : String(err)}\n`),
       spawnBlockMs: elapsed,
       wallMs: elapsed,
-      cpuSeconds: 0,
     };
   }
   const spawnBlockMs = performance.now() - start;
   onStart?.(proc.pid);
+  if (onExit) void proc.exited.then(() => onExit(cpuSecondsOf(proc)));
 
   const timeout = timeoutMs === undefined ? null : killGroupAfter(proc.pid, timeoutMs);
   const [stdout, stderr, exitCode] = await Promise.all([
@@ -89,8 +94,7 @@ export async function execGit(
     proc.exited,
   ]).finally(() => timeout?.cancel());
   const wallMs = performance.now() - start;
-  const cpuSeconds = cpuSecondsOf(proc);
-  if (!timeout?.fired) return { exitCode, stdout, stderr, spawnBlockMs, wallMs, cpuSeconds };
+  if (!timeout?.fired) return { exitCode, stdout, stderr, spawnBlockMs, wallMs };
 
   // Killed git's stderr would not say why it stopped. Its exit code stays git's own: a helper that
   // outlived a git that had already succeeded may be all the timeout stopped.
@@ -101,7 +105,7 @@ export async function execGit(
   const withNote = new Uint8Array(stderr.length + note.length);
   withNote.set(stderr);
   withNote.set(note, stderr.length);
-  return { exitCode, stdout, stderr: withNote, spawnBlockMs, wallMs, cpuSeconds };
+  return { exitCode, stdout, stderr: withNote, spawnBlockMs, wallMs };
 }
 
 /** How long a timed-out group gets to exit on SIGTERM before it is sent SIGKILL. */

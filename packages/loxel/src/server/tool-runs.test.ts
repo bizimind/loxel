@@ -4,7 +4,6 @@ import { NO_PROCESS } from "@/test/no-process";
 
 import { ToolRuns } from "./tool-runs";
 
-const NONE = new Set<number>();
 const WORKTREE = "/repo/task";
 
 function runsAt(start = 0) {
@@ -23,7 +22,7 @@ describe("ToolRuns", () => {
     git("status")(0);
     git("status", `${WORKTREE}/src`)(0);
     git("status", "/elsewhere")(0);
-    expect(runs.sample(NONE)).toEqual([
+    expect(runs.counts()).toEqual([
       {
         name: "git",
         worktreePath: WORKTREE,
@@ -32,15 +31,8 @@ describe("ToolRuns", () => {
           { name: "status", runs: 2 },
           { name: "log", runs: 1 },
         ],
-        cpuSeconds: 0,
       },
-      {
-        name: "git",
-        worktreePath: null,
-        runs: 1,
-        commands: [{ name: "status", runs: 1 }],
-        cpuSeconds: 0,
-      },
+      { name: "git", worktreePath: null, runs: 1, commands: [{ name: "status", runs: 1 }] },
     ]);
   });
 
@@ -49,41 +41,51 @@ describe("ToolRuns", () => {
     git("status")(0);
     clock.ms += 30_000;
     git("status")(0);
-    expect(runs.sample(NONE)).toMatchObject([{ runs: 2 }]);
+    expect(runs.counts()).toMatchObject([{ runs: 2 }]);
     clock.ms += 30_000;
-    expect(runs.sample(NONE)).toMatchObject([{ runs: 1 }]);
+    expect(runs.counts()).toMatchObject([{ runs: 1 }]);
     clock.ms += 30_000;
-    expect(runs.sample(NONE)).toEqual([]);
+    expect(runs.counts()).toEqual([]);
   });
 
-  test("reports CPU time once", () => {
-    const { runs, git } = runsAt();
-    git("status")(0.5);
-    git("log")(0.25);
-    expect(runs.sample(NONE)).toMatchObject([{ cpuSeconds: 0.75 }]);
-    expect(runs.sample(NONE)).toMatchObject([{ runs: 2, cpuSeconds: 0 }]);
-  });
-
-  test("leaves out the CPU time of a run whose process was sampled", () => {
-    const { runs, git } = runsAt();
+  test("still has a tool that ran for longer than a minute when it ends", () => {
+    const { clock, runs, git } = runsAt();
     const end = git("fetch");
-    expect(runs.runningTools()).toMatchObject([{ name: "git", worktreePath: WORKTREE }]);
-    runs.sample(new Set([NO_PROCESS]));
-    end(9);
-    expect(runs.runningTools()).toEqual([]);
-    expect(runs.sample(NONE)).toMatchObject([{ runs: 1, cpuSeconds: 0 }]);
+    clock.ms += 90_000;
+    expect(runs.counts()).toEqual([]);
+    end(5);
+    expect(runs.counts()).toMatchObject([{ name: "git", worktreePath: WORKTREE, runs: 0 }]);
   });
 
-  test.each([
-    { has: "has", sampled: new Set([NO_PROCESS]), cpuSeconds: 0 },
-    { has: "misses", sampled: NONE, cpuSeconds: 2 },
-  ])("a run that ends during a sample that $has it counts once", ({ sampled, cpuSeconds }) => {
+  test("hands over the runs that ended between two samples, once", () => {
+    const { clock, runs, git } = runsAt();
+    git("status")(1);
+    // Nothing was sampled yet, so nothing is kept.
+    expect(runs.takeEnded()).toEqual([]);
+    git("log")(0.5);
+    expect(runs.takeEnded()).toMatchObject([{ command: "log", cpuSeconds: 0.5 }]);
+    expect(runs.takeEnded()).toEqual([]);
+    // The monitor was closed.
+    clock.ms += 60_000;
+    git("log")(0.5);
+    expect(runs.takeEnded()).toEqual([]);
+  });
+
+  test("waits for the end of runs whose processes are gone, and hands them over once", async () => {
     const { runs, git } = runsAt();
-    const end = git("status");
-    runs.runningTools();
-    end(2);
-    expect(runs.sample(sampled)).toMatchObject([{ runs: 1, cpuSeconds }]);
-    expect(runs.sample(NONE)).toMatchObject([{ cpuSeconds: 0 }]);
+    runs.takeEnded();
+    const end = git("fetch");
+    const running = runs.runningTools();
+    expect(running).toMatchObject([{ name: "git", worktreePath: WORKTREE }]);
+    const taken = runs.takeOnceEnded(running);
+    end(9);
+    expect(await taken).toMatchObject([{ command: "fetch", cpuSeconds: 9 }]);
+    expect(runs.hasEndedSince(running)).toBe(false);
+    expect(runs.takeEnded()).toEqual([]);
+    expect(runs.runningTools()).toEqual([]);
+
+    git("status")(1);
+    expect(runs.hasEndedSince(running)).toBe(true);
   });
 
   test("a run that ends does not hide a later one with its process number", () => {
