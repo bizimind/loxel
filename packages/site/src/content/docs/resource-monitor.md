@@ -63,7 +63,7 @@ Some processes outlive the terminal they were started in, like a dev server left
 
 ## Git and other tools
 
-Loxel runs tools of its own for each worktree: Git for changes and history, a search tool, formatters when you save, and some linters. Each has one row in its worktree, like `git`, with how often it ran in the last minute. Point at the count of `git` to see which Git commands they were. This doesn't include what you or your agents run in a terminal, which is listed under that terminal.
+Loxel runs tools of its own for each worktree: Git for changes and history, a search tool, formatters when you save, and some linters. Each has one row in its worktree, like `git`, with how often it ran in the last minute. Worktrees with nothing else to list don't get a row for this: their runs are added up under **Loxel itself**. Point at the count of `git` to see which Git commands they were. This doesn't include what you or your agents run in a terminal, which is listed under that terminal.
 
 Most of these finish in a fraction of a second. Their **CPU** still counts, but **Memory** and **Disk** only show the ones running at that moment. Some formatters and linters aren't listed separately yet and are counted under **Loxel itself**.
 

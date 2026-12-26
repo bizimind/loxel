@@ -336,15 +336,17 @@ export function buildResourceTree(
     if (typeof path === "string") placed(places, path, node);
   }
 
-  const loxelTools: ResourceNode[] = [];
-  for (const { worktreePath, node } of hidden.has("tools") ? [] : toolNodes(usage)) {
-    if (worktreePath === null) loxelTools.push(node);
-    else placed(places, worktreePath, node);
-  }
-
   for (const tab of tabs) {
     if (tab.terminalId !== undefined || hidden.has(tab.group)) continue;
     placed(places, tab.worktreePath, tabNode(tab, servers));
+  }
+
+  // After everything else, because tools alone do not make a worktree worth a row.
+  const loxelTools: ResourceNode[] = [];
+  const listedPaths = new Set(places.keys());
+  for (const { worktreePath, node } of hidden.has("tools") ? [] : toolNodes(usage, listedPaths)) {
+    if (worktreePath === null) loxelTools.push(node);
+    else placed(places, worktreePath, node);
   }
 
   const shared = listed.filter(({ languageServer }) => languageServer?.worktreePath === null);
@@ -435,47 +437,80 @@ function languageServerNodes(
 /** What the runs of a tool used that ended between two samples. */
 const endedUsage = ({ cpuPercent }: ToolUsage): Usage => ({ ...NOTHING, cpu: cpuPercent });
 
-/** One row for each tool in each worktree. Like a group, it covers its processes. */
-function toolNodes({
-  processes,
-  tools,
-}: ResourceUsage): { worktreePath: string | null; node: ResourceNode }[] {
-  const keyOf = (name: string, worktreePath: string | null) => JSON.stringify([name, worktreePath]);
-  const running = Map.groupBy(processes, ({ owner }) =>
-    owner.kind === "tool" ? keyOf(owner.name, owner.worktreePath) : null,
-  );
-  const counted = new Map(tools.map((tool) => [keyOf(tool.name, tool.worktreePath), tool]));
-  // One that started more than a minute ago and still runs is only in `processes`.
-  const all = new Map<string, Pick<ToolUsage, "name" | "worktreePath">>(counted);
-  for (const { owner } of processes) {
-    if (owner.kind === "tool") all.set(keyOf(owner.name, owner.worktreePath), owner);
+/** What one row for a tool covers. */
+interface ToolRow {
+  name: string;
+  worktreePath: string | null;
+  usages: ToolUsage[];
+  processes: ProcessUsage[];
+  /** The worktrees without a row of their own that it stands for. */
+  others: Set<string>;
+}
+
+/**
+ * One row for each tool in each worktree of `listed`, and one for all other runs of the tool, with
+ * no worktree. Like a group, a row covers its processes.
+ */
+function toolNodes(
+  { processes, tools }: ResourceUsage,
+  listed: ReadonlySet<string | null>,
+): { worktreePath: string | null; node: ResourceNode }[] {
+  const rows = new Map<string, ToolRow>();
+  const rowOf = ({ name, worktreePath }: Pick<ToolUsage, "name" | "worktreePath">): ToolRow => {
+    const place = listed.has(worktreePath) ? worktreePath : null;
+    const key = JSON.stringify([name, place]);
+    const row = rows.get(key) ?? {
+      name,
+      worktreePath: place,
+      usages: [],
+      processes: [],
+      others: new Set(),
+    };
+    rows.set(key, row);
+    if (worktreePath !== null && place === null) row.others.add(worktreePath);
+    return row;
+  };
+  for (const tool of tools) rowOf(tool).usages.push(tool);
+  for (const process of processes) {
+    if (process.owner.kind === "tool") rowOf(process.owner).processes.push(process);
   }
-  return [...all].map(([key, { name, worktreePath }]) => {
-    const tool = counted.get(key);
-    const forest = new ProcessForest(running.get(key) ?? []);
+  return [...rows].map(([key, row]) => {
+    const forest = new ProcessForest(row.processes);
     const children = forest.tops.map((process) => processNode(process, forest.children(process)));
-    const ended = tool ? endedUsage(tool) : NOTHING;
+    const ended = sumUsage(row.usages.map(endedUsage));
     const node: ResourceNode = {
       id: `tool:${key}`,
       kind: "tool",
-      label: name,
-      ...(tool && tool.runs > 0 ? runCount(tool) : {}),
+      label: row.name,
+      ...toolTexts(row),
       own: add(ended, sumUsage(children.map(({ own }) => own ?? NOTHING))),
       total: add(ended, sumUsage(children.map(({ total }) => total))),
       children,
       size: sizeOf(children),
     };
-    return { worktreePath, node };
+    return { worktreePath: row.worktreePath, node };
   });
 }
 
-function runCount({ runs, commands }: ToolUsage): Pick<ResourceNode, "detail" | "hint"> {
-  return {
-    detail: `${runs} ${runs === 1 ? "run" : "runs"} in the last minute`,
-    ...(commands.length > 0
-      ? { hint: commands.map((command) => `${command.name}: ${command.runs}`).join("\n") }
-      : {}),
-  };
+const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+function toolTexts({ usages, others }: ToolRow): Pick<ResourceNode, "detail" | "hint"> {
+  const runs = usages.reduce((sum, tool) => sum + tool.runs, 0);
+  const byCommand = new Map<string, number>();
+  for (const command of usages.flatMap(({ commands }) => commands)) {
+    byCommand.set(command.name, (byCommand.get(command.name) ?? 0) + command.runs);
+  }
+  const worktrees = others.size > 0 ? counted(others.size, "worktree") : null;
+  const detail = [runs > 0 && `${counted(runs, "run")} in the last minute`, worktrees]
+    .filter(Boolean)
+    .join(" · ");
+  const hint = [
+    worktrees && `Includes ${worktrees} with nothing else listed`,
+    ...[...byCommand].toSorted(([, a], [, b]) => b - a).map(([name, count]) => `${name}: ${count}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return { ...(detail ? { detail } : {}), ...(hint ? { hint } : {}) };
 }
 
 function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {

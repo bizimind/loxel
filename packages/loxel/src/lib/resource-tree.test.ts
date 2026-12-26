@@ -200,6 +200,38 @@ describe("buildResourceTree", () => {
       expect(row!.detail).toBeUndefined();
     });
 
+    test("share a row under Loxel itself for worktrees with nothing else listed", () => {
+      const status = (count: number) => [{ name: "status", runs: count }];
+      const usage = usageOf(
+        [],
+        [
+          tool(),
+          tool({ worktreePath: "/repo/a", runs: 2, commands: status(2) }),
+          tool({ worktreePath: "/repo/b", runs: 1, commands: status(1) }),
+          tool({ worktreePath: null, runs: 1, commands: [{ name: "log", runs: 1 }] }),
+        ],
+      );
+      const tree = buildResourceTree(usage, options);
+      expect(() => find(tree, "worktree:/repo/a")).toThrow();
+      expect(find(tree, `worktree:${WORKTREE}`).total.cpu).toBe(5);
+      expect(find(tree, "loxel").children).toMatchObject([
+        {
+          label: "git",
+          detail: "4 runs in the last minute · 2 worktrees",
+          hint: "Includes 2 worktrees with nothing else listed\nstatus: 3\nlog: 1",
+          total: { cpu: 15 },
+        },
+      ]);
+
+      // The same once the user hides what else the worktree has.
+      const hidden = new Set<ResourceGroup>(["terminals"]);
+      const [loxel, ...others] = buildResourceTree(usage, { ...options, hidden });
+      expect(others).toEqual([]);
+      expect(loxel!.children).toMatchObject([
+        { detail: "7 runs in the last minute · 3 worktrees" },
+      ]);
+    });
+
     test("are under Loxel itself without a worktree, and hidden with their group", () => {
       const usage = usageOf([], [tool({ worktreePath: null, runs: 1 })]);
       const loxel = find(buildResourceTree(usage, options), "loxel");
