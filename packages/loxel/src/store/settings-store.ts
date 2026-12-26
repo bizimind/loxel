@@ -77,8 +77,25 @@ function withDefaults(value: unknown, defaults: unknown): unknown {
 }
 
 /**
+ * Drops panels that no longer exist from the zones' order. Dockview throws on an unknown panel, so
+ * one would keep the default layout from opening. Returns `layout` itself when all are known.
+ */
+function withKnownPanels(layout: Record<string, unknown>): Record<string, unknown> {
+  const order = layout.zonePanelOrder;
+  if (!isRecord(order)) return layout;
+  const isKnown = (id: unknown) => SIDEBAR_PANELS.some((panel) => panel.id === id);
+  const stale = Object.entries(order).filter(
+    (zone): zone is [string, unknown[]] => Array.isArray(zone[1]) && !zone[1].every(isKnown),
+  );
+  if (stale.length === 0) return layout;
+  const known = stale.map(([zone, panels]) => [zone, panels.filter(isKnown)] as const);
+  return { ...layout, zonePanelOrder: { ...order, ...Object.fromEntries(known) } };
+}
+
+/**
  * Makes a stored or synced settings slice safe to use. Nested fields it lacks get their defaults.
  * Values that something else relies on are checked:
+ * - The sidebar panels' order, which the default layout is built from.
  * - Theme colors, since they are written into a stylesheet.
  * - The browser's per-site decisions and mutes, since Electron main enforces them.
  * - Choices such as the theme or "When quitting Loxel". An unknown one becomes the default.
@@ -90,6 +107,7 @@ export function withValidSettings<T extends object>(slice: T): T {
   }
   if ("theme" in valid) valid.theme = parseThemePreference(valid.theme);
   if ("themes" in valid) valid.themes = parseThemeSettings(valid.themes);
+  if (isRecord(valid.layout)) valid.layout = withKnownPanels(valid.layout);
   if (isRecord(valid.terminal)) {
     valid.terminal = {
       ...valid.terminal,

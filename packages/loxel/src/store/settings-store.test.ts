@@ -10,6 +10,7 @@ import {
   DEFAULT_BACKGROUND_TABS,
   DEFAULT_EDITOR_SETTINGS,
   type EditorSettings,
+  getEffectiveLayoutConfig,
   type IndentationInputs,
   type ResolvedIndentation,
   resolveIndentation,
@@ -328,6 +329,31 @@ describe("loading a stored row", () => {
     expect(loaded.fonts).toEqual(DEFAULT_FONT_SETTINGS);
     expect(loaded.schemas).toEqual([]);
     expect(loaded.editor.overrides).toEqual([]);
+  });
+
+  test("a panel that no longer exists is dropped, and its zone opens with the next one", async () => {
+    await load({
+      layout: {
+        zoneDefaults: {
+          left: { size: 250, activePanel: "changes" },
+          bottom: { size: 200, activePanel: "terminal" },
+          right: { size: 300, activePanel: "forkTree" },
+        },
+        zonePanelOrder: {
+          left: ["changes"],
+          bottom: ["terminal"],
+          right: ["forkTree", "comments", "logs"],
+        },
+      },
+    });
+    expect(getEffectiveLayoutConfig()).toEqual({
+      zoneDefaults: {
+        left: { size: 250, activePanel: "changes" },
+        bottom: false,
+        right: { size: 300, activePanel: "comments" },
+      },
+      zonePanelOrder: { left: ["changes"], bottom: [], right: ["comments", "logs"] },
+    });
   });
 
   test("complete fields load as stored, whichever version saved the row", async () => {
