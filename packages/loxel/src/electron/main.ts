@@ -102,6 +102,7 @@ import { requestExternalApp } from "./browser-external-apps";
 import { installBrowserFavicons } from "./browser-favicons";
 import { requestFileAccess } from "./browser-file-access";
 import { installLocalNetworkAccess, localNetworkPermitted } from "./browser-local-network";
+import { handleWebviewLoxelLinks, installLoxelLinks } from "./browser-loxel-links";
 import {
   checkMediaPermission,
   installBrowserMedia,
@@ -110,6 +111,7 @@ import {
 } from "./browser-media";
 import { installBrowserNotifications, trackWebviewNotifications } from "./browser-notifications";
 import { installBrowserPageLifecycle } from "./browser-page-lifecycle";
+import { installBrowserPageProcesses } from "./browser-page-processes";
 import { BROWSER_PARTITION, isIncognitoSession } from "./browser-partition";
 import { installBrowserPermissions } from "./browser-permissions";
 import { installSiteAccess, trackWebviewSiteAccess } from "./browser-site-access";
@@ -772,6 +774,8 @@ app.on("web-contents-created", (_, contents) => {
   trackWebviewFocus(contents);
   trackWebviewExclusiveAccess(contents);
 
+  handleWebviewLoxelLinks(contents);
+
   if (contents.getType() === "webview") {
     // New tabs and windows a browser panel's page opens become browser tabs next to it, and its
     // popups child windows. Each webview gets its own webContents, so mainWindow's handler
@@ -864,11 +868,13 @@ if (process.platform === "darwin") {
 installWebviewKeystrokeForwarding();
 installWebviewCopyImage();
 installBrowserPageLifecycle();
+installBrowserPageProcesses();
 installJavaScriptDialogs();
 installNativeTheme();
 installBrowserNotifications();
 installBrowserMedia();
 installSiteAccess();
+installLoxelLinks();
 installBrowserControl();
 installPointerLockReports();
 

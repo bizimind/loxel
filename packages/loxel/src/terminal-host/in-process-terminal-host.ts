@@ -2,6 +2,8 @@
  * A {@link TerminalHost} that runs its sessions in the calling process. Events are delivered
  * synchronously, from the PTY's callbacks or the call that caused them. See docs/TERMINAL_HOST.md.
  */
+import { listProcesses, resumeTrees } from "@/lib/process-tree";
+
 import { foregroundPrograms } from "./foreground-process";
 import type {
   ForegroundProcesses,
@@ -158,9 +160,22 @@ export class InProcessTerminalHost implements TerminalHost {
       return;
     }
     const hosted = this.sessions.get(id);
-    if (!hosted) return;
-    this.sessions.delete(id);
-    hosted.session.destroy();
+    if (hosted) this.endRunning([hosted]);
+  }
+
+  private endRunning(ending: readonly HostedSession[]): void {
+    if (ending.length === 0) return;
+    const processes = listProcesses();
+    for (const { session } of ending) {
+      this.sessions.delete(session.id);
+      session.destroy();
+    }
+    // The programs of a frozen terminal act on the hangup only once they run again.
+    // Their shells are this process's children. Another process can have an ended one's number.
+    const shells = ending
+      .map(({ session }) => session.pid)
+      .filter((pid) => processes.get(pid)?.parent === process.pid);
+    resumeTrees(shells, [], processes);
   }
 
   setMeta(id: string, meta: TerminalSessionMeta): void {
@@ -221,7 +236,8 @@ export class InProcessTerminalHost implements TerminalHost {
 
   /** End every session and forget every ended one. */
   destroyAll(): void {
-    for (const id of [...this.sessions.keys(), ...this.ended.keys()]) this.destroy(id);
+    this.endRunning([...this.sessions.values()]);
+    for (const id of [...this.ended.keys()]) this.destroy(id);
   }
 
   /**

@@ -6,6 +6,7 @@ import type { DockviewPanelApi } from "dockview-react";
 import * as api from "@/api/client";
 import { localRef, localServerId } from "@/api/local-server";
 import { type WorktreeRef, toServerId, worktreeRef } from "@/api/worktree-ref";
+import type { WsMessage } from "@/api/ws-protocol";
 import { LayoutServerContext, PanelWorktreeProvider } from "@/components/dockview/panel-context";
 import { dispatchLoxelEvent } from "@/lib/loxel-events";
 
@@ -36,11 +37,11 @@ afterEach(() => {
   mock.restore();
 });
 
-function renderPanel() {
+function renderPanel(filePath = FILE) {
   const view = render(
     <LayoutServerContext.Provider value={localServerId()}>
       <PanelWorktreeProvider worktreePath={WT}>
-        <MediaViewerPanel filePath={FILE} panelApi={panelApi} />
+        <MediaViewerPanel filePath={filePath} panelApi={panelApi} />
       </PanelWorktreeProvider>
     </LayoutServerContext.Provider>,
   );
@@ -78,5 +79,51 @@ describe("MediaViewerPanel after a resync", () => {
     await resync(localRef(WT));
     expect(src()).not.toBe(before);
     expect(src()).toContain("&v=2");
+  });
+});
+
+describe("MediaViewerPanel on a file from outside the worktree", () => {
+  const OUTSIDE = "/elsewhere/clip.mp4";
+  let sent: unknown[] = [];
+  let handlers: Array<(message: WsMessage) => void> = [];
+
+  beforeEach(() => {
+    sent = [];
+    handlers = [];
+    spyOn(api, "sendTo").mockImplementation((_server, message) => {
+      sent.push(message);
+    });
+    spyOn(api.wsClient, "subscribe").mockImplementation((handler) => {
+      handlers.push((message) => handler(message, localServerId()));
+      return () => {};
+    });
+  });
+
+  const deliver = (message: WsMessage) => {
+    for (const handler of handlers) handler(message);
+  };
+  const registration = { type: "register_external_files", worktreePath: WT, filePaths: [OUTSIDE] };
+
+  test("adds it to Others again after a resync, or when Others changes", async () => {
+    renderPanel(OUTSIDE);
+    expect(sent).toEqual([]);
+
+    await resync(localRef(WT));
+    expect(sent).toEqual([registration]);
+
+    deliver({ type: "external_files_changed", wtPath: WT, data: { entries: [] } });
+    expect(sent).toEqual([registration, registration]);
+
+    // Another worktree's resync or Others say nothing about this one's.
+    await resync(localRef("/repo/.worktrees/other"));
+    deliver({ type: "external_files_changed", wtPath: "/repo", data: { entries: [] } });
+    expect(sent).toHaveLength(2);
+  });
+
+  test("sends nothing for a file in the worktree", async () => {
+    renderPanel();
+    await resync(localRef(WT));
+    deliver({ type: "external_files_changed", wtPath: WT, data: { entries: [] } });
+    expect(sent).toEqual([]);
   });
 });

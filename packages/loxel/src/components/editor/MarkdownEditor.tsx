@@ -43,7 +43,7 @@ import {
   useDiskSyncedContent,
   useFormatOnSave,
 } from "@/hooks/use-disk-synced-content";
-import { isActivatedPanel, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { frontendLog } from "@/lib/frontend-logger";
 import { mergeFrontmatter, splitFrontmatter } from "@/lib/frontmatter";
 import { dispatchLoxelEvent } from "@/lib/loxel-events";
@@ -532,7 +532,7 @@ export function MarkdownEditor({
                 if (!cancelled) scrollCursorNearTop(view);
               });
             }
-            if (isActivatedPanel(panelApi)) view.focus();
+            if (mayTakeFocus(panelApi)) view.focus();
           } else {
             const savedPos = editorSelectionCache.get(effectCacheKey);
             if (savedPos !== undefined) {
@@ -545,7 +545,7 @@ export function MarkdownEditor({
               const end = doc.content.size;
               const placeCaret = view.state.tr.setSelection(Selection.near(doc.resolve(end)));
               view.dispatch(keepSourcesClosed(placeCaret));
-              if (isActivatedPanel(panelApi)) view.focus();
+              if (mayTakeFocus(panelApi)) view.focus();
             }
           }
 
@@ -719,7 +719,7 @@ export function MarkdownEditor({
         const pos = Math.min(targetPos, doc.content.size);
         view.dispatch(view.state.tr.setSelection(Selection.near(doc.resolve(pos))));
         scrollCursorNearTop(view);
-        if (isActivatedPanel(panelApi)) view.focus();
+        if (mayTakeFocus(panelApi)) view.focus();
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps

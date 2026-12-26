@@ -60,7 +60,7 @@ describe("WorktreeRef", () => {
   });
 
   test("refuses the authorities model URIs use for something other than a server", () => {
-    for (const id of ["head", "compare"]) {
+    for (const id of ["head", "compare", "open"]) {
       expect(() => toServerId(id)).toThrow("Not a server id");
     }
   });

@@ -13,6 +13,7 @@ import { getFocusedBrowserPanel } from "@/lib/browser-panel-targets";
 import { toggleActiveGroupMaximized } from "@/lib/center-maximize";
 import { runEditorCodeAction } from "@/lib/editor-code-actions";
 import { getFocusedFindTarget } from "@/lib/find-targets";
+import { releasePanelFocus } from "@/lib/focus-hold";
 import {
   moveFocus,
   toggleFocusedArea,
@@ -44,6 +45,7 @@ import {
 } from "@/store/panel-config";
 import { usePanelNotificationStore } from "@/store/panel-notifications";
 import { projectOf, projectRef, useProjectStore } from "@/store/projects";
+import { useResourceMonitorStore } from "@/store/resource-monitor";
 import { useSearchStore } from "@/store/search";
 import { useSettingsStore } from "@/store/settings-store";
 import { useSymbolSearchStore } from "@/store/symbol-search";
@@ -130,6 +132,8 @@ function getActiveProjectWorktrees() {
  */
 export function useActionHandler(): (actionId: ActionId) => void {
   return useCallback((actionId: ActionId) => {
+    releasePanelFocus();
+
     // Check for panel creation actions derived from CENTER_PANELS registry
     const createEvent = getCreateEventForAction(actionId);
     if (createEvent) {
@@ -462,6 +466,9 @@ export function useActionHandler(): (actionId: ActionId) => void {
       // -- App --
       case "app.settings":
         useSettingsStore.getState().openSettings();
+        break;
+      case "app.resourceMonitor":
+        useResourceMonitorStore.getState().open();
         break;
       case "app.quitKeepingTerminals":
         window.electronAPI?.quitKeepingTerminals();

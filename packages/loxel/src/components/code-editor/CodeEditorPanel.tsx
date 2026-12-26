@@ -23,7 +23,7 @@ import {
 import { codeFontOptions, useCodeFontOptions } from "@/hooks/useCodeFontOptions";
 import { useFirstLoadGate } from "@/hooks/useFirstLoadGate";
 import { inlayHintsOption, useInlayHintsOption } from "@/hooks/useInlayHintsOption";
-import { isActivatedPanel, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { CODE_EDITOR_OPTIONS } from "@/lib/code-editor-options";
 import { computeLineEdits } from "@/lib/compute-line-edits";
 import { detectIndentation } from "@/lib/detect-indentation";
@@ -202,7 +202,7 @@ export function CodeEditorPanel({
     return requestAnimationFrame(() => {
       editor.revealLineInCenter(ln);
       editor.setPosition({ lineNumber: ln, column: col });
-      editor.focus();
+      if (mayTakeFocus(panelApi)) editor.focus();
       mountedRef.current = true;
       // A one-time jump: left in the params it would repeat when the layout is next restored, and
       // the same jump asked for again would change no prop and do nothing.
@@ -375,7 +375,7 @@ export function CodeEditorPanel({
     editorRef.current = editor;
     if (waitedForContent.current) {
       // `usePanelActivationFocus` found no editor when the panel opened.
-      if (isActivatedPanel(panelApi)) editor.focus();
+      if (mayTakeFocus(panelApi)) editor.focus();
       // The content arrived with the model, so the disk-content effect below finds nothing to do.
       if (diskContent !== null) setDetectedIndentation(detectIndentation(diskContent));
     }
@@ -641,7 +641,7 @@ export function CodeEditorPanel({
     if (!editor || !line) return;
     editor.revealLineInCenter(line);
     editor.setPosition({ lineNumber: line, column: column ?? 1 });
-    editor.focus();
+    if (mayTakeFocus(panelApi)) editor.focus();
     panelApi.updateParameters({ line: undefined, column: undefined });
   }, [line, column, panelApi]);
 

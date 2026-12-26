@@ -12,6 +12,9 @@
  *
  * A script that downloads its server pins the file in `download` and `sha256` (see
  * pinned-download.ts) and reads it with `manifestFile`.
+ *
+ * A Go server's `goModules` raises modules it links above what its release requires, for a fix the
+ * release has not picked up yet (see go-toolchain.ts). Drop an entry once a release requires it.
  */
 
 import { readdirSync } from "node:fs";
@@ -44,6 +47,8 @@ const ManifestSchema = z.union([
     // A pinned download (pinned-download.ts), which readPinnedDownload checks.
     download: z.string().optional(),
     sha256: z.record(z.string(), z.string()).optional(),
+    // Versions by module path, without the leading `v`.
+    goModules: z.record(z.string(), z.string().regex(/^\d+\.\d+\.\d+(-[\w.-]+)?$/)).optional(),
   }),
   BaseSchema.extend({ npm: z.array(z.string()).nonempty() }),
 ]);
@@ -99,6 +104,12 @@ export async function manifestVersion(name: string): Promise<string> {
   const manifest = await readManifest(name);
   if (!("version" in manifest)) throw new Error(`${name}.json has no version`);
   return manifest.version;
+}
+
+/** The modules a Go server's build raises above what its release requires, from its manifest. */
+export async function manifestGoModules(name: string): Promise<Record<string, string>> {
+  const manifest = await readManifest(name);
+  return ("version" in manifest && manifest.goModules) || {};
 }
 
 /** The URL and pinned SHA256 of the file the manifest's script downloads for `target`. */

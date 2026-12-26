@@ -191,6 +191,13 @@ describe("links to other apps", () => {
     expect(popup.requests()).toEqual([]);
   });
 
+  test("links into Loxel never go out to the OS, even for an allowed site", async () => {
+    sendSites(channels, { externalApps: { [SITE]: { loxel: "allow" } } });
+    const page = panel();
+    page.click();
+    expect(await openLink(page.guest, "loxel://open/worktree/x")).toBe(false);
+  });
+
   test("a window that shows no prompts refuses", async () => {
     const page = panel({ listening: false });
     page.click();

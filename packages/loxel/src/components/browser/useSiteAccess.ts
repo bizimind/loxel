@@ -1,6 +1,6 @@
 /**
- * Routes browser panel pages' requests to open a link in another app, to reach the local network,
- * or to read or write a file, which the Electron main process sends to the window (see
+ * Routes browser panel pages' requests to open a link in another app or into Loxel, to reach the
+ * local network, or to read or write a file, which the Electron main process sends to the window (see
  * `src/electron/browser-site-access.ts`), to the panel whose `<webview>` the page is in, for its
  * permission bar. Also keeps main's copy of the per-site decisions in step with settings.
  */
@@ -10,10 +10,12 @@ import {
   type SiteAccessRequest,
   type SiteAccessSites,
   type SitePermissionAnswer,
+  isAskedEachTime,
   permissionWithdrawnSchema,
   siteAccessRequestSchema,
 } from "@/electron/site-permission-protocol";
 import { frontendLog } from "@/lib/frontend-logger";
+import { LOXEL_SCHEME } from "@/loxel-link";
 import { type SettingsState, useSettingsStore } from "@/store/settings-store";
 
 import { createWebviewRouter, syncSettingToMain, useWebviewRequests } from "./webview-messages";
@@ -74,7 +76,7 @@ function listen(): void {
 /**
  * The site access requests of the webview with this guest webContents id (null until it is
  * ready). `request` is the oldest open one, for the panel's prompt, and `answer` replies to it:
- * Allow and Block are saved for the site (file access is never saved), except in an incognito tab
+ * Allow and Block are saved for the site (unless it is asked each time), except in an incognito tab
  * (`incognito`), where main keeps them for the incognito session.
  */
 export function useSiteAccess(
@@ -97,7 +99,9 @@ export function useSiteAccess(
       if (!incognito && (reply === "allow" || reply === "block")) {
         const { access } = request;
         const store = useSettingsStore.getState();
-        if (access.kind === "external-app") {
+        if (access.kind === "loxel-link" && !isAskedEachTime(access)) {
+          store.setExternalAppSite(access.origin, LOXEL_SCHEME, reply);
+        } else if (access.kind === "external-app") {
           store.setExternalAppSite(access.origin, access.scheme, reply);
         } else if (access.kind === "local-network") {
           store.setLocalNetworkSite(access.origin, reply);

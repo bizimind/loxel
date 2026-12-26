@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getPathInfo, wsClientOf } from "@/api/client";
+import { getPathInfo, sendTo, wsClientOf } from "@/api/client";
 import { connectionOf, hasConnection } from "@/api/server-connection";
 import { sameWorktreeRef } from "@/api/worktree-ref";
 import type { WsMessage } from "@/api/ws-protocol";
@@ -204,6 +204,34 @@ export function MediaViewerPanel({ filePath, panelApi }: MediaViewerPanelProps) 
       }
     });
   }, [fileServer, filePath]);
+
+  // --- Keep a file from outside the worktree in its Others while it is shown ---
+  // The server forgets it on a restart, and when the Others folder holding it is removed, and then
+  // serves its bytes no more (a video's later range requests included). Editors send their files
+  // again from editor state, which the viewer has none of, so it sends its own.
+  const outsidePath =
+    worktree && filePath.startsWith("/") && !filePath.startsWith(`${worktree.path}/`)
+      ? filePath
+      : null;
+  useEffect(() => {
+    if (!worktree || outsidePath === null || !hasConnection(worktree.server)) return;
+    const register = () =>
+      sendTo(worktree.server, {
+        type: "register_external_files",
+        worktreePath: worktree.path,
+        filePaths: [outsidePath],
+      });
+    const offResync = onLoxelEvent("loxel-worktree-files-resynced", ({ wt }) => {
+      if (sameWorktreeRef(wt, worktree)) register();
+    });
+    const offOthers = wsClientOf(worktree.server).subscribe((msg: WsMessage) => {
+      if (msg.type === "external_files_changed" && msg.wtPath === worktree.path) register();
+    });
+    return () => {
+      offResync();
+      offOthers();
+    };
+  }, [outsidePath, worktree]);
 
   // --- Reload after a resync, if the file changed while no push could reach this window ---
   // Every switch back to the worktree resyncs it too, so the file's size and modification time,
