@@ -56,6 +56,13 @@ describe("GET /api/log", () => {
   });
 });
 
+describe("GET /api/diff", () => {
+  test("refuses a request that names no worktree, commit or range", async () => {
+    const [status] = await get(`/api/diff?${query({})}`);
+    expect(status).toBe(400);
+  });
+});
+
 describe("GET /api/file-lines", () => {
   test("without a ref, reads the lines from the worktree on disk", async () => {
     await writeFile(repo.path, "notes.txt", "one\nTWO\nthree\n");

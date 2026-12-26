@@ -7,7 +7,7 @@ import type { CommitInfo } from "@/api/git-models";
 import { createWorktreeStore } from "./worktree-store";
 
 export type DiffSource = {
-  type: "staged" | "unstaged" | "commit" | "range" | "uncommitted";
+  type: "commit" | "range" | "uncommitted";
   commit?: string;
   range?: string;
   worktree?: string;

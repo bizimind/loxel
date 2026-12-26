@@ -516,13 +516,11 @@ async function handleStatus(req: Request, ctx: RouteContext): Promise<Response> 
 // GET /api/diff
 async function handleDiff(req: Request, ctx: RouteContext): Promise<Response> {
   const url = new URL(req.url);
-  const staged = url.searchParams.get("staged") === "true";
   const commit = url.searchParams.get("commit");
   const range = url.searchParams.get("range");
   const worktree = url.searchParams.get("worktree");
   const base = url.searchParams.get("base") ?? undefined;
 
-  // For worktree/commit/range diffs we need the project cwd
   const resolved = resolveProjectFromReq(req, ctx);
   if (resolved instanceof Response) return resolved;
 
@@ -534,16 +532,8 @@ async function handleDiff(req: Request, ctx: RouteContext): Promise<Response> {
     diff = await git.getCommitDiff(resolved.cwd, commit);
   } else if (range) {
     diff = await git.getRangeDiff(resolved.cwd, range);
-  } else if (staged) {
-    // Staged diff needs worktree path
-    const wtResolved = resolveWorktreeFromReq(req, ctx);
-    if (wtResolved instanceof Response) return wtResolved;
-    diff = await git.getStagedDiff(wtResolved.wtPath);
   } else {
-    // Unstaged diff needs worktree path
-    const wtResolved = resolveWorktreeFromReq(req, ctx);
-    if (wtResolved instanceof Response) return wtResolved;
-    diff = await git.getUnstagedDiff(wtResolved.wtPath);
+    return error("Missing worktree, commit or range parameter");
   }
 
   return json(diff);
@@ -1002,26 +992,6 @@ async function handleDiagnostics(req: Request, ctx: RouteContext): Promise<Respo
 // Worktree-scoped POST routes (extract worktreePath from body)
 // ---------------------------------------------------------------------------
 
-// POST /api/stage
-async function handleStage(req: Request, ctx: RouteContext): Promise<Response> {
-  const body = await parseBody(req);
-  const resolved = resolveProjectFromBody(body, ctx);
-  if (resolved instanceof Response) return resolved;
-  const files = requireStringArray(body, "files");
-  await git.stageFiles(resolved.wtPath, files);
-  return json({ success: true });
-}
-
-// POST /api/unstage
-async function handleUnstage(req: Request, ctx: RouteContext): Promise<Response> {
-  const body = await parseBody(req);
-  const resolved = resolveProjectFromBody(body, ctx);
-  if (resolved instanceof Response) return resolved;
-  const files = requireStringArray(body, "files");
-  await git.unstageFiles(resolved.wtPath, files);
-  return json({ success: true });
-}
-
 // POST /api/commit
 async function handleCommit(req: Request, ctx: RouteContext): Promise<Response> {
   const body = await parseBody(req);
@@ -1135,26 +1105,6 @@ async function handleRevertToHead(req: Request, ctx: RouteContext): Promise<Resp
   const files = requireStringArray(body, "files");
   await git.validateWorktreePath(resolved.wtPath, resolved.cwd);
   await git.revertToHead(resolved.wtPath, files);
-  return json({ success: true });
-}
-
-// POST /api/stage-hunk
-async function handleStageHunk(req: Request, ctx: RouteContext): Promise<Response> {
-  const body = await parseBody(req);
-  const resolved = resolveProjectFromBody(body, ctx);
-  if (resolved instanceof Response) return resolved;
-  const patch = requireString(body, "patch");
-  await git.stageHunk(resolved.wtPath, patch);
-  return json({ success: true });
-}
-
-// POST /api/unstage-hunk
-async function handleUnstageHunk(req: Request, ctx: RouteContext): Promise<Response> {
-  const body = await parseBody(req);
-  const resolved = resolveProjectFromBody(body, ctx);
-  if (resolved instanceof Response) return resolved;
-  const patch = requireString(body, "patch");
-  await git.unstageHunk(resolved.wtPath, patch);
   return json({ success: true });
 }
 
@@ -4203,8 +4153,6 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/projects/clone": handleCloneProject,
     "/api/projects/init": handleInitProject,
     "/api/projects/convert": handleConvertProject,
-    "/api/stage": handleStage,
-    "/api/unstage": handleUnstage,
     "/api/commit": handleCommit,
     "/api/checkout": handleCheckout,
     "/api/reset": handleReset,
@@ -4215,8 +4163,6 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/branch/rename": handleBranchRename,
     "/api/discard": handleDiscard,
     "/api/revert-to-head": handleRevertToHead,
-    "/api/stage-hunk": handleStageHunk,
-    "/api/unstage-hunk": handleUnstageHunk,
     "/api/file-write": handleFileWrite,
     "/api/worktree/plan-add": handlePlanAddWorktree,
     "/api/worktree/plan-base": handlePlanWorktreeBase,
