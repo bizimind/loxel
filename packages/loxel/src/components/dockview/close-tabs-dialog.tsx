@@ -2,9 +2,11 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { useEditorStateStore } from "@/store/editor-state";
 
 export type CloseTabsAnswer = "close" | "save" | "discard" | "cancel";
 
@@ -12,8 +14,8 @@ export interface CloseTabsQuestion {
   /** The worktree's folder name. */
   worktree: string;
   /** What closing the tab means, in place of saying that a command asked for it. */
-  message?: string;
-  tabs: Array<{ title: string; isTerminal: boolean; isUnsaved: boolean }>;
+  message?: (isUnsaved: boolean) => string;
+  tabs: Array<{ title: string; isTerminal: boolean; isUnsaved: () => boolean }>;
 }
 
 interface PendingQuestion extends CloseTabsQuestion {
@@ -58,7 +60,9 @@ function CloseTabsDialog({ question }: { question: PendingQuestion }) {
 
   const [only] = tabs;
   const title = only && tabs.length === 1 ? `Close "${only.title}"?` : `Close ${tabs.length} tabs?`;
-  const isUnsaved = tabs.some((tab) => tab.isUnsaved);
+  // Kept current: a tab shown for the question only reports its edits once its editor is ready.
+  const unsaved = useEditorStateStore(useShallow(() => tabs.map((tab) => tab.isUnsaved())));
+  const isUnsaved = unsaved.includes(true);
   // Cancel comes first, so it has the focus: a key pressed as the dialog opens closes nothing.
   return (
     <DialogShell open={open} onCancel={() => answer("cancel")} className="w-96">
@@ -66,7 +70,7 @@ function CloseTabsDialog({ question }: { question: PendingQuestion }) {
         <h3 className="text-foreground text-sm font-medium break-words">{title}</h3>
         <div className="text-muted-foreground mt-1 space-y-2 text-xs leading-relaxed">
           <p>
-            {message ??
+            {message?.(isUnsaved) ??
               `A command asked to close ${tabs.length === 1 ? "this tab" : "these tabs"} in ${worktree}.`}
           </p>
           {!message && (tabs.length > 1 || isUnsaved) && (
@@ -74,7 +78,7 @@ function CloseTabsDialog({ question }: { question: PendingQuestion }) {
               {tabs.map((tab, index) => (
                 <li key={index}>
                   {tab.title}
-                  {tab.isUnsaved && " (unsaved changes)"}
+                  {unsaved[index] && " (unsaved changes)"}
                 </li>
               ))}
             </ul>

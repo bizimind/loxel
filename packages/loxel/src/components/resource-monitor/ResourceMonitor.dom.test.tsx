@@ -600,7 +600,7 @@ describe("ResourceMonitor", () => {
       { ...place, id: "browser-1", title: "Docs", group: "browserPages", url: "https://d.test/" },
     ];
     rerender(monitor());
-    expect(rowOf("Idle").textContent).toContain("Not started");
+    expect(rowOf("Idle").textContent).toContain("Not running");
     expect(cells(rowOf("Idle"))).toEqual(["–", "–"]);
     expect(rowOf("Docs").textContent).toContain("Frozen");
     expect(cells(rowOf("Docs"))).toEqual(["–", "–"]);

@@ -77,7 +77,7 @@ export const WorktreeTabsSchema = z.object({
 export type WorktreeTabs = z.infer<typeof WorktreeTabsSchema>;
 
 /** A tab as its window answers: the server adds a terminal's and notifications' status. */
-const WindowTabSchema = WorktreeTabSchema.omit({ running: true, unread: true }).extend({
+export const WindowTabSchema = WorktreeTabSchema.omit({ running: true, unread: true }).extend({
   terminalId: z.string().optional(),
 });
 export type WindowTab = z.infer<typeof WindowTabSchema>;

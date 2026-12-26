@@ -316,7 +316,7 @@ export async function showAndAskToClose(
   if (result !== "shown") return result;
   const tab = (await windowTabs(worktree)).tabs.find((open) => open.id === id);
   if (!tab) return "gone";
-  const agreed = await closeOnceAgreed(worktree, [tab], message(hasUnsavedEdits(worktree, tab)));
+  const agreed = await closeOnceAgreed(worktree, [tab], message);
   // The user stays on the tab, so it has the keyboard.
   if (!agreed) focusActiveCenterPanel();
   return "shown";
@@ -326,7 +326,7 @@ export async function showAndAskToClose(
 async function closeOnceAgreed(
   worktree: WorktreeRef | null,
   tabs: WindowTab[],
-  message?: string,
+  message?: (isUnsaved: boolean) => string,
 ): Promise<boolean> {
   const answer = await askToCloseTabs({
     worktree: worktree ? pathName(worktree.path) : "Home",
@@ -334,7 +334,7 @@ async function closeOnceAgreed(
     tabs: tabs.map((tab) => ({
       title: tab.title,
       isTerminal: tab.type === "terminal",
-      isUnsaved: hasUnsavedEdits(worktree, tab),
+      isUnsaved: () => hasUnsavedEdits(worktree, tab),
     })),
   });
   if (answer === "cancel") return false;

@@ -507,6 +507,15 @@ test("what Loxel runs for a worktree is in one row, and marked as internal like 
   });
 });
 
+test("lists a loaded page whose process is not known, which is not frozen", () => {
+  const tab = { windowId: "w", id: "browser-1", title: "Docs", url: "https://d.test/" };
+  const page = { webContentsId: 1, worktreePath: WORKTREE, pids: [0], isFrozen: false, tab };
+  const listed: MonitorTab = { ...tab, worktreePath: WORKTREE, group: "browserPages" };
+  const row = find(build([], [listed], [], [page]), `tab:w:${WORKTREE}:browser-1`);
+  expect(row).toMatchObject({ label: "Docs", isPending: false });
+  expect(find(build([], [listed], []), row.id).isPending).toBe(true);
+});
+
 test("a row's target is its tab, else what it is in, and a project has none", () => {
   const tree = build([proc(1, null, "zsh"), proc(2, 1, "claude")], [terminalTab]);
   const tab = { kind: "tab", tab: terminalTab };

@@ -168,7 +168,7 @@ export interface ResourceNode {
   isShown?: boolean;
   /** Whether the user froze the terminal, or Loxel the browser page. */
   isFrozen?: boolean;
-  /** A terminal or browser page that only starts once the user opens its tab. */
+  /** A terminal without a shell, or a browser page that loads once the user opens its tab. */
   isPending?: boolean;
   languageServer?: { name: string; worktreePath: string | null };
   lastActiveAt?: number | null;
@@ -394,13 +394,15 @@ export function buildResourceTree(
     placed(places, terminal.worktreePath, terminalNode(terminal, processes, tabOfTerminal));
   }
 
+  const browser = browserPageNodes(usage.processes, pages);
   const running = new Set(usage.terminals.map(({ id }) => id));
   const started = new Set([
     ...tabs.flatMap((tab) =>
       tab.terminalId !== undefined && running.has(tab.terminalId) ? [tabId(tab)] : [],
     ),
-    ...pages.flatMap((page) => pageTab(page) ?? []).map(tabId),
+    ...browser.placed.flatMap(({ node }) => (node.tab ? [tabId(node.tab)] : [])),
   ]);
+  const loaded = new Set(pages.flatMap((page) => pageTab(page) ?? []).map(tabId));
 
   const servers = languageServerNodes(usage.processes, names, tabs);
   const listed = hidden.has("languageServers") ? [] : servers;
@@ -413,10 +415,13 @@ export function buildResourceTree(
     if (hidden.has(tab.group)) continue;
     const kind = PENDING_KINDS[tab.group];
     if (!kind) placed(places, tab.worktreePath, tabNode(tab, servers));
-    else if (!started.has(tabId(tab))) placed(places, tab.worktreePath, pendingNode(tab, kind));
+    else if (!started.has(tabId(tab))) {
+      // A loaded page without a process crashed, or started after the sample.
+      const isPending = !loaded.has(tabId(tab));
+      placed(places, tab.worktreePath, pendingNode(tab, kind, isPending));
+    }
   }
 
-  const browser = browserPageNodes(usage.processes, pages);
   const showsPages = !hidden.has("browserPages");
   for (const { worktreePath, node } of showsPages ? browser.placed : []) {
     placed(places, worktreePath, node);
@@ -644,8 +649,8 @@ const PENDING_KINDS: Partial<Record<ResourceGroup, ResourceNodeKind>> = {
   browserPages: "browserPage",
 };
 
-/** The row of a terminal or page that has not started: its worktree was not shown yet. */
-function pendingNode(tab: MonitorTab, kind: ResourceNodeKind): ResourceNode {
+/** The row of a terminal or page that is not running, mostly since its worktree was not shown yet. */
+function pendingNode(tab: MonitorTab, kind: ResourceNodeKind, isPending: boolean): ResourceNode {
   return {
     id: tabId(tab),
     kind,
@@ -654,7 +659,7 @@ function pendingNode(tab: MonitorTab, kind: ResourceNodeKind): ResourceNode {
     total: NOTHING,
     children: [],
     size: 0,
-    isPending: true,
+    isPending,
     tab,
   };
 }

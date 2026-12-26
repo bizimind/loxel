@@ -5,14 +5,13 @@ import { useMemo } from "react";
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
 import type { ResourceUsageAnswer } from "@/api/resource-usage-model";
-import type { WindowTab } from "@/api/tabs-model";
-import { worktreeRef } from "@/api/worktree-ref";
+import type { ListedTab } from "@/api/window-tabs-model";
 import type { BrowserPageProcesses } from "@/electron/browser-page-protocol";
 import { frontendLog } from "@/lib/frontend-logger";
 import { resolveLanguage } from "@/lib/resolve-language";
 import type { MonitorTab, ResourceGroup } from "@/lib/resource-tree";
 import { WINDOW_ID } from "@/lib/window-id";
-import { windowTabsWithFavicons } from "@/lib/window-tabs";
+import { allWindowTabs } from "@/lib/window-tabs";
 import { useSettingsStore } from "@/store/settings-store";
 
 import { queryKeys } from "./query-keys";
@@ -28,8 +27,6 @@ const REFRESH_MS = 2500;
 /** Rates such as CPU use need two samples, so the second one is taken sooner. */
 const FIRST_REFRESH_MS = 1000;
 const TABS_REFRESH_MS = 20_000;
-/** The start of a terminal panel's id. See `terminalPanelId`. */
-const TERMINAL_PANEL_PREFIX = "terminal-";
 
 /** Every window's browser pages. There are none in a normal browser. */
 async function browserPages(): Promise<BrowserPageProcesses[]> {
@@ -67,93 +64,44 @@ const TAB_GROUPS: Record<string, ResourceGroup> = {
   browser: "browserPages",
 };
 
-interface Place {
-  worktreePath: string | null;
-  windowId: string;
-}
-
-const placeKey = ({ worktreePath, windowId }: Place) => JSON.stringify([worktreePath, windowId]);
-
 /**
- * Where to look for tabs: Home and every worktree, in every window. A tab is only set up once its
- * worktree is shown, so what is running does not tell where there are tabs.
+ * Lists the tabs of `windows` in Home and in every worktree. A tab is only set up once its worktree
+ * is shown, so what is running does not tell where there are tabs.
  */
-function placesOf(usage: ResourceUsageAnswer, worktrees: readonly string[]): Place[] {
-  const paths = new Set([
-    ...worktrees,
-    // Folders outside the known worktrees.
-    ...usage.terminals.flatMap(({ worktreePath }) => worktreePath ?? []),
-  ]);
-  const others = usage.windows.filter((id) => id !== WINDOW_ID);
-  return [
-    // Another window cannot be asked for its Home tabs.
-    { worktreePath: null, windowId: WINDOW_ID },
-    ...[WINDOW_ID, ...others].flatMap((windowId) =>
-      [...paths].map((worktreePath) => ({ worktreePath, windowId })),
-    ),
-  ];
-}
-
-type ListedTab = Pick<WindowTab, "id" | "title" | "type" | "filePath" | "terminalId" | "url"> & {
-  faviconUrl?: string;
-};
-
-/** The tabs at a place. Another window answers if that one is closed. */
-async function tabsAt({ worktreePath, windowId }: Place) {
-  if (windowId === WINDOW_ID) {
-    const ref = worktreePath === null ? null : worktreeRef(localServerId(), worktreePath);
-    const tabs: ListedTab[] = await windowTabsWithFavicons(ref);
-    return { windowId, tabs };
-  }
-  const { tabs, ...answer } = await api.getWorktreeTabs(
-    worktreeRef(localServerId(), worktreePath ?? ""),
-    windowId,
-  );
-  return {
-    windowId: answer.windowId,
-    tabs: tabs.map((tab): ListedTab => {
-      const isTerminal = tab.type === "terminal" && tab.id.startsWith(TERMINAL_PANEL_PREFIX);
-      return isTerminal ? { ...tab, terminalId: tab.id.slice(TERMINAL_PANEL_PREFIX.length) } : tab;
-    }),
-  };
-}
-
-async function listTabs(places: readonly Place[]): Promise<MonitorTab[]> {
+async function listTabs(
+  windows: readonly string[],
+  worktrees: readonly string[],
+): Promise<MonitorTab[]> {
+  const server = localServerId();
   const { fileAssociations } = useSettingsStore.getState();
-  const found = new Map<string, MonitorTab>();
+  const toMonitorTab = (tab: ListedTab, windowId: string): MonitorTab => {
+    const { id, title, type, worktreePath, filePath, terminalId, url, faviconUrl } = tab;
+    const language =
+      type === "code-editor" && filePath ? resolveLanguage(filePath, fileAssociations) : null;
+    return {
+      ...{ worktreePath, windowId, id, title, group: TAB_GROUPS[type] ?? "editors" },
+      ...(terminalId === undefined ? {} : { terminalId }),
+      ...(language === null ? {} : { language }),
+      ...(url === undefined ? {} : { url }),
+      ...(faviconUrl === undefined ? {} : { faviconUrl }),
+    };
+  };
   const answers = await Promise.all(
-    places.map(async (place) => {
+    windows.map(async (windowId) => {
       try {
-        return { place, ...(await tabsAt(place)) };
+        const tabs = await (windowId === WINDOW_ID
+          ? allWindowTabs(server, worktrees)
+          : api.listWindowTabs(server, windowId, worktrees));
+        return tabs.map((tab) => toMonitorTab(tab, windowId));
       } catch (err) {
-        // The rows are still shown, without tab names.
-        log.debug("Could not list a worktree's tabs", { error: err });
-        return { place, windowId: place.windowId, tabs: [] };
+        // What runs is still listed, without the names of its tabs.
+        log.debug("Could not list a window's tabs", { error: err });
+        return [];
       }
     }),
   );
-  for (const { place, windowId, tabs } of answers) {
-    for (const { id, title, type, filePath, terminalId, url, faviconUrl } of tabs) {
-      // A normal browser has no browser panels.
-      if (type === "browser" && !window.electronAPI) continue;
-      const key = JSON.stringify([place.worktreePath, windowId, id]);
-      if (found.has(key)) continue;
-      const language =
-        type === "code-editor" && filePath ? resolveLanguage(filePath, fileAssociations) : null;
-      found.set(key, {
-        worktreePath: place.worktreePath,
-        windowId,
-        id,
-        title,
-        group: TAB_GROUPS[type] ?? "editors",
-        ...(terminalId === undefined ? {} : { terminalId }),
-        ...(language === null ? {} : { language }),
-        ...(url === undefined ? {} : { url }),
-        ...(faviconUrl === undefined ? {} : { faviconUrl }),
-      });
-    }
-  }
-  return [...found.values()];
+  // A normal browser has no browser panels.
+  return answers.flat().filter(({ group }) => group !== "browserPages" || window.electronAPI);
 }
 
 /** The tabs of Home and of every worktree, set up or not. `worktrees` are the known ones' paths. */
@@ -161,15 +109,31 @@ export function useMonitorTabs(
   usage: ResourceUsageAnswer | undefined,
   worktrees: readonly string[],
 ): MonitorTab[] {
-  const places = useMemo(() => (usage ? placesOf(usage, worktrees) : []), [usage, worktrees]);
+  const paths = useMemo(
+    () =>
+      new Set([
+        ...worktrees,
+        // Folders outside the known worktrees.
+        ...(usage?.terminals ?? []).flatMap(({ worktreePath }) => worktreePath ?? []),
+        ...(usage?.processes ?? []).flatMap(({ owner }) =>
+          owner.kind === "languageServer" ? (owner.worktreePath ?? []) : [],
+        ),
+      ])
+        .values()
+        .toArray()
+        .toSorted(),
+    [usage, worktrees],
+  );
+  const windows = [...new Set([WINDOW_ID, ...(usage?.windows ?? [])])].toSorted();
   const terminals = usage?.terminals.map(({ id }) => id) ?? [];
   const { data } = useQuery({
     queryKey: queryKeys.resourceTabs(localServerId(), [
-      ...places.map(placeKey).toSorted(),
+      ...windows,
+      ...paths,
       ...terminals.toSorted(),
     ]),
-    queryFn: () => listTabs(places),
-    enabled: places.length > 0,
+    queryFn: () => listTabs(windows, paths),
+    enabled: usage !== undefined,
     placeholderData: (previous) => previous,
     gcTime: 0,
     // Picks up renamed tabs, and windows that did not answer.

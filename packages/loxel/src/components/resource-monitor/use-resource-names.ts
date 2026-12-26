@@ -16,12 +16,13 @@ export function useResourceNames(): ResourceNames {
     () =>
       projects
         .filter(({ server }) => server === localServerId())
-        .flatMap(
-          (project) =>
-            byProject[formatWorktreeRef(projectRef(project))]?.worktrees ?? project.worktrees,
-        )
-        .filter(({ pending }) => pending === undefined)
-        .map(({ path }) => path),
+        .flatMap((project) => {
+          const listed =
+            byProject[formatWorktreeRef(projectRef(project))]?.worktrees ?? project.worktrees;
+          const paths = listed.filter(({ pending }) => !pending).map(({ path }) => path);
+          // The lists leave out the root checkout of a regular repo, which has tabs too.
+          return project.isBare || paths.includes(project.path) ? paths : [project.path, ...paths];
+        }),
     [projects, byProject],
   );
   return useMemo(

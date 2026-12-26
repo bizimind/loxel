@@ -18,15 +18,15 @@ A tab that uses a language server is linked to its row, never charged for it: th
 
 - A page has a process of its own, and one for each other site it embeds, listed below it.
 - Pages can share a process, mostly that of a site they all embed. How much each of them uses is not known, so it is not split: the process gets a row of its own, linked to its pages as a language server is to its tabs. If the pages are in different worktrees, the row is under **Shared browser processes**.
-- Main sends no title, address, favicon or tab for an incognito page. Its row says "Incognito", and its menu only offers to copy.
+- Main sends no title, address, favicon or tab for an incognito page. Its row says "Incognito", and reveals only its worktree.
 - Only loaded pages have processes. The tabs of the others come from the [saved layouts](#tabs-that-have-not-started). Service workers, DevTools and windows that a page opened stay with the app, unless they run in a page's process.
 - In a normal browser there is no main process to ask, and so there are no pages.
 
 ### Tabs that have not started
 
-A terminal or page starts when its worktree is first shown, so what is running does not tell which tabs there are. `useMonitorTabs` in [use-resource-usage.ts](../src/queries/use-resource-usage.ts) therefore reads the tabs of Home and of every worktree, in every open window. This window's come from its saved layouts (`windowTabsWithFavicons` in [window-tabs.ts](../src/lib/window-tabs.ts)), and other windows are asked for theirs. They cannot be asked for their Home tabs.
+A terminal or page starts when its worktree is first shown, so what is running does not tell which tabs there are. `useMonitorTabs` in [use-resource-usage.ts](../src/queries/use-resource-usage.ts) therefore reads the tabs of Home and of every worktree, in every open window. Each window reads its own from its layouts (`allWindowTabs` in [window-tabs.ts](../src/lib/window-tabs.ts)). Another window is asked once for all of them (`POST /api/resource-usage/tabs`, which sends it an `all_tabs_request`): asking `GET /api/tabs` for each worktree would run Git commands for every one of them.
 
-A tab without a running terminal or loaded page gets a row without numbers (`pendingNode`). Such a page is shown as frozen, like one that Loxel froze in the background (`isFrozen`), since both continue when the user opens them. A terminal says "Not started" instead, because a frozen terminal is one the user can resume. Worktrees without any tabs are listed too, as a group of their own that can be hidden (`emptyWorktrees`).
+A tab without a running terminal or loaded page gets a row without numbers (`pendingNode`). Such a page is shown as frozen, like one that Loxel froze in the background (`isFrozen`), since both continue when the user opens them. A loaded page whose process is not known, since it crashed or just started, has no such mark. A terminal says "Not running" instead: a frozen terminal is one the user can resume, and the shell of one without a process may also have exited. Worktrees without any tabs are listed too, as a group of their own that can be hidden (`emptyWorktrees`).
 
 **Detached processes** were started in a terminal and are no longer below its shell. They are known two ways: the monitor remembers the terminal it saw each process in, and a process it never saw there is looked up by the `LOXEL_*` variables in its environment. Both are limits by design:
 
@@ -96,7 +96,7 @@ The window builds the table's rows in [resource-history-tree.ts](../src/lib/reso
 ## Stopping things
 
 - **Close** on a process posts to `/api/resource-usage/end`. The server takes only processes the last sample listed as a terminal's or detached, never Loxel's own nor one Loxel runs below, each named by its number and start time, since an ended process's number can be reused. `endProcessTrees` in [kill-process-tree.ts](../src/server/kill-process-tree.ts) sends SIGTERM to the tree (and SIGCONT, without which a stopped process would not act on it), keeps looking for processes started meanwhile, and sends SIGKILL to what is left after 3 seconds. It gives up on a process that does not go even then, such as another user's.
-- **Close** on a tab closes the monitor, shows the tab and asks there (`showAndAskToClose` in [tabs-command.ts](../src/lib/tabs-command.ts)), since the user can only decide about a tab they see. Only a shown tab is known to have unsaved edits, which the question then offers to save. Closing a terminal's tab ends its shell. A terminal without a tab is ended from the monitor, and a tab open in another window is closed there.
+- **Close** on a tab closes the monitor, shows the tab and asks there (`showAndAskToClose` in [tabs-command.ts](../src/lib/tabs-command.ts)), since the user can only decide about a tab they see. Only a shown tab is known to have unsaved edits, and only once its editor is ready, so the question keeps up with that and offers to save them. Closing a terminal's tab ends its shell. A terminal without a tab is ended from the monitor, and a tab open in another window is closed there.
 - **Restart Language Server** has its client reconnect to a fresh one (`restartSessions`).
 
 ## Freezing a terminal

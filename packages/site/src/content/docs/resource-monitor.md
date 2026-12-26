@@ -69,7 +69,7 @@ You can turn the history off in **Settings > General**, or from the **…** menu
 
 ## Browser pages
 
-Each browser tab is listed under its worktree, in every window and also for worktrees you aren't looking at. **Frozen** means that the page isn't running: Loxel paused it in the background, or hasn't loaded it yet. It continues or loads when you open its tab. A terminal that hasn't been opened yet says **Not started**. A page that embeds other sites, like a video or a payment form, can be opened to see what those use.
+Each browser tab is listed under its worktree, in every window and also for worktrees you aren't looking at. **Frozen** means that the page isn't running: Loxel paused it in the background, or hasn't loaded it yet. It continues or loads when you open its tab. A terminal says **Not running** if you haven't opened it yet or its shell has exited. A page that embeds other sites, like a video or a payment form, can be opened to see what those use.
 
 Pages sometimes share a process, for example when they embed the same site. Its use can't be told apart by page, so it has a row of its own, such as **Shared by 2 pages**, and **Linked to** shows which pages they are. A page with nothing of its own shows a dash. When the pages are in different worktrees, you find the row under **Shared browser processes**.
 

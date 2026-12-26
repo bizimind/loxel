@@ -16,7 +16,7 @@ import { openFromInbox, openRequest } from "@/lib/open-path";
 import { handleFileMoved } from "@/lib/panel-creators";
 import { consumeSavedContent } from "@/lib/save-editor-content";
 import { runTabsCommand } from "@/lib/tabs-command";
-import { windowTabs } from "@/lib/window-tabs";
+import { allWindowTabs, windowTabs } from "@/lib/window-tabs";
 import { queryClient } from "@/query-client";
 import { useAgentTerminalsStore } from "@/store/agent-terminals";
 import { type EditorKey, useEditorStateStore } from "@/store/editor-state";
@@ -383,6 +383,17 @@ function bridgeConnection({ server: connectionServer, ws }: ServerConnection): (
             return null;
           })
           .then((tabs) => ws.send({ type: "tabs_answer", requestId: message.requestId, tabs }));
+        break;
+
+      case "all_tabs_request":
+        void allWindowTabs(server, message.worktrees)
+          .catch((err: unknown) => {
+            serverLog.error("Could not list the window's tabs", {
+              error: err instanceof Error ? err : undefined,
+            });
+            return null;
+          })
+          .then((tabs) => ws.send({ type: "all_tabs_answer", requestId: message.requestId, tabs }));
         break;
 
       case "tabs_command_request":

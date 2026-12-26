@@ -913,11 +913,8 @@ function UsageCell({ node, column, full, isOwnFirst, isDimmed }: UsageCellProps)
 function State({ node }: { node: ResourceNode }) {
   const { kind, isFrozen, isPending, lastActiveAt } = node;
   if (isPending && kind === "terminal") {
-    return (
-      <span className="text-muted-foreground shrink-0" title="Starts when you open it">
-        Not started
-      </span>
-    );
+    // Either its worktree was not opened yet, or its shell has exited.
+    return <span className="text-muted-foreground shrink-0">Not running</span>;
   }
   if (isPending || isFrozen) {
     const reason = isPending ? "Loads when you open it" : "Continues when you open it";

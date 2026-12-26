@@ -74,8 +74,8 @@ import {
   type TabsCommandResult,
   TabsCommandResultSchema,
 } from "./tabs-command-model";
-import { type WorktreeTabs, WorktreeTabsSchema } from "./tabs-model";
 import { BIN_MSG_OUTPUT, encodeInputFrame, parseOutputFrame } from "./terminal-stream";
+import { type ListedTab, ListedTabsSchema } from "./window-tabs-model";
 import {
   type ServerId,
   type WorktreeRef,
@@ -1640,13 +1640,21 @@ export async function restartLanguageServer(
   });
 }
 
-/** The tabs a window has open in a worktree. Another window answers if `windowId` is closed. */
-export async function getWorktreeTabs(wt: WorktreeRef, windowId: string): Promise<WorktreeTabs> {
-  const query = new URLSearchParams({ worktree: wt.path, windowId });
-  return WorktreeTabsSchema.parse(await on(wt).fetchJson<unknown>(`/tabs?${query.toString()}`));
+/** The tabs of another window in Home and in `worktrees`. */
+export async function listWindowTabs(
+  server: ServerId,
+  windowId: string,
+  worktrees: readonly string[],
+): Promise<ListedTab[]> {
+  return ListedTabsSchema.parse(
+    await connectionOf(server).fetchJson<unknown>("/resource-usage/tabs", {
+      method: "POST",
+      body: JSON.stringify({ windowId, worktrees }),
+    }),
+  );
 }
 
-/** Change the tabs {@link getWorktreeTabs} lists. */
+/** Change the tabs a window has open in a worktree. Another window does it if that one is closed. */
 export async function postTabsCommand(
   wt: WorktreeRef,
   windowId: string,

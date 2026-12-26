@@ -81,6 +81,7 @@ const CONFIRM_LABELS: Record<Exclude<StopKind, "closeTab">, string> = {
 };
 
 function endedShell({ size }: ResourceNode): string {
+  if (size === 0) return "Nothing was running in it.";
   return size > 1
     ? `Its shell ends, with ${others(size - 1)} running in it.`
     : "Its shell ends. Nothing else is running in it.";
@@ -94,7 +95,7 @@ export async function closeNodeTab(node: ResourceNode): Promise<void> {
     const result = await showAndAskToClose(placeOf(tab), tab.id, (isUnsaved) => {
       if (kind === "terminal") return endedShell(node);
       if (kind === "browserPage") return "Anything you have not saved on the page is lost.";
-      return isUnsaved ? "It has unsaved changes." : "It has no unsaved changes.";
+      return isUnsaved ? "It has unsaved changes." : "You can reopen it later.";
     });
     if (result === "gone") showToast("That tab is no longer open.", "info");
   } catch (err) {

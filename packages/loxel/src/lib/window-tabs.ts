@@ -6,7 +6,8 @@
 import { Orientation, type SerializedDockview } from "dockview-react";
 
 import type { LayoutNode, WindowTab, WindowTabs } from "@/api/tabs-model";
-import type { WorktreeRef } from "@/api/worktree-ref";
+import type { ListedTab } from "@/api/window-tabs-model";
+import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import { detachedGroups, gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
 import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
 import { isOuterSwapping, savedLayout } from "@/components/dockview/PersistedLayout";
@@ -113,18 +114,38 @@ export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTa
   };
 }
 
+/** How many layouts are read at once, so that other requests of the window are not held up. */
+const LAYOUTS_AT_ONCE = 4;
+
 /**
- * The same tabs with the favicons of browser pages, which `windowTabs` leaves out: scripts read its
- * answer, and a favicon can be a long `data:` URL.
+ * This window's tabs in Home and in `worktrees`, for the Resource Monitor. They have their favicons,
+ * which `windowTabs` leaves out: scripts read its answer, and a favicon can be a long `data:` URL.
  */
-export async function windowTabsWithFavicons(
-  worktree: WorktreeRef | null,
-): Promise<(WindowTab & { faviconUrl?: string })[]> {
+export async function allWindowTabs(
+  server: ServerId,
+  worktrees: readonly string[],
+): Promise<ListedTab[]> {
+  const waiting: (string | null)[] = [null, ...worktrees];
+  const found: ListedTab[] = [];
+  const readNext = async (): Promise<void> => {
+    for (let path = waiting.shift(); path !== undefined; path = waiting.shift()) {
+      found.push(...(await listedTabs(server, path)));
+    }
+  };
+  await Promise.all(Array.from({ length: LAYOUTS_AT_ONCE }, readNext));
+  return found;
+}
+
+async function listedTabs(server: ServerId, worktreePath: string | null): Promise<ListedTab[]> {
+  const worktree = worktreePath === null ? null : worktreeRef(server, worktreePath);
   const { layout } = await windowLayout(worktree);
   if (!layout) return [];
-  return layoutTabs(layout).map((tab) => {
-    const params = layout.panels[tab.id]?.params;
+  return layoutTabs(layout).map(({ id, title, type, filePath, terminalId, url }) => {
+    const params = layout.panels[id]?.params;
     const faviconUrl = isRecord(params) ? params.faviconUrl : undefined;
-    return typeof faviconUrl === "string" ? { ...tab, faviconUrl } : tab;
+    return {
+      ...{ worktreePath, id, title, type, filePath, terminalId, url },
+      ...(typeof faviconUrl === "string" ? { faviconUrl } : {}),
+    };
   });
 }
