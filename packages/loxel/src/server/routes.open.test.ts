@@ -49,7 +49,6 @@ describe("POST /api/open terminals and placement", () => {
     policy = "run";
     agentState = { asks: [], alwaysWorktrees: [] };
     ctx = {
-      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: (windowId, msg) => {

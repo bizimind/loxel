@@ -62,7 +62,6 @@ describe("worktree routes on a regular (non-bare) repo", () => {
     } as ProjectState;
 
     ctx = {
-      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: (message) => {
         toAll.push(message);

@@ -183,7 +183,6 @@ export interface ActiveWindow {
 }
 
 export interface RouteContext {
-  broadcastToSubscribers: (wtPath: string, msg: WsMessage) => void;
   broadcastToProject: (projectPath: string, msg: WsMessage) => void;
   broadcastAll: (msg: WsMessage) => void;
   /**
@@ -460,8 +459,7 @@ function parseLogParams(url: URL) {
   const limit = parseInt(url.searchParams.get("limit") ?? "100", 10);
   const all = url.searchParams.get("all") === "true";
   const branches = parseBranchesParam(url.searchParams.get("branches"));
-  const since = url.searchParams.get("since") ?? undefined;
-  return { limit, all, branches, since };
+  return { limit, all, branches };
 }
 
 const INVALID_BRANCHES = "branches must be a JSON array of strings";
@@ -470,26 +468,15 @@ const INVALID_BRANCHES = "branches must be a JSON array of strings";
 // Project-scoped routes (derive project from ?project= or ?wt= params)
 // ---------------------------------------------------------------------------
 
-// GET /api/log
-async function handleLog(req: Request, ctx: RouteContext): Promise<Response> {
-  const resolved = resolveProjectFromReq(req, ctx);
-  if (resolved instanceof Response) return resolved;
-  const url = new URL(req.url);
-  const { limit, all, branches, since } = parseLogParams(url);
-  if (!branches) return error(INVALID_BRANCHES);
-  const commits = await git.getLog(resolved.cwd, { limit, all, branches, since });
-  return json(commits);
-}
-
 // GET /api/graph — composite endpoint returning commits + refs in one response
 async function handleGraph(req: Request, ctx: RouteContext): Promise<Response> {
   const resolved = resolveProjectFromReq(req, ctx);
   if (resolved instanceof Response) return resolved;
   const url = new URL(req.url);
-  const { limit, all, branches, since } = parseLogParams(url);
+  const { limit, all, branches } = parseLogParams(url);
   if (!branches) return error(INVALID_BRANCHES);
   const [commits, refs] = await Promise.all([
-    git.getLog(resolved.cwd, { limit, all, branches, since }),
+    git.getLog(resolved.cwd, { limit, all, branches }),
     git.getRefs(resolved.cwd),
   ]);
   return json({ commits, refs });
@@ -575,14 +562,6 @@ async function handleRecentBranches(req: Request, ctx: RouteContext): Promise<Re
   }
   const branches = await git.getRecentBranchNames(resolved.cwd, days);
   return json(branches);
-}
-
-// GET /api/refs
-async function handleRefs(req: Request, ctx: RouteContext): Promise<Response> {
-  const resolved = resolveProjectFromReq(req, ctx);
-  if (resolved instanceof Response) return resolved;
-  const refs = await git.getRefs(resolved.cwd);
-  return json(refs);
 }
 
 // GET /api/file-lines - Get specific lines from a file at a ref
@@ -1803,24 +1782,6 @@ function handleExternalFiles(req: Request, ctx: RouteContext): Response {
   return json(listOthers(resources));
 }
 
-// GET /api/detached-file-content?wt=&name=
-async function handleDetachedFileContent(req: Request, ctx: RouteContext): Promise<Response> {
-  const url = new URL(req.url);
-  const wt = url.searchParams.get("wt");
-  if (!wt) return error("Missing wt parameter", 400);
-  const drafts = draftsFor(ctx, wt);
-  if (!drafts) return error("Worktree not active", 503);
-  const name = url.searchParams.get("name");
-  if (!name) return error("Missing name parameter", 400);
-  if (name.includes("/") || name.includes("..")) return error("Invalid file name", 400);
-  try {
-    const content = await drafts.readFileContent(name);
-    return json({ content });
-  } catch {
-    return error("File not found", 404);
-  }
-}
-
 // POST /api/detached-file-create
 async function handleDetachedFileCreate(req: Request, ctx: RouteContext): Promise<Response> {
   const body = await parseBody(req);
@@ -1837,6 +1798,13 @@ async function handleDetachedFileCreate(req: Request, ctx: RouteContext): Promis
   return json({ name, path: join(drafts.dir, name) });
 }
 
+/** The name of the draft at the body's absolute `path`, or null when it names none. */
+function draftNameOf(body: Record<string, unknown>): string | null {
+  if (typeof body.path !== "string" || !body.path.startsWith("/")) return null;
+  const name = basename(body.path);
+  return name === "" || name.includes("..") ? null : name;
+}
+
 // POST /api/detached-file-move
 async function handleDetachedFileMove(req: Request, ctx: RouteContext): Promise<Response> {
   const body = await parseBody(req);
@@ -1845,14 +1813,11 @@ async function handleDetachedFileMove(req: Request, ctx: RouteContext): Promise<
   if (wt === HOME_KEY) return error("Home's drafts belong to no project", 400);
   const resources = ctx.getWorktreeResources(wt);
   if (!resources) return error("Worktree not active", 503);
-  const rawName = typeof body.name === "string" ? body.name : undefined;
-  const srcPath = typeof body.path === "string" ? body.path : undefined;
-  const name = srcPath?.startsWith("/") ? basename(srcPath) : rawName;
-  if (!name) return error("Missing name or path in body", 400);
+  const name = draftNameOf(body);
+  if (!name) return error("Missing or invalid path in body", 400);
   const rawDestPath = typeof body.destPath === "string" ? body.destPath : "";
   const destPath = normalizeWorktreeRelativePath(rawDestPath, wt);
   if (destPath instanceof Response) return destPath;
-  if (name.includes("/") || name.includes("..")) return error("Invalid file name", 400);
 
   try {
     const newPath = await resources.detachedFilesService.moveToProject(name, destPath, wt);
@@ -1869,11 +1834,8 @@ async function handleDetachedFileDelete(req: Request, ctx: RouteContext): Promis
   if (!wt) return error("Missing wt in body", 400);
   const drafts = draftsFor(ctx, wt);
   if (!drafts) return error("Worktree not active", 503);
-  const rawName = typeof body.name === "string" ? body.name : undefined;
-  const path = typeof body.path === "string" ? body.path : undefined;
-  const name = path?.startsWith("/") ? basename(path) : rawName;
-  if (!name) return error("Missing name or path in body", 400);
-  if (name.includes("/") || name.includes("..")) return error("Invalid file name", 400);
+  const name = draftNameOf(body);
+  if (!name) return error("Missing or invalid path in body", 400);
   await drafts.deleteFile(name);
   return json({ success: true });
 }
@@ -1885,12 +1847,9 @@ async function handleDetachedFileRename(req: Request, ctx: RouteContext): Promis
   if (!wt) return error("Missing wt in body", 400);
   const drafts = draftsFor(ctx, wt);
   if (!drafts) return error("Worktree not active", 503);
-  const rawOldName = typeof body.oldName === "string" ? body.oldName : undefined;
-  const oldPath = typeof body.path === "string" ? body.path : undefined;
-  const oldName = oldPath?.startsWith("/") ? basename(oldPath) : rawOldName;
-  if (!oldName) return error("Missing oldName or path in body", 400);
+  const oldName = draftNameOf(body);
+  if (!oldName) return error("Missing or invalid path in body", 400);
   const newName = requireString(body, "newName");
-  if (oldName.includes("/") || oldName.includes("..")) return error("Invalid old file name", 400);
   if (newName.includes("/") || newName.includes("..")) return error("Invalid new file name", 400);
 
   try {
@@ -1909,11 +1868,8 @@ async function handleDetachedFileCopyToProject(req: Request, ctx: RouteContext):
   if (wt === HOME_KEY) return error("Home's drafts belong to no project", 400);
   const resources = ctx.getWorktreeResources(wt);
   if (!resources) return error("Worktree not active", 503);
-  const rawName = typeof body.name === "string" ? body.name : undefined;
-  const srcPath = typeof body.path === "string" ? body.path : undefined;
-  const name = srcPath?.startsWith("/") ? basename(srcPath) : rawName;
-  if (!name) return error("Missing name or path in body", 400);
-  if (name.includes("/") || name.includes("..")) return error("Invalid file name", 400);
+  const name = draftNameOf(body);
+  if (!name) return error("Missing or invalid path in body", 400);
   const rawDestPath = typeof body.destPath === "string" ? body.destPath : "";
   const destPath = normalizeWorktreeRelativePath(rawDestPath, wt);
   if (destPath instanceof Response) return destPath;
@@ -4159,14 +4115,12 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/projects": handleGetProjects,
     "/api/browse": handleBrowse,
     "/api/projects/scan-suggestions": handleScanSuggestions,
-    "/api/log": handleLog,
     "/api/graph": handleGraph,
     "/api/branch-commits": handleBranchCommits,
     "/api/status": handleStatus,
     "/api/diff": handleDiff,
     "/api/branches": handleBranches,
     "/api/branches/recent": handleRecentBranches,
-    "/api/refs": handleRefs,
     "/api/file-lines": handleFileLines,
     "/api/file-content": handleFileContent,
     "/api/file-raw": handleFileRaw,
@@ -4176,7 +4130,6 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/files": handleFiles,
     "/api/logs": handleLogs,
     "/api/detached-files": handleDetachedFiles,
-    "/api/detached-file-content": handleDetachedFileContent,
     "/api/external-files": handleExternalFiles,
     "/api/path-info": handlePathInfo,
     "/api/worktree/find": handleFindWorktree,

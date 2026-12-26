@@ -10,9 +10,7 @@ import type { EditorConfigResponse } from "./editorconfig-model";
 import type {
   BranchCommits,
   BranchInfo,
-  CommitInfo,
   GraphData,
-  RefInfo,
   StatusInfo,
   WorktreeStatusInfo,
 } from "./git-models";
@@ -85,11 +83,10 @@ import type {
 import type { ServerIdentity, WsClientMessage, WsMessage } from "./ws-protocol";
 import { type ConnectionState, reconnectDelay, sentAfterReconnect } from "./ws-reconnect";
 
-/** Append wt or project scope param to a URL path. */
-export function withScope(path: string, scope: { wt?: string; project?: string }): string {
+/** Append the wt scope param to a URL path. */
+export function withScope(path: string, scope: { wt: string }): string {
   const url = new URL(`http://x${path}`);
-  if (scope.wt) url.searchParams.set("wt", scope.wt);
-  if (scope.project) url.searchParams.set("project", scope.project);
+  url.searchParams.set("wt", scope.wt);
   return `${url.pathname}${url.search}`;
 }
 
@@ -130,14 +127,13 @@ export async function putStore(
 }
 
 // GET endpoints
-type LogQueryOptions = { limit?: number; all?: boolean; branches?: string[]; since?: string };
+type LogQueryOptions = { limit?: number; all?: boolean; branches?: string[] };
 
 function buildLogParams(options?: LogQueryOptions): string {
   const params = new URLSearchParams();
   if (options?.limit) params.set("limit", String(options.limit));
   if (options?.all) params.set("all", "true");
   if (options?.branches?.length) params.set("branches", JSON.stringify(options.branches));
-  if (options?.since) params.set("since", options.since);
   const query = params.toString();
   return query ? `?${query}` : "";
 }
@@ -169,12 +165,6 @@ export async function getLogs(options?: {
   const query = params.toString();
   // The Logs panel shows the window's own server's log.
   return windowFetchJson(`/logs${query ? `?${query}` : ""}`);
-}
-
-export async function getLog(wt: WorktreeRef, options?: LogQueryOptions) {
-  return on(wt).fetchJson<CommitInfo[]>(
-    withScope(`/log${buildLogParams(options)}`, { wt: wt.path }),
-  );
 }
 
 export async function getGraph(wt: WorktreeRef, options?: LogQueryOptions) {
@@ -216,10 +206,6 @@ export async function getBranches(wt: WorktreeRef) {
 
 export async function getRecentBranchNames(wt: WorktreeRef, days: number) {
   return on(wt).fetchJson<string[]>(withScope(`/branches/recent?days=${days}`, { wt: wt.path }));
-}
-
-export async function getRefs(wt: WorktreeRef) {
-  return on(wt).fetchJson<RefInfo[]>(withScope("/refs", { wt: wt.path }));
 }
 
 export async function getFileLines(

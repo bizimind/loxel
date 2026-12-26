@@ -140,7 +140,6 @@ describe("POST /api/schemas/sync", () => {
     let yamlMap: Record<string, string[]> | undefined;
     let tomlMap: Record<string, string[]> | undefined;
     const ctx: RouteContext = {
-      broadcastToSubscribers: () => {},
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,
