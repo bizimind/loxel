@@ -79,6 +79,14 @@ const OPEN_KINDS: ReadonlySet<ResourceNode["kind"]> = new Set([
   "detached",
 ]);
 
+/** What ends within this time of its terminal ended with it. */
+const ENDED_TOGETHER_MS = 60_000;
+
+const endedTogether = (node: ResourceNode, parent: ResourceNode | undefined) =>
+  typeof node.endedAt === "number" &&
+  typeof parent?.endedAt === "number" &&
+  parent.endedAt - node.endedAt < ENDED_TOGETHER_MS;
+
 interface ResourceMonitorProps {
   /** Called when the user goes to a tab. */
   onLeave: () => void;
@@ -166,8 +174,8 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
       limit?: number,
     ) => {
       for (const listed of inOrder(nodes).slice(0, limit)) {
-        // That a terminal has ended is said once, not again for each program in it.
-        const node = parent?.hasEnded ? { ...listed, hasEnded: false } : listed;
+        // Said once for a terminal and the programs that ended with it.
+        const node = endedTogether(listed, parent) ? { ...listed, endedAt: null } : listed;
         // A filter opens the rows above its matches.
         const startsOpen =
           OPEN_KINDS.has(node.kind) || (query !== "" && !matchesQuery(node, query));
@@ -265,9 +273,6 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   return (
     <>
-      {isHistory
-        ? isRecorded && <HistoryPanel view={history} />
-        : usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
       <div className="border-border flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-2.5 text-xs">
         <Segments label="Time" options={MODES} value={mode} onChange={setMode} />
         <Segments label="View" options={VIEWS} value={view} onChange={setView} />
@@ -282,6 +287,9 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
         />
         <GroupFilter className="ml-auto" />
       </div>
+      {isHistory
+        ? isRecorded && <HistoryPanel view={history} />
+        : usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
       {(failure ?? error) && (
         <p role="alert" className="text-destructive shrink-0 px-5 py-2 text-xs">
           {failure ?? "Could not read what the processes use. Trying again…"}

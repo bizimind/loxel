@@ -93,7 +93,11 @@ export class ResourceHistory {
     const { running } = this;
     const rows = this.attempt("read", () => this.db?.uses(from, to)) ?? [];
     return {
-      rows: rows.map((row) => ({ ...row, isRunning: running && running.has(entityKey(row)) })),
+      rows: rows.map(({ lastSeen, ...row }) => ({
+        ...row,
+        // Nothing is known to have ended before the first sample after a start.
+        endedAt: !running || running.has(entityKey(row)) ? null : lastSeen,
+      })),
     };
   }
 

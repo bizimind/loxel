@@ -7,7 +7,7 @@ order: 3
 
 With many agents at work, each starting builds, tests and dev servers of its own, a slow computer doesn't tell you which of them is to blame. The Resource Monitor does. Press `Cmd+Alt+U`, or run **Open Resource Monitor** from the command palette (`Cmd+Shift+P`).
 
-It covers everything Loxel runs, in every project and window. Other apps aren't listed, but the bars at the top show your computer's total use and Loxel's share of it.
+It covers everything Loxel runs, in every project and window. Other apps aren't listed, but the bars above the table show your computer's total use and Loxel's share of it.
 
 ## Find what's heavy
 
@@ -34,16 +34,16 @@ When a command starts many copies of itself, they share one row with a count, li
 
 Type in the filter to find a process by its name or command.
 
-**Show** picks what is listed: terminals, language servers, Git and other tools, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors and diffs are hidden at first, because they have no process of their own.
+**Show** picks what is listed: terminals, language servers, Git and other tools, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars above the table always count everything. Editors and diffs are hidden at first, because they have no process of their own.
 
 ## See what happened earlier
 
-Was your computer slow an hour ago, or overnight? Switch from **Live** to **History**. The bars at the top become graphs of the last 24 hours, and the table shows what used the most in that time, including terminals and programs that have ended since.
+Was your computer slow an hour ago, or overnight? Switch from **Live** to **History**. The bars above the table become graphs of the last 24 hours, and the table shows what used the most in that time, including terminals and programs that have ended since.
 
 Drag over a part of a graph to see only what ran then. **1 h**, **6 h** and **24 h** change how much the graphs show, and pointing at a graph shows the numbers at that moment.
 
 - Each row has its average over the chosen time, and its **peak**: the most it used at once. A short spike hardly shows in the average, so right-click **CPU** or **Memory** to sort by peak.
-- **Ended** marks what is no longer running. Titles of terminals aren't kept, so an ended one is listed as **Terminal** with the names of its heaviest programs.
+- **Ended** marks what is no longer running, with the time it ended. Titles of terminals aren't kept, so an ended one is listed as **Terminal** with the names of its heaviest programs.
 - **Short commands** are those that were over too quickly to be listed. A high number there often means that something ran commands in a loop.
 - Striped parts of a graph weren't recorded, because your computer was asleep or Loxel wasn't running.
 

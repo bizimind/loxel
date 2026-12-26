@@ -17,6 +17,7 @@ import {
   slotsBetween,
   ticksIn,
 } from "@/lib/history-graph";
+import { formatTime } from "@/lib/time-of-day";
 import type { TimeRange } from "@/queries/use-resource-history";
 
 import { RESOURCE_ICONS } from "./ResourceIcon";
@@ -76,9 +77,6 @@ export function HistoryGraphs({ history, ...shared }: HistoryGraphsProps) {
     </div>
   );
 }
-
-const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-export const formatTime = (at: number) => TIME.format(at);
 
 interface HistoryGraphProps extends Omit<HistoryGraphsProps, "history"> {
   points: readonly HistoryPoint[];

@@ -55,8 +55,8 @@ const HistoryUsageRowSchema = HistoryEntitySchema.extend({
   cpuPeak: z.number(),
   memory: z.number(),
   memoryPeak: z.number(),
-  /** Whether it was there in the last sample. Null before the first one. */
-  isRunning: z.boolean().nullable(),
+  /** When it was last seen, in ms since the epoch. Null if it was there in the last sample. */
+  endedAt: z.number().nullable(),
 });
 export type HistoryUsageRow = z.infer<typeof HistoryUsageRowSchema>;
 

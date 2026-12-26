@@ -19,25 +19,17 @@ const names: ResourceNames = {
 
 function row(kind: HistoryUsageRow["kind"], fields: Partial<HistoryUsageRow>): HistoryUsageRow {
   const use = { cpu: 1, cpuPeak: 5, memory: 1, memoryPeak: 5 };
-  return {
-    kind,
-    worktreePath: TASK,
-    name: null,
-    program: null,
-    isRunning: true,
-    ...use,
-    ...fields,
-  };
+  return { kind, worktreePath: TASK, name: null, program: null, endedAt: null, ...use, ...fields };
 }
 
 const ROWS = [
   row("project", { worktreePath: "/repo", cpuPeak: 8 }),
   row("worktree", { cpuPeak: 7 }),
   row("terminal", { name: "open", cpu: 2 }),
-  row("terminal", { name: "open", program: "bun", isRunning: false }),
-  row("terminal", { name: "gone", isRunning: false }),
-  row("terminal", { name: "gone", program: "zsh", isRunning: false }),
-  row("terminal", { name: "gone", program: "claude", cpu: 3, isRunning: false }),
+  row("terminal", { name: "open", program: "bun", endedAt: 9 }),
+  row("terminal", { name: "gone", endedAt: 9 }),
+  row("terminal", { name: "gone", program: "zsh", endedAt: 9 }),
+  row("terminal", { name: "gone", program: "claude", cpu: 3, endedAt: 9 }),
   row("languageServer", { name: "ts-lsp" }),
   row("detached", { worktreePath: null, cpuPeak: 6 }),
   row("detached", { program: "node" }),
@@ -54,7 +46,7 @@ const build = (hidden: ResourceGroup[] = []) =>
 
 function outline(nodes: readonly ResourceNode[], depth = 0): string[] {
   return nodes.flatMap((node) => [
-    `${"  ".repeat(depth)}${node.label} ${node.total.cpu}/${node.peak?.cpu ?? "-"}${node.hasEnded ? " ended" : ""}${node.detail ? ` (${node.detail})` : ""}`,
+    `${"  ".repeat(depth)}${node.label} ${node.total.cpu}/${node.peak?.cpu ?? "-"}${node.endedAt ? " ended" : ""}${node.detail ? ` (${node.detail})` : ""}`,
     ...outline(node.children, depth + 1),
   ]);
 }

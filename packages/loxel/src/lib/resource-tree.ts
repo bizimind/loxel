@@ -128,8 +128,8 @@ export interface ResourceNode {
    * and unset in the live monitor.
    */
   peak?: Usage | null;
-  /** In the history, whether it is no longer running. */
-  hasEnded?: boolean;
+  /** In the history, when it ended, in ms since the epoch. Null if it still runs. */
+  endedAt?: number | null;
   /** The tab that "Go to tab" shows. */
   tab?: MonitorTab;
   /** The tabs that use it. */

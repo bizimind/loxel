@@ -4,10 +4,10 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { requestConfirmation } from "@/components/ui/confirm-dialog-host";
 import { ContextMenu, ContextMenuItem } from "@/components/ui/context-menu";
+import { formatTime, isToday } from "@/lib/time-of-day";
 import type { TimeRange } from "@/queries/use-resource-history";
 import { useSettingsStore } from "@/store/settings-store";
 
-import { formatTime } from "./HistoryGraphs";
 import { Segments } from "./Segments";
 
 const HOUR_MS = 60 * 60_000;
@@ -24,8 +24,6 @@ function lengthOf({ from, to }: TimeRange): string {
   const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
   return [hours > 0 && `${hours} h`, rest > 0 && `${rest} min`].filter(Boolean).join(" ");
 }
-
-const isToday = (at: number) => new Date(at).toDateString() === new Date().toDateString();
 
 interface HistoryBarProps {
   rangeMs: RangeMs;

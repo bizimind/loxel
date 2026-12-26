@@ -59,12 +59,7 @@ function programNode(row: HistoryUsageRow): ResourceNode {
       hint: "Commands that ended before they could be measured one by one. Many of them can mean that something runs in a loop.",
     });
   }
-  return leaf(row, {
-    id,
-    kind: "process",
-    label: row.program ?? "",
-    hasEnded: row.isRunning === false,
-  });
+  return leaf(row, { id, kind: "process", label: row.program ?? "", endedAt: row.endedAt });
 }
 
 function terminalNode(
@@ -77,7 +72,6 @@ function terminalNode(
     .toSorted((a, b) => b.cpu - a.cpu || b.memory - a.memory)
     .slice(0, MAX_NAMED_PROGRAMS)
     .map(({ program }) => program);
-  const hasEnded = row.isRunning === false;
   return leaf(row, {
     // With its worktree, since it can have been in two of them.
     id: `terminal:${programsKey(row)}`,
@@ -85,7 +79,7 @@ function terminalNode(
     label: tab?.title || "Terminal",
     own: null,
     children: programs.map(programNode),
-    hasEnded,
+    endedAt: row.endedAt,
     ...(!tab && heaviest.length > 0 ? { detail: heaviest.join(", ") } : {}),
     ...(tab ? { tab } : {}),
   });
@@ -147,7 +141,7 @@ export function buildHistoryTree(
             kind: "languageServer",
             label: names.languageServer(name)?.name ?? name,
             languageServer: { name, worktreePath },
-            hasEnded: row.isRunning === false,
+            endedAt: row.endedAt,
           }),
         );
         break;

@@ -36,7 +36,8 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS entities (
     id INTEGER PRIMARY KEY,
     key TEXT NOT NULL UNIQUE,
-    worktree_path TEXT
+    worktree_path TEXT,
+    last_seen INTEGER NOT NULL
   );
   -- cpu and memory are multiplied by the ms they lasted, so that slots can be added up.
   CREATE TABLE IF NOT EXISTS uses (
@@ -61,6 +62,7 @@ const PointRowSchema = z.object({
 
 const UseRowSchema = z.object({
   key: z.string(),
+  last_seen: z.number(),
   cpu: z.number(),
   cpu_peak: z.number(),
   memory: z.number(),
@@ -135,7 +137,7 @@ export class HistoryDb {
     }
   }
 
-  private insert({ point, uses }: HistorySample): void {
+  private insert({ point, uses, seen }: HistorySample): void {
     const slot = slotOf(point.at);
     this.db.transaction(() => {
       if (slot !== this.latestSlot) this.deleteOld(point.at);
@@ -160,8 +162,11 @@ export class HistoryDb {
       );
       for (const { entity, cpu, memory } of uses) {
         const { durationMs } = point;
-        upsert.run(slot, this.idOf(entity), cpu * durationMs, cpu, memory * durationMs, memory);
+        const id = this.idOf(entity, point.at);
+        upsert.run(slot, id, cpu * durationMs, cpu, memory * durationMs, memory);
       }
+      const see = this.db.query("UPDATE entities SET last_seen = ? WHERE key = ?");
+      for (const key of seen) see.run(point.at, key);
     })();
   }
 
@@ -181,7 +186,7 @@ export class HistoryDb {
   }
 
   /** The use of everything in the slots from `from` up to `to`, averaged over the recorded time. */
-  uses(from: number, to: number): Omit<HistoryUsageRow, "isRunning">[] {
+  uses(from: number, to: number): (Omit<HistoryUsageRow, "endedAt"> & { lastSeen: number })[] {
     const [first, end] = [slotOf(from), Math.ceil(to / HISTORY_SLOT_MS)];
     const { ms } = DurationSchema.parse(
       this.db
@@ -191,7 +196,7 @@ export class HistoryDb {
     if (!ms) return [];
     const rows = this.db
       .query(
-        `SELECT key, sum(cpu) AS cpu, max(cpu_peak) AS cpu_peak,
+        `SELECT key, last_seen, sum(cpu) AS cpu, max(cpu_peak) AS cpu_peak,
            sum(memory) AS memory, max(memory_peak) AS memory_peak
          FROM uses JOIN entities ON entities.id = uses.entity
          WHERE slot >= ? AND slot < ? GROUP BY entity`,
@@ -201,6 +206,7 @@ export class HistoryDb {
       const use = UseRowSchema.parse(row);
       return {
         ...parseEntityKey(use.key),
+        lastSeen: use.last_seen,
         cpu: use.cpu / ms,
         cpuPeak: use.cpu_peak,
         memory: use.memory / ms,
@@ -241,13 +247,13 @@ export class HistoryDb {
     })();
   }
 
-  private idOf(entity: HistoryEntity): number {
+  private idOf(entity: HistoryEntity, at: number): number {
     const key = entityKey(entity);
     const known = this.ids.get(key);
     if (known !== undefined) return known;
     this.db
-      .query("INSERT OR IGNORE INTO entities (key, worktree_path) VALUES (?, ?)")
-      .run(key, entity.worktreePath);
+      .query("INSERT OR IGNORE INTO entities (key, worktree_path, last_seen) VALUES (?, ?, ?)")
+      .run(key, entity.worktreePath, at);
     const id = this.numberOf("SELECT id AS value FROM entities WHERE key = ?", key) ?? 0;
     this.ids.set(key, id);
     return id;

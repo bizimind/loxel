@@ -33,6 +33,7 @@ import {
   amountOf,
   isColumnShown,
 } from "@/lib/resource-tree";
+import { formatTime, isToday } from "@/lib/time-of-day";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/store/ui";
 
@@ -556,9 +557,10 @@ function ResourceRow({
               {place || node.detail}
             </span>
           )}
-          {node.hasEnded && (
-            <span className="border-border text-muted-foreground shrink-0 rounded border px-1 text-[10px]">
-              Ended
+          {typeof node.endedAt === "number" && (
+            <span className="border-border text-muted-foreground shrink-0 rounded border px-1 text-[10px] tabular-nums">
+              Ended {isToday(node.endedAt) ? "" : "yesterday "}
+              {formatTime(node.endedAt)}
             </span>
           )}
           {node.isFrozen ? (

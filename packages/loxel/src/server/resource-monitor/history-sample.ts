@@ -37,6 +37,8 @@ export interface EntityUse {
 export interface HistorySample {
   point: HistoryPoint;
   uses: EntityUse[];
+  /** The keys of everything that ran, also of programs too light to be in `uses`. */
+  seen: string[];
 }
 
 export const entityKey = ({ kind, worktreePath, name, program }: HistoryEntity): string =>
@@ -154,8 +156,9 @@ export class HistoryAccumulator {
       machineMemory: machine.isMemoryKnown ? machine.memory / durationMs : null,
       loxelMemory: loxel.memory / durationMs,
     };
+    const seen = [...this.totals.keys()];
     this.clear();
-    return { point, uses: withoutLightPrograms(uses) };
+    return { point, uses: withoutLightPrograms(uses), seen };
   }
 
   /** Drop what was added of a worktree. The sums of all others stay as they are. */

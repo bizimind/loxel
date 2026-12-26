@@ -147,9 +147,13 @@ describe("ResourceHistory", () => {
     await record(sampleOf(START + 30_000, [proc("a", TERMINAL, 9), proc("b", TERMINAL, 9)]));
     await record(sampleOf(START + 60_000, [proc("a", TERMINAL, 0)]));
     // Still running, although too light now to be kept.
-    expect(find(all(), { program: "a" })?.isRunning).toBe(true);
-    expect(find(all(), { program: "b" })?.isRunning).toBe(false);
-    expect(find(all(), { kind: "terminal" })?.isRunning).toBe(true);
+    expect(find(all(), { program: "a" })?.endedAt).toBeNull();
+    expect(find(all(), { program: "b" })?.endedAt).toBe(START + 30_000);
+    expect(find(all(), { kind: "terminal" })?.endedAt).toBeNull();
+    // It ended when it was last seen, not when it was last heavy.
+    await record(sampleOf(START + 90_000, []));
+    expect(find(all(), { program: "a" })?.endedAt).toBe(START + 60_000);
+    expect(find(all(), { kind: "terminal" })?.endedAt).toBe(START + 60_000);
   });
 
   test("keeps the CPU of commands that ended apart from what started them", async () => {
@@ -170,7 +174,7 @@ describe("ResourceHistory", () => {
     await record(sampleOf(START + 30_000, [proc("bun", TERMINAL, 10)]));
     history.close();
     history = open();
-    expect(find(all(), { kind: "terminal" })).toMatchObject({ cpu: 10, isRunning: null });
+    expect(find(all(), { kind: "terminal" })).toMatchObject({ cpu: 10, endedAt: null });
     expect(history.timeline().points).toMatchObject([
       { at: START + 30_000, durationMs: HISTORY_SAMPLE_MS, machineCpu: 50, loxelCpu: 10 },
     ]);
@@ -221,7 +225,7 @@ describe("ResourceHistory", () => {
     expect(find(all(), { kind: "terminal", worktreePath: "/repo/new" })).toMatchObject({
       name: "t1",
       cpu: 10,
-      isRunning: false,
+      endedAt: START + 30_000,
     });
   });
 
@@ -248,7 +252,7 @@ describe("ResourceHistory", () => {
       memory: 0,
     });
     const write = (at: number, uses: ReturnType<typeof use>[]) =>
-      db.write({ point: { at, ...point }, uses });
+      db.write({ point: { at, ...point }, uses, seen: [] });
     // SQLite stores NaN as null, which the column does not allow.
     expect(() => write(START + 1000, [use("a", 1), use("bad", Number.NaN)])).toThrow();
     write(START + 2000, [use("b", 5)]);
