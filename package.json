@@ -4,8 +4,8 @@
   "license": "FSL-1.1-ALv2",
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
-    "lint": "oxlint --ignore-pattern '**/deps/**'",
-    "lint:fix": "oxlint --fix --ignore-pattern '**/deps/**'",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
     "fmt": "oxfmt --write .",
     "fmt:check": "oxfmt --check .",
     "test": "echo 'You are running `test` at root package. Use `pnpm -C packages/<package> run test` instead' && exit 1",
