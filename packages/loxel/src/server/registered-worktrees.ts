@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { listManagedWorktrees } from "@bizimind/wt/lib";
 
-import { isWithin } from "@/lib/project-file-helpers";
+import { findTreeRoot } from "@/lib/project-file-helpers";
 
 export interface WorktreeListChanges {
   /** Worktrees git has unregistered and whose directory is gone. */
@@ -68,11 +68,7 @@ export class RegisteredWorktrees {
 
   /** The worktree that `path` is in, or null. */
   containing(path: string): string | null {
-    let found: string | null = null;
-    for (const worktree of this.known.keys()) {
-      if (isWithin(path, worktree) && worktree.length > (found?.length ?? 0)) found = worktree;
-    }
-    return found;
+    return findTreeRoot(path, this.known.keys());
   }
 
   private async readChanges(): Promise<WorktreeListChanges> {
