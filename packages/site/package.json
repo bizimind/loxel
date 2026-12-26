@@ -14,23 +14,23 @@
     "fmt:check": "pnpm -w run fmt:check"
   },
   "dependencies": {
-    "@astrojs/markdown-satteri": "^0.4.9",
-    "@astrojs/mdx": "^8.1.5",
-    "@astrojs/sitemap": "^3.7.4",
-    "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@astrojs/markdown-satteri": "^0.5.0",
+    "@astrojs/mdx": "^8.2.0",
+    "@astrojs/sitemap": "^3.7.8",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@tailwindcss/typography": "^0.5.20",
     "@tailwindcss/vite": "^4.3.5",
-    "astro": "^7.4.11",
-    "posthog-js": "^1.447.12",
+    "astro": "^7.5.2",
+    "posthog-js": "^1.467.2",
     "satteri": "0.11.7",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@types/hast": "^3.0.5",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.4"
   }
 }
