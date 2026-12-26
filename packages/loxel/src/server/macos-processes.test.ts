@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
+import { listProcesses } from "@/lib/process-tree";
+
 import {
   listMacProcesses,
   parseMacArguments,
@@ -7,7 +9,11 @@ import {
   readMacArguments,
   readMacEnvironment,
 } from "./macos-processes";
-import { listAllProcesses, parseProcessList, readProcessDetails } from "./process-reader";
+import {
+  listAllProcesses,
+  parseProcessList,
+  readProcessDetails,
+} from "./resource-monitor/process-reader";
 
 /** What `KERN_PROCARGS2` returns for `strings`, which follow the path and its padding. */
 function argumentBytes(count: number, path: string, strings: string[]): Uint8Array {
@@ -80,7 +86,7 @@ describe.if(process.platform === "darwin")("on this computer", () => {
     // Some start, end or change while this runs.
     const steady = before.filter((process) => Bun.deepEquals(process, after.get(process.pid)));
     expect(steady.length).toBeGreaterThan(before.length / 2);
-    for (const { name, ...process } of steady) {
+    for (const { name, group: _group, ...process } of steady) {
       // `ps` prints the whole path, or the first argument, and not the name the system keeps.
       expect(name).not.toBe("");
       expect(fromPs.get(process.pid)).toMatchObject(process);
@@ -95,6 +101,17 @@ describe.if(process.platform === "darwin")("on this computer", () => {
       compared++;
     }
     expect(compared).toBeGreaterThan(steady.length / 2);
+  });
+
+  test("tells the same about a process as the list that ending and freezing use", () => {
+    const before = listMacProcesses() ?? [];
+    const fromPs = listProcesses();
+    const after = new Map(listMacProcesses()?.map((process) => [process.pid, process]));
+    const steady = before.filter((process) => Bun.deepEquals(process, after.get(process.pid)));
+    expect(steady.length).toBeGreaterThan(before.length / 2);
+    for (const { pid, parent, group, zombie, stopped, started } of steady) {
+      expect(fromPs.get(pid)).toEqual({ parent, group, zombie, stopped, started });
+    }
   });
 
   test("reads the command and the environment of a process", async () => {

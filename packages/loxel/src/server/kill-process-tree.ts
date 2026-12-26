@@ -1,5 +1,6 @@
 import {
   type ProcessEntry,
+  type ProcessTable,
   descendantsOf,
   freezeTrees,
   listProcesses,
@@ -9,6 +10,7 @@ import {
 } from "@/lib/process-tree";
 
 import { logger } from "./logger";
+import { listMacProcesses } from "./macos-processes";
 
 const log = logger.child("server");
 
@@ -23,6 +25,17 @@ const FORCED_END_GRACE_MS = 3000;
 
 /** How often {@link endProcessTrees} looks at what is still running. */
 const END_POLL_MS = 200;
+
+/**
+ * Every process, never an incomplete list: it rejects if they cannot be listed. macOS lists them
+ * without starting `ps`, which matters for a {@link ProcessTreeRecord}. The start times are those
+ * that `ps` prints. Freezing and killing use `ps`.
+ */
+async function listEveryProcess(): Promise<ProcessTable> {
+  const processes = process.platform === "darwin" ? listMacProcesses() : null;
+  if (processes) return new Map(processes.map((entry) => [entry.pid, entry]));
+  return listProcessesAsync();
+}
 
 /**
  * End each process in `roots` and everything below it, whatever process groups they are in and
@@ -57,7 +70,7 @@ export async function endProcessTrees(
   /** The processes that were there at the start. Start times are not exact enough to tell. */
   let before: ReadonlyMap<number, ProcessEntry> | null = null;
   for (;;) {
-    const processes = await listProcessesAsync();
+    const processes = await listEveryProcess();
     before ??= processes;
     const isNew = (pid: number, { started }: ProcessEntry) => {
       const then = before?.get(pid);
@@ -155,7 +168,7 @@ export class ProcessTreeRecord {
 
   private async look(): Promise<void> {
     try {
-      const processes = await listProcessesAsync();
+      const processes = await listEveryProcess();
       if (this.disposed) return;
       // Once the root has gone its children have moved, so keep what was found while it was there.
       const root = processes.get(this.root);

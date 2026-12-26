@@ -12,7 +12,7 @@ import {
   listMacProcesses,
   readMacArguments,
   readMacEnvironment,
-} from "./macos-processes";
+} from "../macos-processes";
 import { readMacUsage } from "./macos-rusage";
 
 const log = logger.child("server");

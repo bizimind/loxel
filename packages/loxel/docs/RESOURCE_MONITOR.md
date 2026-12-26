@@ -43,7 +43,7 @@ Git commands run with `Bun.$` or `spawnSync`, such as cloning a project, are not
 
 [process-reader.ts](../src/server/resource-monitor/process-reader.ts) lists every process, then reads what costs more for Loxel's processes only.
 
-- **On macOS** the list, the command lines and the environments come from `sysctl` ([macos-processes.ts](../src/server/resource-monitor/macos-processes.ts)), because `ps -A` takes about 200 ms of CPU on a computer with 900 processes. The system refuses the command line and environment of another user's process, such as `sudo`, so those are read with `ps`, which is allowed to. If the list itself does not look as expected, all of it comes from `ps`.
+- **On macOS** the list, the command lines and the environments come from `sysctl` ([macos-processes.ts](../src/server/macos-processes.ts)), because `ps -A` takes about 200 ms of CPU on a computer with 900 processes. The system refuses the command line and environment of another user's process, such as `sudo`, so those are read with `ps`, which is allowed to. If the list itself does not look as expected, all of it comes from `ps`.
 - **On Linux** the list comes from `ps`, and the rest from `/proc`.
 - **Start times** must be the ones `ps` prints, in whole seconds, since [process-tree.ts](../src/lib/process-tree.ts) compares them before a process is ended or frozen. `sysctl` returns the same record of the system that `ps` prints them from.
 
