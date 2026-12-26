@@ -79,6 +79,7 @@ describe("project conversion preflight", () => {
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,
+      windowWithTabs: () => null,
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: () => undefined,
@@ -108,6 +109,8 @@ describe("project conversion preflight", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      setTerminalFrozen: undefined as never,
+      resourceMonitor: undefined as never,
       browserControl: {} as never,
     };
   }

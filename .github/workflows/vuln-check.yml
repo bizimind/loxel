@@ -53,8 +53,8 @@ jobs:
         with:
           sarif_file: trivy-results.sarif
 
-  # The latest Loxel release's SBOMs, under the release gate's rule (see release-loxel.yml and
-  # packages/loxel/docs/ELECTRON.md), with main's `.trivyignore`.
+  # The latest Loxel release's SBOMs, through the release's gate with main's `.trivyignore` (see
+  # packages/loxel/docs/ELECTRON.md).
   loxel-sbom:
     name: Loxel SBOM audit (${{ matrix.target }})
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -79,16 +79,6 @@ jobs:
           echo "Scanning $URL"
           curl -fsSL "$URL" -o "$RUNNER_TEMP/sbom.cdx.json"
 
-      - name: Scan SBOM for vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      - uses: ./.github/actions/scan-sbom
         with:
-          scan-type: sbom
-          scan-ref: ${{ runner.temp }}/sbom.cdx.json
-          scanners: vuln
-          format: json
-          output: ${{ runner.temp }}/sbom-vulns.json
-          # The action's default Trivy (v0.70.0) cannot decode sbom.ts's CycloneDX 1.7.
-          version: v0.76.1
-
-      - name: Gate on SBOM vulnerabilities
-        run: bun packages/loxel/scripts/sbom-vuln-gate.ts "$RUNNER_TEMP/sbom-vulns.json"
+          sbom: ${{ runner.temp }}/sbom.cdx.json

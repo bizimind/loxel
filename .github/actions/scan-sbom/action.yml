@@ -1,0 +1,30 @@
+name: Scan Loxel SBOM
+description: Fail on a vulnerability in a Loxel SBOM that scores above the gate's CVSS threshold
+
+# The one definition of Loxel's vulnerability gate: pull requests, releases and the daily scan all run
+# it (see packages/loxel/docs/ELECTRON.md). Needs a checkout, whose `.trivyignore` Trivy reads from
+# the working directory, and Bun.
+
+inputs:
+  sbom:
+    description: Path of the CycloneDX SBOM to scan (packages/loxel/scripts/sbom.ts)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Scan SBOM for vulnerabilities
+      # Pinned to a commit: the release job later imports the signing certificate and notarization key.
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        scan-type: sbom
+        scan-ref: ${{ inputs.sbom }}
+        scanners: vuln
+        format: json
+        output: ${{ runner.temp }}/sbom-vulns.json
+        # The action's default Trivy (v0.70.0) cannot decode sbom.ts's CycloneDX 1.7.
+        version: v0.76.1
+
+    - name: Gate on SBOM vulnerabilities
+      shell: bash
+      run: bun packages/loxel/scripts/sbom-vuln-gate.ts "$RUNNER_TEMP/sbom-vulns.json"

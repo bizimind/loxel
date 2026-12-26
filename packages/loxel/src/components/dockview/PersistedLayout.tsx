@@ -109,6 +109,7 @@ async function fetchLayout(
   prefix: string,
   key: LayoutKey,
   version: number,
+  useCanonical = IS_FIRST_WINDOW,
 ): Promise<SerializedDockview | null> {
   if (!storedOnWindowServer(key)) return null;
   try {
@@ -121,7 +122,7 @@ async function fetchLayout(
     /* fall through */
   }
 
-  if (!IS_FIRST_WINDOW) return null;
+  if (!useCanonical) return null;
 
   try {
     const canonicalRaw = await api.getStore(canonicalKey(prefix, key));
@@ -148,9 +149,9 @@ let outerSwapping = false;
  * The layouts this window has shown, per storage prefix, shared by every layout of that prefix:
  * the editor area remounts on every worktree switch, and with its own cache it would fetch its
  * layout from the server each time before it could render. A cached layout is the one in the
- * window's session row, or a default not yet written: only this window writes its session rows,
- * and a worktree's rows deleted with it are dropped from the cache too (`purgeWorktreeCache`, and
- * `forgetIfRemoved` for a layout left after its worktree was removed).
+ * window's session row: only this window writes its session rows, and a worktree's rows deleted with
+ * it are dropped from the cache too (`purgeWorktreeCache`, and `forgetIfRemoved` for a layout left
+ * after its worktree was removed).
  */
 const sharedLayoutCaches = new Map<string, Map<LayoutKey, SerializedDockview>>();
 
@@ -168,17 +169,19 @@ function sharedLayoutCache(prefix: string): Map<LayoutKey, SerializedDockview> {
 
 /**
  * The layout this window would show for `key` now, without showing it: the one it last had, else the
- * one it would restore, or null when it would start from the default.
+ * one it would restore, or null when it would start from the default. With `useCanonical`, a later
+ * window also gets the layout a closed window left.
  */
 export async function savedLayout(
   prefix: string,
   key: LayoutKey,
   version: number,
+  useCanonical?: boolean,
 ): Promise<SerializedDockview | null> {
   const cache = sharedLayoutCache(prefix);
   const cached = cache.get(key);
   if (cached) return cached;
-  const fetched = await fetchLayout(prefix, key, version);
+  const fetched = await fetchLayout(prefix, key, version, useCanonical);
   // Shown or changed while it was being fetched.
   return cache.get(key) ?? fetched;
 }
@@ -373,16 +376,17 @@ export function PersistedLayoutComponent({
    * window's "starting state" is meaningful and should survive promote-on-close.
    * Additional (non-first) windows that get a default layout don't persist until
    * the user actually modifies something, so they can't clobber canonical. A layout
-   * from the window's cache is never written: it is already in the session row, or
-   * is such a default.
+   * from the window's cache is never written: it is already in the session row.
    */
   const settleAfterRestore = useCallback(
     (dvApi: DockviewApi, key: LayoutKey, source: LayoutSource) => {
       const data = layoutSnapshot(dvApi);
       const snapshot = JSON.stringify({ version: layoutVersion, data });
       lastSavedRef.current = snapshot;
-      cacheRef.current.set(key, data);
       const persist = source === "server" || (source === "default" && IS_FIRST_WINDOW);
+      // An unsaved default is not cached, so that a tab opened there later starts from the layout
+      // a closed window left instead of from an empty one.
+      if (persist || source === "cache") cacheRef.current.set(key, data);
       if (persist && storedOnWindowServer(key)) {
         flushPendingSave();
         api.putStore(sessionKey(storagePrefix, key), snapshot).catch(() => {});

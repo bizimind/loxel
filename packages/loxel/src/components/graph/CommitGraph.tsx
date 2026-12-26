@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CommitInfo } from "@/api/git-models";
 import { isUncommittedHash } from "@/api/git-models";
+import { ColumnResizeHandle, startLeftEdgeResize } from "@/components/ui/column-resize-handle";
 import { useCommitsWithUncommitted } from "@/hooks/useCommitsWithUncommitted";
 import { cn } from "@/lib/utils";
 import { useCommitsQuery } from "@/queries/use-repo-queries";
@@ -86,46 +87,17 @@ function buildColumns(graphWidth: number) {
   ]);
 }
 
-/**
- * Creates an inverted resize handler for left-edge handles.
- * TanStack's built-in handler assumes right-edge (drag right = wider).
- * For columns after the flex subject column, the boundary is on the left,
- * so drag right = narrower (inverted delta).
- */
-function createInvertedResizeHandler(
+/** The built-in handler resizes by the right edge. Columns after "subject" need the left one. */
+function leftEdgeResizeHandler(
   table: Table<StockFeatures, LayoutNode>,
   header: Header<StockFeatures, LayoutNode>,
 ) {
-  return (e: React.MouseEvent | React.TouchEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = "touches" in e ? e.touches[0]!.clientX : e.clientX;
-    const startWidth = header.getSize();
-    const minSize = header.column.columnDef.minSize ?? 30;
-
-    const handleMove = (moveEvent: MouseEvent | TouchEvent) => {
-      const currentX = "touches" in moveEvent ? moveEvent.touches[0]!.clientX : moveEvent.clientX;
-      const delta = startX - currentX;
-      const newWidth = Math.max(minSize, startWidth + delta);
-      table.setColumnSizing((prev) => ({ ...prev, [header.id]: newWidth }));
-    };
-
-    const handleUp = () => {
-      document.removeEventListener("mousemove", handleMove);
-      document.removeEventListener("mouseup", handleUp);
-      document.removeEventListener("touchmove", handleMove);
-      document.removeEventListener("touchend", handleUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-
-    document.addEventListener("mousemove", handleMove);
-    document.addEventListener("mouseup", handleUp);
-    document.addEventListener("touchmove", handleMove);
-    document.addEventListener("touchend", handleUp);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-  };
+  return (e: React.MouseEvent | React.TouchEvent) =>
+    startLeftEdgeResize(e, {
+      startWidth: header.getSize(),
+      minWidth: header.column.columnDef.minSize ?? 30,
+      onResize: (width) => table.setColumnSizing((prev) => ({ ...prev, [header.id]: width })),
+    });
 }
 
 /**
@@ -162,18 +134,10 @@ function ColumnResizeOverlay({ table }: { table: Table<StockFeatures, LayoutNode
             className={isSubject ? "min-w-0 flex-1" : "relative shrink-0"}
           >
             {sides?.right && (
-              <div
-                className="hover:bg-primary/30 pointer-events-auto absolute top-0 -right-px h-full w-0.5 cursor-col-resize"
-                onMouseDown={header.getResizeHandler()}
-                onTouchStart={header.getResizeHandler()}
-              />
+              <ColumnResizeHandle edge="right" onStart={header.getResizeHandler()} />
             )}
             {sides?.left && (
-              <div
-                className="hover:bg-primary/30 pointer-events-auto absolute top-0 -left-px h-full w-0.5 cursor-col-resize"
-                onMouseDown={createInvertedResizeHandler(table, header)}
-                onTouchStart={createInvertedResizeHandler(table, header)}
-              />
+              <ColumnResizeHandle edge="left" onStart={leftEdgeResizeHandler(table, header)} />
             )}
           </div>
         );

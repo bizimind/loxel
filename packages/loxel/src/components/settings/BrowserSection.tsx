@@ -12,6 +12,7 @@ import {
 import { notificationSiteDecisionSchema } from "@/electron/browser-notification-protocol";
 import { type SiteDecision, siteDecisionSchema } from "@/electron/site-permission-protocol";
 import { frontendLog } from "@/lib/frontend-logger";
+import { LOXEL_SCHEME } from "@/loxel-link";
 import { BUDGET_PROFILES } from "@/store/browser-page-budget";
 import {
   BACKGROUND_TABS_MODES,
@@ -161,8 +162,9 @@ function ExternalAppSites() {
     <div className="space-y-1.5">
       <label className="text-muted-foreground text-xs">Other Apps</label>
       <p className="text-muted-foreground text-[10px]">
-        Sites ask before a link opens another app, such as a meeting link opening Zoom, and only
-        right after you click or type in the page. Remove a site to have it ask again.
+        Sites ask before a link opens another app, such as a meeting link opening Zoom, or switches
+        Loxel to another tab or worktree, and only right after you click or type in the page. Remove
+        a site to have it ask again.
       </p>
       {rows.length === 0 ? (
         <p className="text-muted-foreground pt-1 text-xs">No sites allowed or blocked yet.</p>
@@ -172,7 +174,7 @@ function ExternalAppSites() {
             <SiteDecisionRow
               key={`${origin} ${scheme}`}
               origin={origin}
-              detail={`${scheme}: links`}
+              detail={scheme === LOXEL_SCHEME ? "Loxel tabs and worktrees" : `${scheme}: links`}
               label="Other apps"
               decision={decision}
               onChange={(next) => setExternalAppSite(origin, scheme, next)}

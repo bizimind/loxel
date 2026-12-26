@@ -16,12 +16,7 @@ export interface LoxelEventMap {
   "loxel-create-terminal": CreateTerminalOptions;
   "loxel-create-editor": { placement?: PanelPlacement };
   "loxel-create-drawing": { placement?: PanelPlacement };
-  /** `panelId` names the new panel, when chosen ahead (see `loadBrowserPage`). */
-  "loxel-create-browser": {
-    url?: string;
-    incognito?: boolean;
-    panelId?: string;
-  } & PanelOpenOptions;
+  "loxel-create-browser": { url?: string; incognito?: boolean } & PanelOpenOptions;
   "loxel-create-code-editor": { ext?: string; placement?: PanelPlacement };
   "loxel-create-editor-with-content": { content: string; title: string };
   "loxel-open-code-editor": OpenFileDetail & { line?: number; column?: number };

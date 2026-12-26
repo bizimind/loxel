@@ -24,6 +24,7 @@ import {
   type WsMessage,
 } from "@/api/ws-protocol";
 import { newSessionSecret } from "@/app-session";
+import { CENTER_LAYOUT_SCOPE, layoutSessionKey } from "@/lib/layout-key-schema";
 import { STOPPING_SERVER_WAIT_MS, type ShutdownTerminals } from "@/parent-channel-protocol";
 import { TerminalHostPool, currentHostBuildId } from "@/terminal-host";
 import { isStorableFavicon } from "@/url-utils";
@@ -50,7 +51,7 @@ import { tomlLspManager, worktreeLspManagers, xmlLspManager } from "./language-s
 import { logger } from "./logger";
 import { NodeModulesChanges } from "./node-modules-changes";
 import { NotificationStore } from "./notification-store";
-import { OpenInbox, deliveredNotices, sweepOrphans } from "./open-inbox";
+import { OpenInbox, deliveredNotices } from "./open-inbox";
 import { listenToParent, parentChannelInput, tellParent } from "./parent-channel";
 import { ProjectFilesService } from "./project-files-service";
 import { addProject, loadProjects } from "./project-store";
@@ -63,6 +64,7 @@ import {
   checkRequest,
   tcpPrincipal,
 } from "./request-origin";
+import { ResourceMonitor } from "./resource-monitor/resource-monitor";
 import { error } from "./response-helpers";
 import { ReviewDb, getGitAuthorName } from "./review-db";
 import type { ActiveWindow, RouteContext } from "./routes";
@@ -84,6 +86,7 @@ import type {
   ProjectState,
   ResolvedFilePath,
   WorktreeLspData,
+  WorktreeLspServer,
   WorktreeResources,
   WsData,
 } from "./server-state";
@@ -101,6 +104,7 @@ import {
   isNotificationSequenceEnabled,
   terminalSpawnSettings,
 } from "./terminal-settings";
+import { toolRuns } from "./tool-runs";
 import { toolchainEnvs } from "./toolchain-envs";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
@@ -432,18 +436,23 @@ function sendToActiveWindow(windowId: string | null, message: WsMessage): boolea
 }
 
 /**
- * Hand the open inbox to a window that just said hello: every request no window has placed yet,
- * oldest first, each without focus (the inbox keeps them so), so it waits in its worktree and
- * switches no window there, until a window says it placed the panel (`inbox_open_done`), which
- * tells every window to drop its copy. A window that reloads or closes first gets it again, or
- * leaves it for the next. One notification per worktree says what opened the first time a request
- * is handed over, since the panel waits unseen in a worktree the user may not be on.
+ * Send `ws` the open inbox requests that no connected window has yet, oldest first. Called when a
+ * window connects, and for a remaining window when another one closes.
+ *
+ * The requests have no focus, so the window stays on its worktree. A notification per worktree tells
+ * the user what was opened, the first time a request is sent. The request stays in the inbox until
+ * the window answers `inbox_open_done`.
  */
 function deliverInbox(ws: ServerWebSocket<WsData>): void {
-  const entries = openInbox.list();
+  const states = [...clients.values()];
+  const entries = openInbox
+    .list()
+    .filter(({ id }) => !states.some(({ inboxOpens }) => inboxOpens.has(id)));
   if (entries.length === 0) return;
-  for (const { id, message } of entries)
+  for (const { id, message } of entries) {
+    clients.get(ws)?.inboxOpens.add(id);
     sendTo(ws, { type: "open_from_inbox", inboxId: id, message });
+  }
   const fresh = entries.filter((entry) => !entry.delivered);
   openInbox.markDelivered(fresh.map((entry) => entry.id));
   for (const { worktreePath, title, body } of deliveredNotices(fresh)) {
@@ -508,19 +517,24 @@ const tabsCommandRequests = new WindowTabsRequests<ServerWebSocket<WsData>, Tabs
 );
 
 /**
- * The window whose tabs of `wtPath` a command is about: the one `windowId` names, else the window in
- * use, but one showing the worktree before one that is not. Null when no window is connected.
+ * The window whose tabs of `wtPath` a command is about, or an open without focus adds to. It is the
+ * window in use (`windowId`'s, or the focused one) if it shows the worktree or has a layout for it,
+ * else another window that does, else the window in use. Null when no window is connected.
  */
 function windowForTabs(
   wtPath: string,
   windowId: string | null,
 ): { ws: ServerWebSocket<WsData>; windowId: string } | null {
   const [inUse] = activeWindowSockets(windowId);
-  const isNamed = windowId !== null && inUse && clients.get(inUse)?.windowId === windowId;
+  if (!inUse) return null;
   const showing = windowsShowing(wtPath);
-  const ws = isNamed || (inUse && showing.includes(inUse)) ? inUse : (showing[0] ?? inUse);
-  const askedId = ws && clients.get(ws)?.windowId;
-  return ws && askedId ? { ws, windowId: askedId } : null;
+  const withLayout = [...clients].flatMap(([ws, { windowId: id }]) =>
+    id && getStore(layoutSessionKey(id, CENTER_LAYOUT_SCOPE, wtPath)) !== null ? [ws] : [],
+  );
+  const candidates = [...showing, ...withLayout];
+  const ws = candidates.includes(inUse) ? inUse : (candidates[0] ?? inUse);
+  const askedId = clients.get(ws)?.windowId;
+  return askedId ? { ws, windowId: askedId } : null;
 }
 
 async function askWindowTabs(
@@ -1186,8 +1200,8 @@ function teardownProject(cwd: string): void {
 // --- Idle cleanup and auto-shutdown ---
 
 const IDLE_SHUTDOWN_MS = 30_000;
-/** Grace period for orphaned terminals to be reattached before they are destroyed. */
-const ORPHAN_CLEANUP_MS = 5 * 60_000;
+/** The wait before an idle shutdown that would end running terminals. */
+const IDLE_WITH_TERMINALS_MS = 5 * 60_000;
 /** Runs while no app client is connected; a connecting client cancels it. */
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let shuttingDown = false;
@@ -1234,8 +1248,6 @@ const terminalManager = new TerminalManager(terminalHosts, {
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
-/** A panel for the terminal is waiting in the inbox: it is not an orphan. */
-const queuedTerminal = (id: string) => openInbox.holdsTerminal(id);
 const AGENT_TERMINAL_WORKTREES_STORE_KEY = "agent-terminal-worktrees";
 /** The terminals agents asked for while the user has to answer, and where they always run. */
 const agentTerminals = new AgentTerminals({
@@ -1290,6 +1302,42 @@ for (const { onOverrideChange, refresh } of toolchainStatusModules) onOverrideCh
 onRepoTrustStatusChange(() => broadcastAll({ type: "repo_trust_changed" }));
 const worktreeLspManagerByRoute = new Map(
   worktreeLspManagers.map((manager) => [`/ws/${manager.name}`, manager]),
+);
+
+/** All language-server managers, including the shared YAML one. */
+const lspManagers: readonly Pick<
+  WorktreeLspServer,
+  "name" | "runningServers" | "restartSessions"
+>[] = [yamlLspManager, ...worktreeLspManagers];
+
+toolRuns.findWorktreesWith((dir) => {
+  const project = findProjectForPath(dir);
+  if (!project) return null;
+  const worktree = project.registeredWorktrees.containing(dir);
+  // A bare repository has no files of its own to work on.
+  return worktree ?? (project.isBare ? null : project.cwd);
+});
+
+const resourceMonitor = new ResourceMonitor(
+  () => ({
+    app: config.parentPid,
+    server: process.pid,
+    terminalHosts: terminalHosts.hostPids(),
+    terminals: terminalManager
+      .running()
+      .map(({ id, pid, meta }) => ({
+        id,
+        pid,
+        worktreePath: meta.worktreePath,
+        windowId: meta.windowId ?? null,
+        isShown: terminalManager.hasClients(id),
+      })),
+    languageServers: lspManagers.flatMap(
+      (manager) =>
+        manager.runningServers?.().map((server) => ({ name: manager.name, ...server })) ?? [],
+    ),
+  }),
+  config.cliSocketPath,
 );
 
 /** The worktree language-server connection a socket is, if it is one. */
@@ -1365,9 +1413,8 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
     }
 
     case "inbox_open_done":
-      if (openInbox.remove(msg.inboxId)) {
-        broadcastAll({ type: "inbox_open_placed", inboxId: msg.inboxId });
-      }
+      openInbox.remove(msg.inboxId);
+      clients.get(ws)?.inboxOpens.delete(msg.inboxId);
       break;
 
     case "tabs_answer":
@@ -1609,6 +1656,7 @@ const routeContext: RouteContext = {
   broadcastToProject,
   broadcastAll,
   sendToActiveWindow,
+  windowWithTabs: (wtPath, windowId) => windowForTabs(wtPath, windowId)?.windowId ?? null,
   sendToWorktreeWindows,
   externalFolderConflict: externalFolderConflictFor,
   getProject: (cwd: string) => projects.get(cwd),
@@ -1655,16 +1703,43 @@ const routeContext: RouteContext = {
     const running = terminalManager.running();
     const foreground = programs ? await terminalManager.foregroundProcesses() : {};
     return {
-      terminals: running.map(({ id, meta }) => ({
+      terminals: running.map(({ id, meta, isFrozen }) => ({
         id,
         worktreePath: meta.worktreePath,
         cwd: meta.cwd,
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
+        isFrozen,
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
   },
+  setTerminalFrozen: (id, isFrozen) => {
+    if (!isFrozen) return terminalManager.resume(id) ? null : "not_running";
+    return terminalManager.freeze(id, {
+      terminalHosts: terminalHosts.hostPids(),
+      others: [process.pid, ...(config.parentPid === null ? [] : [config.parentPid])],
+    });
+  },
   notifications: () => notificationStore.getAll(),
+  resourceMonitor: {
+    usage: async () => {
+      const usage = await resourceMonitor.usage();
+      terminalManager.checkFrozen(usage.terminals);
+      // The sample can be older than the last freeze or resume.
+      const frozen = new Set(
+        terminalManager.running().flatMap(({ id, isFrozen }) => (isFrozen ? [id] : [])),
+      );
+      const terminals = usage.terminals.map((t) => ({ ...t, isFrozen: frozen.has(t.id) }));
+      return { ...usage, terminals };
+    },
+    end: (processes) => resourceMonitor.end(processes),
+    restartLanguageServer: (name, worktreePath) => {
+      const manager = lspManagers.find((candidate) => candidate.name === name);
+      if (!manager?.restartSessions) return false;
+      manager.restartSessions("Restarted from the Resource Monitor", worktreePath ?? undefined);
+      return true;
+    },
+  },
   askWindowTabs,
   runTabsCommand,
 };
@@ -1854,7 +1929,11 @@ const server = Bun.serve<WsData>({
         idleTimer = null;
         log.info("Idle timer cancelled — client connected");
       }
-      clients.set(ws, { terminals: new Map(), subscribedWorktrees: new Set() });
+      clients.set(ws, {
+        terminals: new Map(),
+        subscribedWorktrees: new Set(),
+        inboxOpens: new Set(),
+      });
       // First, so the client knows whether this is the server it saw before (see WsClient).
       sendTo(ws, { type: "server_hello", version: getCurrentVersion(), ...serverIdentity });
       sendTo(ws, { type: "notifications_sync", data: notificationStore.getAll() });
@@ -1881,7 +1960,9 @@ const server = Bun.serve<WsData>({
       windowTabsRequests.windowClosed(ws);
       tabsCommandRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
+      const [inUse] = activeWindowSockets(null);
       agentTerminals.windowClosed(isWindowConnected, activeWindow(null)?.windowId ?? null);
+      if (inUse && !shuttingDown) deliverInbox(inUse);
       log.debug(`Client disconnected (${clients.size} remaining)`);
 
       if (clients.size === 0 && !idleTimer && !shuttingDown) startIdleTimer();
@@ -1934,10 +2015,8 @@ logger.setErrorCountBroadcast((delta) => broadcastAll({ type: "log_error_count",
 // windows the app no longer has.
 recoverOrphanLayoutSessions(appWindowIds);
 
-// Terminals from before a restart are orphans until their windows reattach: the same rule as when
-// the last window closes gives them time to. Ones the open inbox holds wait for their requests.
-if (terminalManager.hasOrphanSessions(queuedTerminal)) startIdleTimer();
-else if (config.parentPid !== null) cleanUpOrphans();
+// Terminals from before a restart have no client yet. If none connects, shut down as usual.
+if (terminalManager.hasOrphanSessions()) startIdleTimer();
 
 log.info(`Server listening on http://${server.hostname}:${server.port}`);
 if (cliSocket) log.info(`Listening for the loxel CLI on ${config.cliSocketPath}`);
@@ -1954,49 +2033,18 @@ const perfMonitor = createServerPerfMonitor();
 const SHUTDOWN_LSP_WAIT_MS = SERVER_STOP_GRACE_MS + 1000;
 
 /**
- * The last app client disconnected. Orphaned sessions get time to be reattached (a window
- * reloading, or waking from sleep) before they are destroyed. A server the desktop app started
- * stays up until the app quits; a standalone one shuts down.
+ * Shut down a server the desktop app did not start, some time after its last client disconnected.
+ * It waits longer when terminals are running, because a window may be reloading or waking from
+ * sleep. The app's own server keeps running, with its terminals, until the app quits.
  */
 function startIdleTimer(): void {
-  const ownedByApp = config.parentPid !== null;
-  const hasOrphans = terminalManager.hasOrphanSessions();
-  // A server the app owns always arms the cleanup: a terminal still resolving its environment is
-  // not an orphan yet, but becomes one when it spawns with no client attached.
-  if (hasOrphans || ownedByApp) {
-    log.info(
-      `No clients remaining, detached terminals have ${ORPHAN_CLEANUP_MS / 1000}s to be reattached`,
-    );
-    idleTimer = setTimeout(() => {
-      if (ownedByApp) {
-        cleanUpOrphans();
-        return;
-      }
-      idleTimer = null;
-      terminalManager.destroyOrphans(queuedTerminal);
-      log.info("Idle timeout reached, shutting down");
-      shutdown();
-    }, ORPHAN_CLEANUP_MS);
-    return;
-  }
-  log.info(`No clients remaining, shutting down in ${IDLE_SHUTDOWN_MS / 1000}s`);
+  if (config.parentPid !== null) return;
+  const waitMs = terminalManager.hasOrphanSessions() ? IDLE_WITH_TERMINALS_MS : IDLE_SHUTDOWN_MS;
+  log.info(`No clients remaining, shutting down in ${waitMs / 1000}s`);
   idleTimer = setTimeout(() => {
     log.info("Idle timeout reached, shutting down");
     shutdown();
-  }, IDLE_SHUTDOWN_MS);
-}
-
-/**
- * Destroy the orphaned terminals, and, while the open inbox holds some, do it again once the first
- * request holding one expires: its terminal is an ordinary orphan then.
- */
-function cleanUpOrphans(): void {
-  idleTimer = null;
-  const { destroyed, nextSweepInMs } = sweepOrphans(openInbox, (kept) =>
-    terminalManager.destroyOrphans(kept),
-  );
-  if (destroyed > 0) log.info(`Destroyed ${destroyed} orphaned terminal(s)`);
-  if (nextSweepInMs !== null) idleTimer = setTimeout(cleanUpOrphans, nextSweepInMs);
+  }, waitMs);
 }
 
 // --- API requests in flight, drained before shutdown ---
@@ -2068,6 +2116,7 @@ function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
     teardownProject(cwd);
   }
 
+  if (terminals === "end") terminalManager.resumeAll();
   // The hosts must have the disconnect before this process exits, or they take it for a crash.
   const terminalsLeft =
     terminals === "drop"

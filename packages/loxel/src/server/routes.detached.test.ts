@@ -36,6 +36,7 @@ describe("detached file project destinations", () => {
       broadcastToProject: () => {},
       broadcastAll: () => {},
       sendToActiveWindow: () => false,
+      windowWithTabs: () => null,
       sendToWorktreeWindows: () => false,
       externalFolderConflict: () => null,
       getProject: () => undefined,
@@ -65,6 +66,8 @@ describe("detached file project destinations", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      setTerminalFrozen: undefined as never,
+      resourceMonitor: undefined as never,
       browserControl: {} as never,
     };
   });

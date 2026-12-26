@@ -1018,13 +1018,14 @@ fi
       const release = join(wt, "release");
       const running = join(wt, "running");
       // The first check reports the text it read before the fix; later ones read the file anew.
+      // The wait also ends once `wt` is deleted: after a failure nothing writes the file.
       await writeExecutable(
         join(bin, "cargo"),
         `#!/bin/sh
 case "$PWD" in *broken*) ;; *) exit 0 ;; esac
 if [ ! -e "${release}" ]; then
   : > "${running}"
-  until [ -e "${release}" ]; do :; done
+  while [ -d "${wt}" ] && [ ! -e "${release}" ]; do :; done
   echo "error: failed to parse manifest" >&2
   exit 101
 fi

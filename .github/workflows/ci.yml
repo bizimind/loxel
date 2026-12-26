@@ -24,6 +24,7 @@ jobs:
       test: ${{ steps.find.outputs.test }}
       build: ${{ steps.find.outputs.build }}
       typecheck: ${{ steps.find.outputs.typecheck }}
+      sbom: ${{ steps.sbom.outputs.changed }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -180,6 +181,41 @@ jobs:
           echo "build=$(find_packages build $RUN_ALL_BUILD)" >> $GITHUB_OUTPUT
           echo "typecheck=$(find_packages typecheck $RUN_ALL_TYPECHECK)" >> $GITHUB_OUTPUT
 
+      # What Loxel's SBOM is made of, and the gate itself. The lockfile records every package.json's
+      # dependencies and pnpm-workspace.yaml's overrides, so those files are not listed.
+      - name: Check whether the pull request changes what Loxel's SBOM gate scans
+        id: sbom
+        if: github.event_name == 'pull_request'
+        run: |
+          PATHS=(
+            pnpm-lock.yaml
+            .bun-version
+            .trivyignore
+            .github/actions/scan-sbom
+            .github/workflows/loxel-sbom-gate.yml
+            # Everything that builds, pins or lists a language server
+            'packages/loxel/scripts/language-server*'
+            'packages/loxel/scripts/build-*'
+            'packages/loxel/scripts/copy-*'
+            'packages/loxel/scripts/download-*'
+            'packages/loxel/scripts/go-*'
+            packages/loxel/scripts/pinned-download.ts
+            packages/loxel/scripts/resolve-package.ts
+            # The SBOM and the gate's rule
+            packages/loxel/scripts/electron-dist.ts
+            'packages/loxel/scripts/sbom*'
+            # Not language servers, tests
+            ':!packages/loxel/scripts/build-app.ts'
+            ':!packages/loxel/scripts/build-electron.ts'
+            ':!packages/loxel/scripts/build-server*'
+            ':!packages/loxel/scripts/language-servers/licenses'
+            ':!*.test.ts'
+          )
+          # HEAD is the pull request merged into its base, so this is exactly what it changes.
+          CHANGED=$(git diff --name-only --no-renames HEAD^1 HEAD -- "${PATHS[@]}")
+          echo "$CHANGED"
+          echo "changed=$([ -n "$CHANGED" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   lint:
     needs: discover
     if: needs.discover.outputs.lint == 'true'
@@ -333,11 +369,17 @@ jobs:
       - name: Run typecheck
         run: pnpm -C ${{ matrix.package.path }} run typecheck
 
+  # The gate a Loxel release must pass, so a finding fails here rather than after the merge.
+  sbom-gate:
+    needs: discover
+    if: needs.discover.outputs.sbom == 'true'
+    uses: ./.github/workflows/loxel-sbom-gate.yml
+
   ci:
     name: ci
     if: always()
     # discover must be listed: when it fails every check is skipped, which would otherwise pass.
-    needs: [discover, lint, test, build, typecheck]
+    needs: [discover, lint, test, build, typecheck, sbom-gate]
     runs-on: blacksmith-2vcpu-ubuntu-2404-arm
     steps:
       - name: Verify CI results

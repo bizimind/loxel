@@ -1,6 +1,7 @@
 /**
  * Site access that browser panels ask the user about, as browsers do: opening a link in another
- * app (`browser-external-apps.ts`), reaching this machine or the local network
+ * app (`browser-external-apps.ts`) or into Loxel (`browser-loxel-links.ts`), reaching this machine
+ * or the local network
  * (`browser-local-network.ts`), and reading or writing a file the user gave the page
  * (`browser-file-access.ts`).
  *
@@ -15,6 +16,7 @@
  */
 import type { IpcMainEvent, Session, WebContents } from "electron";
 
+import { LOXEL_SCHEME } from "../loxel-link";
 import { onAppWindowMessage } from "./app-windows";
 import { isIncognitoSession } from "./browser-partition";
 import {
@@ -31,6 +33,7 @@ import {
   type SiteAccessRequest,
   type SiteAccessSites,
   type SiteDecision,
+  isAskedEachTime,
   parseSiteAccessSites,
   sitePermissionResponseSchema,
   withExternalAppDecision,
@@ -70,14 +73,17 @@ const localNetworkOnce = new Map<number, { origin: string; session: Session }>()
  */
 const dismissedLocalNetwork = new Set<number>();
 
-/** The decision in `decisions` for `access`, if the user made one. File access has none. */
+/** The decision in `decisions` for `access`, if the user made one. */
 function decisionIn(decisions: SiteAccessSites, access: SiteAccess): SiteDecision | undefined {
+  if (isAskedEachTime(access)) return undefined;
   const { externalApps, localNetwork } = decisions;
   switch (access.kind) {
     case "local-network":
       return localNetwork[access.origin];
     case "external-app":
       return externalApps[access.origin]?.[access.scheme];
+    case "loxel-link":
+      return externalApps[access.origin]?.[LOXEL_SCHEME];
     case "file-system":
       return undefined;
     default: {
@@ -145,6 +151,8 @@ function answersAccess(asked: SiteAccess, wanted: SiteAccess): boolean {
       return wanted.kind === "local-network";
     case "external-app":
       return wanted.kind === "external-app" && asked.scheme === wanted.scheme;
+    case "loxel-link":
+      return wanted.kind === "loxel-link" && asked.opaque === wanted.opaque;
     case "file-system":
       return (
         wanted.kind === "file-system" &&
@@ -194,6 +202,8 @@ export function askSiteAccess(guest: WebContents, access: SiteAccess): Promise<b
     for (const [id, pending] of prompts.entries()) {
       if (pending.guestId !== guest.id) continue;
       if (answersAccess(pending.access, access)) {
+        // The window can only go to one place: the link clicked last.
+        if (access.kind === "loxel-link") for (const drop of pending.waiters.splice(0)) drop(false);
         pending.waiters.push(resolve);
         return;
       }
@@ -220,11 +230,15 @@ function withdraw(id: number, allowed: boolean): void {
   for (const resolve of prompts.withdraw(id)?.waiters ?? []) resolve(allowed);
 }
 
-/** Answer and take down the prompts whose access now has a decision. */
+/**
+ * Answer and take down the prompts whose access now has a decision. A link into Loxel waiting on
+ * another prompt is dropped: the user answered for the site, not for a link they left behind.
+ */
 function settleDecidedRequests(): void {
   for (const [id, pending] of prompts.entries()) {
     const state = siteAccessState(pending.session, pending.guestId, pending.access);
-    if (state !== "ask") withdraw(id, state === "allow");
+    if (state === "ask") continue;
+    withdraw(id, state === "allow" && pending.access.kind !== "loxel-link");
   }
 }
 
@@ -234,11 +248,11 @@ function withDecision(
   access: Exclude<SiteAccess, { kind: "file-system" }>,
   decision: SiteDecision,
 ): SiteAccessSites {
-  if (access.kind === "external-app") {
+  if (access.kind === "external-app" || access.kind === "loxel-link") {
     const externalApps = withExternalAppDecision(
       current.externalApps,
       access.origin,
-      access.scheme,
+      access.kind === "loxel-link" ? LOXEL_SCHEME : access.scheme,
       decision,
     );
     return { ...current, externalApps };
@@ -253,8 +267,8 @@ function respondToRequest(event: IpcMainEvent, value: unknown): void {
   const pending = prompts.answered(event, id);
   if (!pending) return;
   const { access, guestId, session } = pending;
-  // File access answers only this request; Chromium keeps the grant while the page is on the site.
-  if (access.kind === "file-system") {
+  // Chromium keeps the file access granted here while the page is on the site.
+  if (access.kind === "file-system" || isAskedEachTime(access)) {
     withdraw(id, answer === "allow" || answer === "allow-once");
     return;
   }
@@ -265,8 +279,11 @@ function respondToRequest(event: IpcMainEvent, value: unknown): void {
   }
   if (answer === "allow-once") {
     // A link opens this once; the local network stays reachable while the panel is on the site.
-    if (access.kind === "external-app") withdraw(id, true);
-    else localNetworkOnce.set(guestId, { origin: access.origin, session });
+    if (access.kind === "local-network") {
+      localNetworkOnce.set(guestId, { origin: access.origin, session });
+    } else {
+      withdraw(id, true);
+    }
   } else if (isIncognitoSession(session)) {
     // Kept for the incognito session only; the renderer saves nothing.
     incognitoSites.set(
@@ -278,6 +295,7 @@ function respondToRequest(event: IpcMainEvent, value: unknown): void {
     // answers the page without waiting for that round trip.
     sites.apply(withDecision(sites.get(), access, answer));
   }
+  if (access.kind === "loxel-link") withdraw(id, answer !== "block");
   settleDecidedRequests();
 }
 

@@ -3,6 +3,12 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import type { LogLevel } from "@/api/log-entry-model";
 import { STORAGE_PREFIX } from "@/lib/env";
+import {
+  type ColumnId,
+  type GroupChoices,
+  RESOURCE_GROUPS,
+  type ResourceGroup,
+} from "@/lib/resource-tree";
 import { toggleSet } from "@/lib/set-utils";
 import { readCachedDarkMode } from "@/lib/theme-cache";
 
@@ -46,6 +52,46 @@ interface UIState {
   /** Free-text filter applied to the logs panel. Empty = no text filter. */
   logTextFilter: string;
   setLogTextFilter: (value: string) => void;
+
+  /** The groups the user showed or hid in the Resource Monitor. See `isGroupShown`. */
+  resourceMonitorGroups: GroupChoices;
+  setResourceMonitorGroups: (chosen: GroupChoices) => void;
+  /** The columns the user showed or hid in the Resource Monitor. See `isColumnShown`. */
+  resourceMonitorShown: Readonly<Partial<Record<ColumnId, boolean>>>;
+  setResourceMonitorShown: (column: ColumnId, shown: boolean) => void;
+  /** Column widths of the Resource Monitor in px. Columns the user did not resize are left out. */
+  resourceMonitorColumns: Record<string, number>;
+  /** Set a column's width, or go back to the default with null. */
+  setResourceMonitorColumn: (column: string, width: number | null) => void;
+}
+
+/**
+ * What the user chose, from the list of hidden groups that older versions saved. The list held the
+ * defaults too, and browser pages were hidden in them, so that alone is no choice.
+ */
+function choicesFromHidden(hidden: readonly ResourceGroup[]): GroupChoices {
+  const hiddenThen: readonly ResourceGroup[] = ["editors", "browserPages", "diffs"];
+  const chosen: Partial<Record<ResourceGroup, boolean>> = {};
+  for (const { id } of RESOURCE_GROUPS) {
+    const isShown = !hidden.includes(id);
+    if (isShown === hiddenThen.includes(id)) chosen[id] = isShown;
+  }
+  // The user picked Only Terminals.
+  const others = ["languageServers", "detached", "loxel", ...hiddenThen] as const;
+  if (!hidden.includes("terminals") && others.every((id) => hidden.includes(id))) {
+    chosen.browserPages = false;
+    chosen.tools = false;
+  }
+  return chosen;
+}
+
+function savedGroups(persisted: unknown): GroupChoices {
+  const { resourceMonitorGroups, resourceMonitorHidden } = (persisted ?? {}) as {
+    resourceMonitorGroups?: GroupChoices;
+    resourceMonitorHidden?: ResourceGroup[];
+  };
+  if (resourceMonitorGroups) return resourceMonitorGroups;
+  return resourceMonitorHidden ? choicesFromHidden(resourceMonitorHidden) : {};
 }
 
 export const useUIStore = create<UIState>()(
@@ -77,6 +123,21 @@ export const useUIStore = create<UIState>()(
       setLogFilterSidebarOpen: (open) => set({ logFilterSidebarOpen: open }),
       logTextFilter: "",
       setLogTextFilter: (value) => set({ logTextFilter: value }),
+
+      resourceMonitorGroups: {},
+      setResourceMonitorGroups: (chosen) =>
+        set((s) => ({ resourceMonitorGroups: { ...s.resourceMonitorGroups, ...chosen } })),
+      resourceMonitorShown: {},
+      setResourceMonitorShown: (column, shown) =>
+        set((s) => ({ resourceMonitorShown: { ...s.resourceMonitorShown, [column]: shown } })),
+      resourceMonitorColumns: {},
+      setResourceMonitorColumn: (column, width) =>
+        set((s) => {
+          const { [column]: _previous, ...others } = s.resourceMonitorColumns;
+          return {
+            resourceMonitorColumns: width === null ? others : { ...others, [column]: width },
+          };
+        }),
     }),
     {
       name: `${STORAGE_PREFIX}-ui`,
@@ -90,10 +151,14 @@ export const useUIStore = create<UIState>()(
         logExcludedCategories: Array.from(state.logExcludedCategories),
         logFilterSidebarOpen: state.logFilterSidebarOpen,
         logTextFilter: state.logTextFilter,
+        resourceMonitorGroups: state.resourceMonitorGroups,
+        resourceMonitorShown: state.resourceMonitorShown,
+        resourceMonitorColumns: state.resourceMonitorColumns,
       }),
       merge: (persisted, current) => ({
         ...current,
         ...(persisted as object),
+        resourceMonitorGroups: savedGroups(persisted),
         favoriteBranches: new Set(
           (persisted as { favoriteBranches?: string[] })?.favoriteBranches ?? [],
         ),

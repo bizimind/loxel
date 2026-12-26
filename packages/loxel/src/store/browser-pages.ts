@@ -16,7 +16,9 @@
 import type { DockviewPanelApi } from "dockview-react";
 import { create } from "zustand";
 
-import { activeLayoutKey, type LayoutKey, layoutServer } from "./active-worktree";
+import { WINDOW_ID } from "@/lib/window-id";
+
+import { activeLayoutKey, type LayoutKey, layoutServer, layoutWorktree } from "./active-worktree";
 import { dropBrowserControlIntent, isBrowserPageControlled } from "./browser-control";
 import { hasPanelNotification, usePanelNotificationStore } from "./panel-notifications";
 import { useSettingsStore } from "./settings-store";
@@ -115,9 +117,8 @@ export function newBrowserPanelId(): string {
 }
 
 /**
- * Load panel `id`'s page on `url` now, in the background, if it isn't loaded: a page that browser
- * control waits on (`store/browser-control.ts`) can't wait for its panel to be shown, nor for its
- * panel to exist (an open queued for a worktree not shown creates it when the user goes there).
+ * Load panel `id`'s page on `url` in the background, if it isn't loaded. Browser control uses this,
+ * because it can't wait for the panel to be shown (`store/browser-control.ts`).
  */
 export function loadBrowserPage(
   id: string,
@@ -195,6 +196,11 @@ export function setBrowserPageWebContents(id: string, webContentsId: number): vo
   if (!page || page.webContentsId === webContentsId) return;
   setPages((pages) => {
     pages[id] = { ...page, webContentsId, frozen: false };
+  });
+  window.electronAPI?.setBrowserPagePlace(webContentsId, {
+    worktreePath: layoutWorktree(page.layoutKey)?.path ?? null,
+    windowId: WINDOW_ID,
+    panelId: id,
   });
 }
 
