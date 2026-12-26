@@ -25,6 +25,8 @@ import { RustCheckOnChange } from "./rust-check-on-change";
 import {
   findRustProject,
   isReadableRustManifest,
+  cargoConfigFor,
+  isCargoConfigPath,
   RUST_MANIFEST,
   untrustedNestedRepo,
 } from "./rust-project-lookup";
@@ -51,6 +53,8 @@ interface SessionState {
   openFiles: Set<string>;
   /** Manifests kept out for failing their check, until they pass it. */
   refusedManifests: Set<string>;
+  /** The projects the server was last given, which a reload loads again. */
+  served: string[];
   /** Check what is linked at the next refresh: first at the start, then after a manifest change. */
   recheckManifests: boolean;
   /** No refresh has checked yet, so what fails now has never loaded. */
@@ -78,6 +82,10 @@ const METHOD_NOT_FOUND = -32601;
 export const MAX_OPENED_RUST_PROJECTS = 10;
 
 const SETTINGS_SECTION = "rust-analyzer";
+
+/** Reported for a project whose Cargo configuration keeps it from loading until trusted. */
+const CARGO_CONFIG_RESTRICTION =
+  "Rust projects with their own Cargo configuration load once you trust the repository.";
 
 const TRUST_RESTRICTION =
   "Rust build scripts, proc macros and cargo check don't run, so generated code is unknown and many errors show no marker.";
@@ -154,6 +162,7 @@ export class RustLspManager extends WorktreeLspManager {
       looseFiles: new Set(),
       openFiles: new Set(),
       refusedManifests: new Set(),
+      served: [],
       recheckManifests: true,
       neverChecked: true,
       refreshing: Promise.resolve(),
@@ -198,7 +207,7 @@ export class RustLspManager extends WorktreeLspManager {
   protected override getInitializationOptions(session: WtLspSession): Record<string, unknown> {
     const state = this.states.get(session);
     if (!state?.plan) throw new Error("rust-analyzer session without a plan");
-    return this.settingsOf(state.plan, state);
+    return this.servedSettings(state.plan, state);
   }
 
   /**
@@ -211,7 +220,13 @@ export class RustLspManager extends WorktreeLspManager {
   ): Promise<unknown> {
     const state = this.states.get(session);
     if (section !== SETTINGS_SECTION || !state?.plan) return Promise.resolve(null);
-    return Promise.resolve(this.settingsOf(state.plan, state));
+    return Promise.resolve(this.servedSettings(state.plan, state));
+  }
+
+  /** The settings the server is given, remembering the projects it then loads. */
+  private servedSettings(plan: RunPlan, state: SessionState): Record<string, unknown> {
+    state.served = this.linkedManifests(state);
+    return this.settingsOf(plan, state);
   }
 
   private settingsOf(plan: RunPlan, state: SessionState): Record<string, unknown> {
@@ -220,7 +235,18 @@ export class RustLspManager extends WorktreeLspManager {
 
   private linkedManifests(state: SessionState): string[] {
     const manifests = new Set([...state.manifests, ...state.openedManifests]);
-    return [...manifests].filter((manifest) => !state.refusedManifests.has(manifest));
+    return [...manifests].filter(
+      (manifest) => !state.refusedManifests.has(manifest) && !this.isHeld(state, manifest),
+    );
+  }
+
+  /**
+   * Whether a project waits for trust: cargo applies the Cargo configuration it finds from the
+   * project's folder up, whose `[env]` reaches the compiler cargo starts to load the project, and
+   * nothing can turn that off. A restricted server neither links it nor checks it.
+   */
+  private isHeld(state: SessionState, manifest: string): boolean {
+    return state.plan?.repoTrusted === false && cargoConfigFor(manifest) !== null;
   }
 
   /**
@@ -326,6 +352,10 @@ export class RustLspManager extends WorktreeLspManager {
   }
 
   override notifyWatchedFilesChanged(wtPath: string, paths: readonly string[]): void {
+    // Before the server hears of a change, which can make it reload its projects: a restricted
+    // server that has a project under Cargo configuration now, also one outside the worktree that
+    // no watcher sees, starts over instead.
+    this.restartRestrictedForCargoConfig(wtPath, paths.some(isCargoConfigPath));
     super.notifyWatchedFilesChanged(wtPath, paths);
     const manifestChanged = paths.some((changed) => path.basename(changed) === RUST_MANIFEST);
     const root = path.resolve(wtPath);
@@ -355,7 +385,7 @@ export class RustLspManager extends WorktreeLspManager {
     const parts = relPath.split("/");
     if (parts.includes("target")) return;
     const absolute = path.join(wtPath, relPath);
-    if (parts.at(-1) === RUST_MANIFEST) {
+    if (parts.at(-1) === RUST_MANIFEST || isCargoConfigPath(absolute)) {
       this.notifyWatchedFilesChanged(wtPath, [absolute]);
       return;
     }
@@ -449,10 +479,13 @@ export class RustLspManager extends WorktreeLspManager {
         state.looseFiles.add(project.file);
         continue;
       }
-      if (
-        state.openedManifests.size + (state.looseFiles.size > 0 ? 1 : 0) >=
-        MAX_OPENED_RUST_PROJECTS
-      ) {
+      // Held, it loads nothing, so it takes no place under the limit.
+      if (this.isHeld(state, project.manifest)) {
+        state.openedManifests.add(project.manifest);
+        continue;
+      }
+      const opened = [...state.openedManifests].filter((manifest) => !this.isHeld(state, manifest));
+      if (opened.length + (state.looseFiles.size > 0 ? 1 : 0) >= MAX_OPENED_RUST_PROJECTS) {
         this.report(
           session,
           "project-limit",
@@ -472,6 +505,7 @@ export class RustLspManager extends WorktreeLspManager {
     if (!session.repoTrusted && this.linkedManifests(state).length > 0) {
       reportRepoRestriction(wtPath, TRUST_RESTRICTION);
     }
+    this.reportHeldProjects(session, state);
     // The answer can have changed during the checks above, which only this catches.
     if (this.holdsUntrustedRepo(session, state)) {
       this.restart(session, "a project is now in an untrusted repository");
@@ -504,6 +538,7 @@ export class RustLspManager extends WorktreeLspManager {
     const refuseFailures = state.neverChecked;
     state.neverChecked = false;
     for (const manifest of new Set([...linked, ...refused])) {
+      if (this.isHeld(state, manifest)) continue;
       const problem = await rustManifestProblem(plan, manifest);
       if (!this.isSessionLive(session)) return false;
       if (problem === null) {
@@ -560,6 +595,37 @@ export class RustLspManager extends WorktreeLspManager {
     if (!this.isSessionLive(session)) return;
     if (next.kind === "run" && next.key === state.plan?.key) return;
     this.restart(session, "rust toolchain changed");
+  }
+
+  /** Tell the user about each project held for its Cargo configuration, naming the file. */
+  private reportHeldProjects(session: WtLspSession, state: SessionState): void {
+    if (session.repoTrusted) return;
+    for (const manifest of new Set([...state.manifests, ...state.openedManifests])) {
+      const config = cargoConfigFor(manifest);
+      if (config === null) continue;
+      reportRepoRestriction(session.wtPath, CARGO_CONFIG_RESTRICTION);
+      const folder = path.relative(session.wtPath, path.dirname(manifest)) || "the worktree root";
+      this.report(
+        session,
+        `cargo-config:${manifest}`,
+        `The Rust project in ${folder} loads once you trust the repository: Cargo would apply ${config}, which can set what the compiler runs with.`,
+      );
+    }
+  }
+
+  /**
+   * Restart the restricted servers of `wtPath` when a Cargo configuration file there changed, so
+   * they start over with what is held now, or when one was given a project that is held now.
+   */
+  private restartRestrictedForCargoConfig(wtPath: string, configChanged: boolean): void {
+    const root = path.resolve(wtPath);
+    for (const session of [...this.sessions.values()]) {
+      if (path.resolve(session.wtPath) !== root || session.repoTrusted) continue;
+      const served = this.states.get(session)?.served ?? [];
+      if (configChanged || served.some((manifest) => cargoConfigFor(manifest) !== null)) {
+        this.restart(session, "Cargo configuration changed");
+      }
+    }
   }
 
   private restart({ ws, wtPath }: WtLspSession, why: string): void {
