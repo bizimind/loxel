@@ -19,7 +19,6 @@ import {
   type CounterSample,
   type ProcessCounters,
   type SampledProcess,
-  UNKNOWN_COUNTERS,
   countersBefore,
   perSecond,
   readCounters,
@@ -158,21 +157,21 @@ export class ResourceMonitor {
 
     const sampled = new Map<number, SampledProcess>();
     const processes: ProcessUsage[] = [];
-    // Their parent gets all they used once it collects them. Until then they keep the counters of
-    // the last sample, so that what they used after it is not lost.
-    const keep = (process: ListedProcess) => {
-      const { pid, started, parent } = process;
-      const kept = countersBefore(before, process) ?? counters.get(pid) ?? UNKNOWN_COUNTERS;
-      sampled.set(pid, { ...kept, started, parent });
-    };
-    for (const zombie of zombies) if (counters.has(zombie.pid)) keep(zombie);
+    for (const zombie of zombies) {
+      const { pid, started, parent } = zombie;
+      const read = counters.get(pid);
+      if (!read) continue;
+      // Its parent gets all it used once it collects it. Until then it keeps the counters of the
+      // last sample, so that what it used after that is not lost.
+      sampled.set(pid, { ...(countersBefore(before, zombie) ?? read), started, parent });
+    }
     for (const process of owned) {
       const { pid, started, parent, name, owner, ownerParent } = process;
       const read = counters.get(pid);
       if (!read) continue;
       const detail = details.get(pid);
       if (!detail) {
-        keep(process);
+        sampled.set(pid, { ...read, started, parent });
         continue;
       }
       const now: ProcessCounters = {

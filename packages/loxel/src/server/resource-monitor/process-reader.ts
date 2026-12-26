@@ -17,6 +17,9 @@ export function limitCommand(command: string): string {
 /** The flag in `ps` for a process that does not collect its children (`P_NOCLDWAIT`). */
 const MACOS_DISCARDS_CHILDREN = 0x4000_0000;
 
+/** The name of a process that emptied its own command line. */
+const NO_NAME = "(no name)";
+
 export interface ListedProcess {
   pid: number;
   parent: number;
@@ -56,9 +59,9 @@ async function ps(args: readonly string[]): Promise<string> {
 
 export function parseProcessList(stdout: string): ListedProcess[] {
   return stdout.split("\n").flatMap((line) => {
-    // The command comes last because it can contain spaces. `lstart` is always five words.
+    // The command comes last because it can contain spaces. A program can also make it empty. `lstart` is always five words.
     const match =
-      /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(\S.*)$/.exec(
+      /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)(?:\s+(\S.*))?\s*$/.exec(
         line,
       );
     if (!match) return [];
@@ -71,9 +74,10 @@ export function parseProcessList(stdout: string): ListedProcess[] {
         tty: /^\?+$|^-$/.test(tty) ? null : tty,
         residentBytes: Number(kilobytes) * 1024,
         stopped: isStoppedState(state),
-        zombie: state.startsWith("Z"),
+        // Linux shows a process as `Zl` if only its first thread has ended. It is still running.
+        zombie: state.startsWith("Z") && !state.includes("l"),
         // macOS prints a path. The name of a login shell starts with a dash.
-        name: (command.trim().split("/").pop() ?? command).replace(/^-/, ""),
+        name: (command.trim().split("/").pop() ?? command).replace(/^-/, "") || NO_NAME,
       },
     ];
   });
@@ -102,16 +106,17 @@ async function readMacDetails(
 ): Promise<Map<number, ProcessDetails>> {
   const pids = processes.map(({ pid }) => pid).join(",");
   const stdout = await ps(["-ww", "-o", "pid=,time=,flags=,command=", "-p", pids]);
-  const resident = new Map(processes.map(({ pid, residentBytes }) => [pid, residentBytes]));
+  const listed = new Map(processes.map((process) => [process.pid, process]));
   const details = new Map<number, ProcessDetails>();
   for (const line of stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\S+)\s+([0-9a-f]+)\s+(\S.*)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\S+)\s+([0-9a-f]+)(?:\s+(\S.*))?\s*$/.exec(line);
     if (!match) continue;
     const [, number, time = "", flags = "", command = ""] = match;
     const pid = Number(number);
     details.set(pid, {
-      command: limitCommand(command),
-      memoryBytes: readMacUsage(pid)?.footprintBytes ?? resident.get(pid) ?? 0,
+      // For a process without a name, `ps` prints part of its environment, which can hold secrets.
+      command: listed.get(pid)?.name === NO_NAME ? "" : limitCommand(command),
+      memoryBytes: readMacUsage(pid)?.footprintBytes ?? listed.get(pid)?.residentBytes ?? 0,
       psCpuSeconds: parseCpuTime(time),
       discardsChildren: (Number.parseInt(flags, 16) & MACOS_DISCARDS_CHILDREN) !== 0,
     });

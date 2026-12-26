@@ -122,6 +122,16 @@ describe("withEnded", () => {
     expect(before.get(1)?.finishedCpuSeconds).toBe(5);
   });
 
+  test("counts an orphan too little rather than twice, as any process above can get it", () => {
+    // 3 ended after its parent 2, and 0 or 1 collected it.
+    const above = new Map([[0, sampled(-1)], ...before]);
+    const there = new Map([[0, { started: 100 }], ...now]);
+    expect(withEnded(above, there, true).get(0)?.finishedCpuSeconds).toBe(40);
+    expect(withEnded(above, there, true).get(1)?.finishedCpuSeconds).toBe(72);
+    // On macOS it moves to the system's first process.
+    expect(withEnded(above, there, false).get(0)?.finishedCpuSeconds).toBe(0);
+  });
+
   test("leaves the disk use alone on macOS, which does not pass it on", () => {
     expect(withEnded(before, now, false).get(1)?.disk).toEqual(disk(10));
   });

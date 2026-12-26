@@ -42,6 +42,19 @@ describe("parseProcessList", () => {
     ]);
   });
 
+  test("lists a process that emptied its name", () => {
+    const [process] = parseProcessList("  78    77 S+   pts/3     900 Fri Dec 25 05:01:02 2026 ");
+    expect(process).toMatchObject({ pid: 78, name: "(no name)" });
+  });
+
+  test("does not take a process whose first thread has ended for a zombie", () => {
+    const rows = ["Z", "Z+", "Zl", "Zsl+"].map(
+      (state) => `78 77 ${state} pts/3 900 Fri Dec 25 05:01:02 2026 node <defunct>`,
+    );
+    const zombies = rows.map((row) => parseProcessList(row)[0]?.zombie);
+    expect(zombies).toEqual([true, true, false, false]);
+  });
+
   test("tells a stopped process, but not one a debugger holds", () => {
     const row = (state: string) => `78 77 ${state} pts/3 900 Fri Dec 25 05:01:02 2026 bash`;
     const stopped = ["Ss", "Ts", "T+", "TN+", "t"].map((state) => parseProcessList(row(state)));

@@ -33,7 +33,7 @@ const NOTHING_USED: ProcessCounters = {
   disk: { read: 0, written: 0 },
 };
 
-export const UNKNOWN_COUNTERS: ProcessCounters = {
+const UNKNOWN_COUNTERS: ProcessCounters = {
   cpuSeconds: null,
   finishedCpuSeconds: null,
   disk: null,
@@ -176,15 +176,19 @@ export function perSecond(
 }
 
 /**
- * The system adds the CPU time of an ended process to its parent, and Linux its disk use too
- * (`passesDisk`). What the last sample already counted would then count again. Returns `before` with
+ * The system adds the CPU time of an ended process to the parent that collects it, and Linux its
+ * disk use too. What the last sample already counted would then count again. Returns `before` with
  * the counters of the processes that are gone since added to the closest process above them that is
  * in `now`. If one of them is not known, neither is that of the process above.
+ *
+ * On Linux, a process whose parent has ended can move to one further up (a "subreaper", as in a
+ * container). If both ended, it is not known who collected it, so all processes above get it: that
+ * shows too little for one sample, rather than its time twice.
  */
 export function withEnded(
   before: ReadonlyMap<number, SampledProcess>,
   now: ReadonlyMap<number, Pick<SampledProcess, "started">>,
-  passesDisk: boolean,
+  isLinux: boolean,
 ): ReadonlyMap<number, SampledProcess> {
   const isThere = (pid: number, { started }: SampledProcess) => {
     const process = now.get(pid);
@@ -193,20 +197,25 @@ export function withEnded(
   const corrected = new Map(before);
   for (const [pid, ended] of before) {
     if (isThere(pid, ended)) continue;
-    const passed = new Set([pid]);
-    let above = ended.parent;
-    for (let at = before.get(above); at && !isThere(above, at); at = before.get(above)) {
-      if (passed.has(above)) break;
-      passed.add(above);
-      above = at.parent;
-    }
-    const heir = corrected.get(above);
-    if (!heir || passed.has(above)) continue;
     const cpuSeconds = addKnown(ended.cpuSeconds, ended.finishedCpuSeconds);
-    corrected.set(above, {
-      ...withoutFinished(heir, cpuSeconds),
-      disk: passesDisk ? addDisk(heir.disk, ended.disk) : heir.disk,
-    });
+    let hasParent = true;
+    // Protects against a loop, which reused numbers could make.
+    const passed = new Set([pid]);
+    for (let above = ended.parent; !passed.has(above);) {
+      passed.add(above);
+      const heir = corrected.get(above);
+      if (!heir) break;
+      if (isThere(above, heir)) {
+        corrected.set(above, {
+          ...withoutFinished(heir, cpuSeconds),
+          disk: isLinux ? addDisk(heir.disk, ended.disk) : heir.disk,
+        });
+        if (hasParent || !isLinux) break;
+      } else {
+        hasParent = false;
+      }
+      above = heir.parent;
+    }
   }
   return corrected;
 }

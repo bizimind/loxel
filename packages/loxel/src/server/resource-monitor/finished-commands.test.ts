@@ -1,4 +1,4 @@
-/** Real processes that end between two samples. None of these tests sends a signal. */
+/** Real processes, most ending between two samples. None of these tests sends a signal. */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 
 import { ResourceMonitor } from "./resource-monitor";
@@ -31,6 +31,7 @@ while (<STDIN>) {
   if ($do eq "end") { close $hold; waitpid $child, 0 }
   if ($do eq "leave") { $child = start(sub { burn($seconds) }) }
   if ($do eq "collect") { waitpid $child, 0 }
+  if ($do eq "unname") { $0 = "" }
   if ($do eq "ignore") { $SIG{CHLD} = "IGNORE" }
   print(($child // 0) . "\n");
 }`;
@@ -76,7 +77,8 @@ function startShell() {
   let last = { began: 0, ended: 0 };
   /**
    * Takes a sample. Returns the least and the most CPU time the finished commands of a process can
-   * have used since the one before. The exact time between the two is not known here.
+   * have used since the one before. The exact time between the two is not known here. Throws if it
+   * was not measured.
    */
   const sample = async () => {
     const began = performance.now();
@@ -85,11 +87,12 @@ function startShell() {
     const [shortest, longest] = [began - last.ended, ended - last.began];
     last = { began, ended };
     return (pid: number) => {
-      const percent = processes.find((listed) => listed.pid === pid)?.finishedCpuPercent ?? 0;
+      const percent = processes.find((listed) => listed.pid === pid)?.finishedCpuPercent;
+      if (typeof percent !== "number") throw new Error(`Process ${pid} has no number`);
       return { least: (percent * shortest) / 1e5, most: (percent * longest) / 1e5 };
     };
   };
-  return { pid: proc.pid, tell, sample, close };
+  return { pid: proc.pid, tell, sample, close, monitor };
 }
 
 function isZombie(pid: number): boolean {
@@ -141,9 +144,19 @@ test("counts a command its parent collects late, once it does", async () => {
 });
 
 test("leaves out the commands of a process that ignores their end", async () => {
-  const { pid, tell, sample } = startShell();
+  const { pid, tell, monitor } = startShell();
   await tell("ignore");
-  await sample();
+  await monitor.usage();
   await tell(`run ${SECONDS}`);
-  expect((await sample())(pid).least).toBeLessThan(LITTLE);
+  const { processes } = await monitor.usage();
+  // macOS counts them twice, and Linux not at all.
+  const expected = process.platform === "darwin" ? null : 0;
+  expect(processes.find((listed) => listed.pid === pid)?.finishedCpuPercent).toBe(expected);
+});
+
+test("shows nothing of the environment of a process without a name", async () => {
+  const { pid, tell, monitor } = startShell();
+  await tell("unname");
+  const { processes } = await monitor.usage();
+  expect(processes.find((listed) => listed.pid === pid)?.command).not.toContain("=");
 });

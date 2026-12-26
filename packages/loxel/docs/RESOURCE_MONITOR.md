@@ -39,8 +39,8 @@ Where the time cannot be told exactly, too little is counted rather than too muc
 
 - **Ended but not collected yet** (a zombie). Its time has not reached the parent, so the last sample's counters are kept until it does.
 - **Collected during a sample.** Its parent may have been read before or after getting the time, so `readTogether` reads all counters again until no process went away meanwhile.
-- **A parent that ends before its child.** The child's time then reaches nothing above. If both end between two samples, it is taken off all the same, and that sample shows less for the process above them.
-- **A process that ignores the end of its children** (`discardsChildren`). Linux adds nothing, and macOS adds the time twice, so it is left out.
+- **A parent that ends before its child.** The child's time then goes to the system's first process, or on Linux to a process above that takes in orphans, as in a container. If both end between two samples, it is taken off the process above them all the same (on Linux, off every one above), and that sample shows less for them.
+- **A process that ignores the end of its children** (`discardsChildren`). Linux adds nothing, and macOS adds the time twice, so it is left out. One that itself starts and ends between two samples cannot be recognized, and its children count twice on macOS.
 - **`exec`** sets the counter back to zero on macOS, so that sample shows less.
 - **Another user's process**, such as `sudo`, cannot be read on macOS. When it ends, its parent's finished commands are not known for that sample.
 
