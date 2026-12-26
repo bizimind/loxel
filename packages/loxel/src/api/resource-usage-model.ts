@@ -14,6 +14,8 @@ export const ProcessOwnerSchema = z.discriminatedUnion("kind", [
     name: z.string(),
     worktreePath: z.string().nullable(),
   }),
+  /** Another tool the server runs, such as git. `worktreePath` is null if it has no worktree. */
+  z.object({ kind: z.literal("tool"), name: z.string(), worktreePath: z.string().nullable() }),
   z.object({ kind: z.literal("loxel"), part: z.enum(["app", "server", "terminalHost"]) }),
   /** Started in a terminal, but no longer below its shell. */
   z.object({
@@ -70,6 +72,23 @@ const TerminalUsageSchema = z.object({
 });
 export type TerminalUsage = z.infer<typeof TerminalUsageSchema>;
 
+/** The runs of a tool the server starts, in one worktree. Most end before a sample can see them. */
+const ToolUsageSchema = z.object({
+  name: z.string(),
+  /** Null if it works for no worktree. */
+  worktreePath: z.string().nullable(),
+  /** Runs started in the last minute. */
+  runs: z.number().int(),
+  /** The same for each git subcommand, most first. Empty for other tools. */
+  commands: z.array(z.object({ name: z.string(), runs: z.number().int() })),
+  /**
+   * Percent of one core since the last sample, by the runs that are not in `processes`. Null for
+   * the first sample.
+   */
+  cpuPercent: z.number().nullable(),
+});
+export type ToolUsage = z.infer<typeof ToolUsageSchema>;
+
 /** Use of the whole computer. */
 const MachineUsageSchema = z.object({
   /** Percent of all cores together. Null for the first sample. */
@@ -85,6 +104,7 @@ export const ResourceUsageSchema = z.object({
   machine: MachineUsageSchema,
   processes: z.array(ProcessUsageSchema),
   terminals: z.array(TerminalUsageSchema),
+  tools: z.array(ToolUsageSchema),
 });
 export type ResourceUsage = z.infer<typeof ResourceUsageSchema>;
 

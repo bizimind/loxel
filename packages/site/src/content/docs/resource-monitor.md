@@ -11,7 +11,7 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 
 ## Find what's heavy
 
-**By Worktree** shows a tree: project, worktree, then its terminals, language servers and browser pages. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU**, **Memory** or **Disk** to sort by own use instead, or drag the line beside its name to resize it.
+**By Worktree** shows a tree: project, worktree, then its terminals, language servers, browser pages, and the [tools Loxel runs](#git-and-other-tools) for it. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU**, **Memory** or **Disk** to sort by own use instead, or drag the line beside its name to resize it.
 
 | Column        | What it shows                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------- |
@@ -34,7 +34,7 @@ When a command starts many copies of itself, they share one row with a count, li
 
 Type in the filter to find a process by its name or command.
 
-**Show** picks what is listed: terminals, language servers, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors and diffs are hidden at first, because they have no process of their own.
+**Show** picks what is listed: terminals, language servers, Git and other tools, editors, browser pages, diffs, detached processes and Loxel itself. Choose **Only Terminals** to see just your agents and what they run. Everything running in a terminal stays listed under it. Your choice is remembered, and the bars at the top always count everything. Editors and diffs are hidden at first, because they have no process of their own.
 
 ## Browser pages
 
@@ -71,6 +71,12 @@ The terminal's tab shows a snowflake while it's frozen, and the terminal itself 
 
 Some processes outlive the terminal they were started in, like a dev server left behind after its agent finished. They're listed under **Detached**, with the worktree they came from, so you can end the ones you no longer need. Loxel can't always tell where such a process came from, so the list may miss some.
 
+## Git and other tools
+
+Loxel runs tools of its own for each worktree: Git for changes and history, a search tool, formatters when you save, and some linters. Each has one row in its worktree, like `git`, with how often it ran in the last minute. Worktrees with nothing else to list don't get a row for this: their runs are added up under **Loxel itself**. Point at the count of `git` to see which Git commands they were. This doesn't include what you or your agents run in a terminal, which is listed under that terminal.
+
+Most of these finish in a fraction of a second. Their **CPU** still counts, but **Memory** and **Disk** only show the ones running at that moment. Some formatters and linters aren't listed separately yet and are counted under **Loxel itself**.
+
 ## Loxel itself
 
-**Loxel itself** is the app, its server, and the processes that keep your terminals running across restarts. What the browser needs for all tabs together, such as drawing them, is counted here too.
+**Loxel itself** is the app, its server, and the processes that keep your terminals running across restarts. What the browser needs for all tabs together, such as drawing them, is counted here too, and so are tools that don't work for a single worktree.

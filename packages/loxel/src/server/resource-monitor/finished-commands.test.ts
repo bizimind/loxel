@@ -1,6 +1,11 @@
 /** Real processes, most ending between two samples. None of these tests sends a signal. */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 
+import type { ResourceUsage } from "@/api/resource-usage-model";
+import { buildResourceTree } from "@/lib/resource-tree";
+
+import { cpuSecondsOf } from "../git-commands/git-exec";
+import { ToolRuns } from "../tool-runs";
 import { ResourceMonitor } from "./resource-monitor";
 
 // The tests wait for real processes, which a busy computer runs slowly. This only ends a hung one.
@@ -43,12 +48,15 @@ const LITTLE = 0.3;
 const shells: { close: () => Promise<unknown> }[] = [];
 afterEach(() => Promise.all(shells.splice(0).map(({ close }) => close())));
 
-function startShell() {
+/** With `tools`, the shell is a run of git that the server started, instead of a terminal's. */
+function startShell(tools?: ToolRuns) {
   const proc = Bun.spawn(["perl", "-e", SHELL], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "inherit",
   });
+  const endRun = tools?.start({ name: "git", dir: "/w", pid: proc.pid });
+  if (endRun) void proc.exited.then(() => endRun(cpuSecondsOf(proc)));
   const close = async () => {
     await proc.stdin.end();
     await proc.exited;
@@ -68,11 +76,12 @@ function startShell() {
       app: null,
       server: process.pid,
       terminalHosts: [],
-      terminals: [terminal],
+      terminals: tools ? [] : [terminal],
       languageServers: [],
     }),
     "/nowhere/cli.sock",
     0,
+    tools,
   );
   let last = { began: 0, ended: 0 };
   /**
@@ -111,6 +120,60 @@ test("counts a command that started and ended between two samples, once", async 
   expect(most).toBeGreaterThan(SECONDS - 0.05);
   expect(least).toBeLessThan(SECONDS + LITTLE);
   expect((await sample())(pid).least).toBeLessThan(LITTLE);
+});
+
+/** All CPU use in the tree, without what the server uses itself, and the part in rows for tools. */
+function treeUse(usage: ResourceUsage) {
+  const names = { worktree: () => null, languageServer: () => undefined };
+  const tree = buildResourceTree(usage, { names, tabs: [], pages: [], hidden: new Set() });
+  const total = tree.reduce((sum, node) => sum + (node.total.cpu ?? 0), 0);
+  const server = usage.processes.find(({ pid }) => pid === process.pid)?.cpuPercent ?? 0;
+  const tools = usage.tools.reduce((sum, { cpuPercent }) => sum + (cpuPercent ?? 0), 0);
+  return { all: total - server, tools };
+}
+
+test.each([
+  { when: "started and ended between two samples", isSampled: false },
+  { when: "was sampled while it ran", isSampled: true },
+])("counts a git run once in the whole tree if it $when", async ({ isSampled }) => {
+  const tools = new ToolRuns();
+  const server = new ResourceMonitor(
+    () => ({
+      app: null,
+      server: process.pid,
+      terminalHosts: [],
+      terminals: [],
+      languageServers: [],
+    }),
+    "/nowhere/cli.sock",
+    0,
+    tools,
+  );
+  let began = performance.now();
+  if (!isSampled) await server.usage();
+  let sampled = performance.now();
+  const { tell, close } = startShell(tools);
+  if (isSampled) {
+    await tell(`burn ${SECONDS}`);
+    began = performance.now();
+    await server.usage();
+    sampled = performance.now();
+  }
+  await tell(`burn ${SECONDS}`);
+  await tell(`run ${SECONDS}`);
+  await close();
+  const closed = performance.now();
+  const { all, tools: ofTools } = treeUse(await server.usage());
+  const ended = performance.now();
+  const [shortest, longest] = [(closed - sampled) / 1e5, (ended - began) / 1e5];
+  // The row for git has exactly its time.
+  const used = 2 * SECONDS;
+  expect(ofTools * longest).toBeGreaterThan(used - 0.05);
+  expect(ofTools * shortest).toBeLessThan(used + LITTLE);
+  // The tree also has the monitor's own `ps`, slow with many processes, but not the time twice.
+  expect(all / ofTools).toBeLessThan(2);
+  // The next sample has nothing more of it.
+  expect(treeUse(await server.usage()).tools).toBe(0);
 });
 
 test("does not count again what a command used before the last sample", async () => {

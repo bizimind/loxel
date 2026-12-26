@@ -228,6 +228,31 @@ export function withoutFinished(before: SampledProcess, cpuSeconds: number | nul
   return { ...before, finishedCpuSeconds: addKnown(before.finishedCpuSeconds, cpuSeconds) };
 }
 
+/**
+ * How much of the CPU time of each run in `ended` the last sample did not have. `withEnded` takes
+ * off what it had of a run and of the processes below it that are gone too, so this is the rest.
+ * Null if it is not known.
+ */
+export function unshownCpuSeconds(
+  ended: readonly { pid: number; cpuSeconds: number | null }[],
+  before: ReadonlyMap<number, SampledProcess>,
+  now: ReadonlyMap<number, Pick<SampledProcess, "started">>,
+  isLinux: boolean,
+): (number | null)[] {
+  // As if the runs were still there, so that each gets the time of what ended below it.
+  const sampledRuns = ended.flatMap(({ pid }) => {
+    const run = before.get(pid);
+    return run ? [[pid, run] as const] : [];
+  });
+  const kept = withEnded(before, new Map([...now, ...sampledRuns]), isLinux);
+  return ended.map(({ pid, cpuSeconds }) => {
+    const run = kept.get(pid);
+    if (!run) return cpuSeconds;
+    const shown = addKnown(run.cpuSeconds, run.finishedCpuSeconds);
+    return cpuSeconds === null || shown === null ? null : Math.max(0, cpuSeconds - shown);
+  });
+}
+
 const addKnown = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
 
 const addDisk = (a: DiskBytes | null, b: DiskBytes | null): DiskBytes | null =>

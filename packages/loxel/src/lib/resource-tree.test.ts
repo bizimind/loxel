@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import type { ProcessOwner, ProcessUsage, ResourceUsage } from "@/api/resource-usage-model";
+import type {
+  ProcessOwner,
+  ProcessUsage,
+  ResourceUsage,
+  ToolUsage,
+} from "@/api/resource-usage-model";
 import type { BrowserPageProcesses } from "@/electron/browser-page-protocol";
 
 import {
@@ -59,7 +64,7 @@ function proc(
   };
 }
 
-function usageOf(processes: ProcessUsage[]): ResourceUsage {
+function usageOf(processes: ProcessUsage[], tools: ToolUsage[] = []): ResourceUsage {
   return {
     machine: { cpuPercent: 1, cores: 8, memoryUsedBytes: 1, memoryTotalBytes: 2, swapUsedBytes: 0 },
     processes,
@@ -73,6 +78,7 @@ function usageOf(processes: ProcessUsage[]): ResourceUsage {
         isFrozen: false,
       },
     ],
+    tools,
   };
 }
 
@@ -153,6 +159,90 @@ describe("buildResourceTree", () => {
     // Restarted, not ended.
     expect(server.processes).toBeUndefined();
     expect(find(tree, `worktree:${WORKTREE}`).total.memory).toBe(100);
+  });
+
+  describe("tools", () => {
+    const tool = (use: Partial<ToolUsage> = {}): ToolUsage => ({
+      name: "git",
+      worktreePath: WORKTREE,
+      runs: 3,
+      commands: [],
+      cpuPercent: 5,
+      ...use,
+    });
+    const options = { names, tabs: [], pages: [], hidden: new Set(DEFAULT_HIDDEN_GROUPS) };
+    const inWorktree = (usage: ResourceUsage) =>
+      find(buildResourceTree(usage, options), `worktree:${WORKTREE}`);
+    const owner: ProcessOwner = { kind: "tool", name: "git", worktreePath: WORKTREE };
+
+    test("have one row in their worktree, for the runs that ended and those that did not", () => {
+      const running = [proc(7, null, "git", owner), proc(8, 7, "ssh", owner)];
+      const usage = usageOf(running, [tool()]);
+      const worktree = inWorktree(usage);
+      const row = worktree.children.find(({ kind }) => kind === "tool");
+      expect(row).toMatchObject({
+        label: "git",
+        detail: "3 runs in the last minute",
+        own: { cpu: 6, memory: 10 },
+        total: { cpu: 7, memory: 20 },
+        size: 2,
+      });
+      expect(worktree.total.cpu).toBe(7);
+      expect(totalUsage(usage).cpu).toBe(7);
+      // Loxel runs it, so the user cannot end it.
+      expect(row!.children[0]!.processes).toBeUndefined();
+      // The flat list has the tool as one row too, with the processes below it on their own.
+      const flat = flattenProcesses([worktree]).map(({ node }) => node.label);
+      expect(flat.filter((label) => label !== "Terminal")).toEqual(["git", "ssh"]);
+    });
+
+    test("have a row while they run, however long ago they started", () => {
+      const row = inWorktree(usageOf([proc(7, null, "git", owner)])).children.find(
+        ({ kind }) => kind === "tool",
+      );
+      expect(row).toMatchObject({ label: "git", total: { memory: 10 } });
+      expect(row!.detail).toBeUndefined();
+    });
+
+    test("share a row under Loxel itself for worktrees with nothing else listed", () => {
+      const status = (count: number) => [{ name: "status", runs: count }];
+      const usage = usageOf(
+        [],
+        [
+          tool(),
+          tool({ worktreePath: "/repo/a", runs: 2, commands: status(2) }),
+          tool({ worktreePath: "/repo/b", runs: 1, commands: status(1) }),
+          tool({ worktreePath: null, runs: 1, commands: [{ name: "log", runs: 1 }] }),
+        ],
+      );
+      const tree = buildResourceTree(usage, options);
+      expect(() => find(tree, "worktree:/repo/a")).toThrow();
+      expect(find(tree, `worktree:${WORKTREE}`).total.cpu).toBe(5);
+      expect(find(tree, "loxel").children).toMatchObject([
+        {
+          label: "git",
+          detail: "4 runs in the last minute · 2 worktrees",
+          hint: "Includes 2 worktrees with nothing else listed\nstatus: 3\nlog: 1",
+          total: { cpu: 15 },
+        },
+      ]);
+
+      // The same once the user hides what else the worktree has.
+      const hidden = new Set<ResourceGroup>(["terminals"]);
+      const [loxel, ...others] = buildResourceTree(usage, { ...options, hidden });
+      expect(others).toEqual([]);
+      expect(loxel!.children).toMatchObject([
+        { detail: "7 runs in the last minute · 3 worktrees" },
+      ]);
+    });
+
+    test("are under Loxel itself without a worktree, and hidden with their group", () => {
+      const usage = usageOf([], [tool({ worktreePath: null, runs: 1 })]);
+      const loxel = find(buildResourceTree(usage, options), "loxel");
+      expect(loxel.children).toMatchObject([{ label: "git", detail: "1 run in the last minute" }]);
+      const hidden = new Set<ResourceGroup>(["tools"]);
+      expect(find(buildResourceTree(usage, { ...options, hidden }), "loxel").children).toEqual([]);
+    });
   });
 
   test("lists tabs without a process only when asked, linked to the servers they use", () => {
