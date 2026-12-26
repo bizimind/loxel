@@ -100,6 +100,12 @@ function question(node: ResourceNode, kind: StopKind) {
   }
 }
 
+/** Freeze or resume a terminal. It loses nothing, so the user is not asked. */
+export async function setNodeFrozen(node: ResourceNode, isFrozen: boolean): Promise<void> {
+  if (node.terminalId === undefined) return;
+  await api.setTerminalFrozen(localServerId(), node.terminalId, isFrozen);
+}
+
 /** Ask the user, then stop `node`. Resolves to false if the user cancels. */
 export async function stopNode(node: ResourceNode, kind: StopKind): Promise<boolean> {
   const confirmed = await requestConfirmation({

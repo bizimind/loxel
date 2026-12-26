@@ -8,6 +8,7 @@ import {
   ClockArrowDownIcon,
   Link2Icon,
   type LucideIcon,
+  SnowflakeIcon,
 } from "lucide-react";
 import { type MouseEvent, type TouchEvent, useState } from "react";
 
@@ -508,7 +509,14 @@ function ResourceRow({
               {place || node.detail}
             </span>
           )}
-          {node.lastActiveAt ? <LastActive at={node.lastActiveAt} /> : null}
+          {node.isFrozen ? (
+            <span className="text-link flex shrink-0 items-center gap-1">
+              <SnowflakeIcon className="size-3" aria-hidden />
+              Frozen
+            </span>
+          ) : (
+            node.lastActiveAt && <LastActive at={node.lastActiveAt} />
+          )}
         </div>
       </td>
       {bars.map(({ column, full }) => (

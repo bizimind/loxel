@@ -4,7 +4,8 @@
  */
 import { readFile } from "node:fs/promises";
 
-import { PS_ENV, parseProcessStart } from "../kill-process-tree";
+import { PS_ENV, isStoppedState, parseProcessStart } from "@/lib/process-tree";
+
 import { readMacUsage } from "./macos-rusage";
 
 /** Only extreme command lines are longer. They are cut, and marked so that a copy shows it. */
@@ -24,6 +25,8 @@ export interface ListedProcess {
   /** Its terminal device (`ttys012`, `pts/3`), or null. */
   tty: string | null;
   residentBytes: number;
+  /** Stopped by a signal: frozen, or suspended with Ctrl+Z. */
+  stopped: boolean;
   name: string;
 }
 
@@ -72,6 +75,7 @@ export function parseProcessList(stdout: string): ListedProcess[] {
         started: parseProcessStart(lstart),
         tty: /^\?+$|^-$/.test(tty) ? null : tty,
         residentBytes: Number(kilobytes) * 1024,
+        stopped: isStoppedState(state),
         // macOS prints a path. The name of a login shell starts with a dash.
         name: (command.trim().split("/").pop() ?? command).replace(/^-/, ""),
       },

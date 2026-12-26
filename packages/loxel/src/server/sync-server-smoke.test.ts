@@ -35,6 +35,7 @@ import {
   SYNC_EVENT_DEADLINE_MS,
   type SyncRepo,
 } from "@/test/git-sync-harness";
+import { stopHosts } from "@/test/terminal-hosts";
 import { until } from "@/test/until";
 
 import { TITLE_KEY } from "./project-worktrees";
@@ -209,7 +210,11 @@ describe.each(["bare", "regular"] as const)("real server, %s repo", (layout) => 
     socket?.close();
     server?.kill();
     await server?.exited;
-    if (stateDir) rmSync(stateDir, { recursive: true, force: true });
+    if (stateDir) {
+      // The terminals run in a host process that outlives the server.
+      stopHosts(stateDir);
+      rmSync(stateDir, { recursive: true, force: true });
+    }
     repo?.cleanup();
   });
 
@@ -402,13 +407,14 @@ describe.each(["bare", "regular"] as const)("real server, %s repo", (layout) => 
         // Holds the branch deletion until the terminal is gone. It ignores the hang-up itself: what
         // this checks is that `wt` lives on to deal with the branch and start the file deletion.
         // It leaves PATH before running git, which may be a wrapper that looks git up there again.
+        // The wait also ends once `stateDir` is deleted: after a timeout nothing writes the file.
         const release = path.join(stateDir, `${name}.release`);
         const shimDir = path.join(wtBinDir, name);
         mkdirSync(shimDir);
         const shim = path.join(shimDir, "git");
         writeFileSync(
           shim,
-          `#!/bin/sh\ntrap '' HUP\nif [ "$1" = branch ]; then while [ ! -e "${release}" ]; do sleep 0.05; done; fi\nPATH="\${PATH#"${shimDir}:"}" exec "${Bun.which("git")}" "$@"\n`,
+          `#!/bin/sh\ntrap '' HUP\nif [ "$1" = branch ]; then while [ -d "${stateDir}" ] && [ ! -e "${release}" ]; do sleep 0.05; done; fi\nPATH="\${PATH#"${shimDir}:"}" exec "${Bun.which("git")}" "$@"\n`,
         );
         chmodSync(shim, 0o755);
 
@@ -507,13 +513,14 @@ describe.each(["bare", "regular"] as const)("real server, %s repo", (layout) => 
         });
         expect(trust.ok).toBe(true);
 
-        // The hook waits for this test, so the shell must still be running while it does.
+        // The hook waits for this test, so the shell must still be running while it does. The wait
+        // also ends once `stateDir` is deleted: after a timeout nothing writes the file.
         const hook = path.join(repo.root, "clean.wt.sh");
         const hookStarted = path.join(stateDir, `${name}.hook-started`);
         const hookRelease = path.join(stateDir, `${name}.hook-release`);
         writeFileSync(
           hook,
-          `touch "${hookStarted}"\nwhile [ ! -e "${hookRelease}" ]; do sleep 0.05; done\n`,
+          `touch "${hookStarted}"\nwhile [ -d "${stateDir}" ] && [ ! -e "${hookRelease}" ]; do sleep 0.05; done\n`,
         );
         try {
           const removal = remove(true);

@@ -1,12 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  PS_ENV,
-  ProcessTreeRecord,
-  endProcessTrees,
-  killProcessTrees,
-  parseProcessStart,
-} from "./kill-process-tree";
+import { PS_ENV, freezeTrees, parseProcessStart } from "@/lib/process-tree";
+
+import { ProcessTreeRecord, endProcessTrees, killProcessTrees } from "./kill-process-tree";
 
 /** Neither gone, nor killed and only waiting to be collected. */
 function isRunning(pid: number): boolean {
@@ -95,6 +91,18 @@ describe("endProcessTrees", () => {
     await endProcessTrees([{ pid: root.pid, started: startOf(root.pid) }], 0);
     await root.exited;
     expect(root.signalCode).toBe("SIGKILL");
+  });
+
+  test("asks a frozen process too", async () => {
+    const root = spawn(
+      `trap 'echo bye; exit 0' TERM; echo ready; while :; do /bin/sleep 0.05; done`,
+    );
+    const reader = root.stdout.getReader();
+    await reader.read();
+    freezeTrees([root.pid]);
+    await endProcessTrees([{ pid: root.pid, started: startOf(root.pid) }]);
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("bye\n");
+    expect(await root.exited).toBe(0);
   });
 
   test("ends a command that starts itself again as it is ended", async () => {

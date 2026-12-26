@@ -13,6 +13,7 @@ import type {
   TerminalSpawnRequest,
 } from "@/terminal-host";
 import { InProcessTerminalHost } from "@/terminal-host";
+import { NO_PROCESS } from "@/test/no-process";
 import { until } from "@/test/until";
 
 import type { TerminalSink, TerminalSize } from "./terminal-fanout";
@@ -567,7 +568,7 @@ class FakeTerminalHost implements TerminalHost {
   spawn(request: TerminalSpawnRequest): Promise<TerminalSessionInfo> {
     this.spawns.push(request);
     const { id, epoch, cols, rows, meta } = request;
-    const info = { id, epoch, offset: 0, pid: 1, cols, rows, meta };
+    const info = { id, epoch, offset: 0, pid: NO_PROCESS, cols, rows, meta };
     if (!this.holdSpawns) return Promise.resolve(info);
     return new Promise((resolve, reject) => {
       this.held.push({ resolve: () => resolve(info), reject });
@@ -1276,7 +1277,7 @@ describe("TerminalManager adopting sessions found running", () => {
     id: crypto.randomUUID(),
     epoch: "epoch-1",
     offset: 120,
-    pid: 1,
+    pid: NO_PROCESS,
     cols: 80,
     rows: 24,
     meta,

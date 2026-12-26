@@ -72,6 +72,7 @@ describe("browser control routes", () => {
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      setTerminalFrozen: undefined as never,
       resourceMonitor: undefined as never,
       browserControl: new BrowserControlRequests({
         liveTerminals: () => ["t1"],

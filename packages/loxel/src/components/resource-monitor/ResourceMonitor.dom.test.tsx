@@ -57,7 +57,14 @@ const usage: ResourceUsage = {
     },
   ],
   terminals: [
-    { id: "t1", worktreePath: "/w/task", windowId: "w", isShown: true, lastActiveAt: Date.now() },
+    {
+      id: "t1",
+      worktreePath: "/w/task",
+      windowId: "w",
+      isShown: true,
+      lastActiveAt: Date.now(),
+      isFrozen: false,
+    },
   ],
 };
 
@@ -68,6 +75,10 @@ const restartLanguageServer = mock(
   (_server: ServerId, _name: string, _worktreePath: string | null) =>
     Promise.resolve({ ok: true as const }),
 );
+const setTerminalFrozen = mock((_server: ServerId, _id: string, _isFrozen: boolean) =>
+  Promise.resolve({ ok: true as const }),
+);
+const refetch = mock(() => Promise.resolve());
 const closeTabsNow = mock((_worktree: unknown, _ids: readonly string[]) => Promise.resolve());
 const goToTab = mock(() => Promise.resolve("shown" as const));
 
@@ -76,7 +87,7 @@ mock.module("@/lib/window-id", () => ({ WINDOW_ID: "w", IS_FIRST_WINDOW: true })
 let current = usage;
 let tabs = [TAB, FILE_TAB];
 mock.module("@/queries/use-resource-usage", () => ({
-  useResourceUsage: () => ({ data: current, error: null }),
+  useResourceUsage: () => ({ data: current, error: null, refetch }),
   useMonitorTabs: () => tabs,
 }));
 mock.module("@/lib/tabs-command", () => ({ goToTab, closeTabsNow }));
@@ -96,7 +107,12 @@ const names = {
 };
 
 const api = await import("@/api/client");
-mock.module("@/api/client", () => ({ ...api, endProcesses, restartLanguageServer }));
+mock.module("@/api/client", () => ({
+  ...api,
+  endProcesses,
+  restartLanguageServer,
+  setTerminalFrozen,
+}));
 
 const { ResourceMonitor } = await import("./ResourceMonitor");
 const { useUIStore } = await import("@/store/ui");
@@ -124,6 +140,8 @@ afterEach(() => {
   cleanup();
   endProcesses.mockClear();
   restartLanguageServer.mockClear();
+  setTerminalFrozen.mockClear();
+  refetch.mockClear();
   closeTabsNow.mockClear();
   goToTab.mockClear();
   onLeave.mockClear();
@@ -158,6 +176,26 @@ describe("ResourceMonitor", () => {
     expect(cells(rowOf("claude"))).toEqual(["0%152%", "1 MB3 MB"]);
     expect(cells(rowOf("Task"))).toEqual(["157%", "4 MB"]);
     expect(cells(rowOf("TypeScript"))).toEqual(["5.0%", "1 MB"]);
+  });
+
+  test("freezes a terminal from its menu, and says that it is frozen", async () => {
+    expect(rowOf("claude").textContent).not.toContain("Frozen");
+    await choose("claude", "Freeze");
+    expect(setTerminalFrozen.mock.calls[0]?.slice(1)).toEqual(["t1", true]);
+    await waitFor(() => expect(refetch).toHaveBeenCalled());
+
+    current = { ...usage, terminals: usage.terminals.map((t) => ({ ...t, isFrozen: true })) };
+    rerender(monitor());
+    expect(rowOf("claude").textContent).toContain("Frozen");
+    await choose("claude", "Resume");
+    expect(setTerminalFrozen.mock.calls[1]?.slice(1)).toEqual(["t1", false]);
+  });
+
+  test("offers to freeze whole terminals only", () => {
+    fireEvent.click(within(rowOf("claude")).getByRole("button", { name: "Expand claude" }));
+    fireEvent.contextMenu(bodyRows().findLast((row) => row.textContent?.startsWith("claude"))!);
+    expect(screen.queryByRole("menuitem", { name: "Copy Process ID" })).not.toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Freeze" })).toBeNull();
   });
 
   test("sorts by own use from the header's menu, and by the total on a click", async () => {
@@ -381,14 +419,14 @@ describe("ResourceMonitor", () => {
     writeText.mockRestore();
   });
 
-  test("has no menu for a terminal that only another window has open, or a worktree", () => {
+  test("only freezes a terminal that only another window has open, and has no menu for a worktree", () => {
     cleanup();
     tabs = [];
     render(monitor());
-    for (const label of ["Terminal", "Task"]) {
-      fireEvent.contextMenu(rowOf(label));
-      expect(screen.queryByRole("menuitem")).toBeNull();
-    }
+    fireEvent.contextMenu(rowOf("Task"));
+    expect(screen.queryByRole("menuitem")).toBeNull();
+    fireEvent.contextMenu(rowOf("Terminal"));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Freeze"]);
   });
 
   test("says when an idle terminal was last active, and sorts by it from the name's menu", async () => {

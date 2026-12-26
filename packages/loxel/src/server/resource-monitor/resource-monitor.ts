@@ -10,8 +10,9 @@ import type {
   ResourceUsage,
   TerminalUsage,
 } from "@/api/resource-usage-model";
+import { sameStart } from "@/lib/process-tree";
 
-import { endProcessTrees, sameStart } from "../kill-process-tree";
+import { endProcessTrees } from "../kill-process-tree";
 import { logger } from "../logger";
 import { type CpuTimes, readCpuTimes, readMachineUsage } from "./machine-usage";
 import { type OwnedProcess, detachedProcesses, processesBelow } from "./process-owners";
@@ -380,8 +381,10 @@ async function terminalUsage(
   { id, pid, worktreePath, windowId, isShown }: MonitoredTerminal,
   listed: ReadonlyMap<number, ListedProcess>,
 ): Promise<TerminalUsage> {
-  const tty = pid === null ? null : listed.get(pid)?.tty;
+  const shell = pid === null ? undefined : listed.get(pid);
+  const tty = shell?.tty;
   const device = tty ? await stat(`/dev/${tty}`).catch(() => null) : null;
   const lastActiveAt = device ? Math.max(device.mtimeMs, device.atimeMs) : null;
-  return { id, worktreePath, windowId, isShown, lastActiveAt };
+  const isFrozen = shell?.stopped ?? false;
+  return { id, worktreePath, windowId, isShown, lastActiveAt, isFrozen };
 }

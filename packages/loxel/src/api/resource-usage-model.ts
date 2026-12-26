@@ -60,6 +60,8 @@ const TerminalUsageSchema = z.object({
   isShown: z.boolean(),
   /** Time of the last input or output, in ms since the epoch. Null if unknown. */
   lastActiveAt: z.number().nullable(),
+  /** Whether the user froze it: its shell and everything below are stopped until resumed. */
+  isFrozen: z.boolean(),
 });
 export type TerminalUsage = z.infer<typeof TerminalUsageSchema>;
 
