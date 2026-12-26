@@ -8,14 +8,14 @@ import { localRef, localServerId } from "@/api/local-server";
 import { toServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 
 const reverted: WorktreeRef[] = [];
-const committed: WorktreeRef[] = [];
-let commitGate = Promise.resolve();
+const reset: WorktreeRef[] = [];
+let resetGate = Promise.resolve();
 const actualClient = await import("@/api/client");
 mock.module("@/api/client", () => ({
   ...actualClient,
-  createCommit: async (wt: WorktreeRef) => {
-    committed.push(wt);
-    await commitGate;
+  reset: async (wt: WorktreeRef) => {
+    reset.push(wt);
+    await resetGate;
     return { success: true };
   },
   revertToHead: async (wt: WorktreeRef) => {
@@ -27,7 +27,7 @@ mock.module("@/api/client", () => ({
 const { useProjectStore } = await import("@/store/projects");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
 const { queryKeys } = await import("./query-keys");
-const { useCreateCommitMutation, useRevertToHeadMutation } = await import("./use-git-mutations");
+const { useResetMutation, useRevertToHeadMutation } = await import("./use-git-mutations");
 
 const THERE = toServerId("other-server");
 
@@ -79,22 +79,22 @@ describe("a mutation of the active worktree", () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
     const gate = Promise.withResolvers<void>();
-    commitGate = gate.promise;
-    const { result, rerender } = renderHook(() => useCreateCommitMutation(), { wrapper });
+    resetGate = gate.promise;
+    const { result, rerender } = renderHook(() => useResetMutation(), { wrapper });
 
-    let committing: Promise<unknown> = Promise.resolve();
+    let resetting: Promise<unknown> = Promise.resolve();
     act(() => {
-      committing = result.current.mutateAsync("message");
+      resetting = result.current.mutateAsync({ commit: "abc1234", mode: "mixed" });
     });
-    // The same path on another server is shown before the commit is answered.
+    // The same path on another server is shown before the reset is answered.
     act(() => useWorktreeStore.setState(activeWorktreeFields(there)));
     rerender();
     await act(async () => {
       gate.resolve();
-      await committing;
+      await resetting;
     });
 
-    expect(committed).toEqual([here]);
+    expect(reset).toEqual([here]);
     expect(client.getQueryState(ownStatus)?.isInvalidated).toBe(true);
     expect(client.getQueryState(otherStatus)?.isInvalidated).toBe(false);
   });

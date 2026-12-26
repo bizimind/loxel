@@ -21,7 +21,7 @@ Every Git read the UI depends on goes through [`src/server/git-commands/`](../sr
 | [worktree.ts](../src/server/git-commands/worktree.ts)         | `git worktree list` parsing, `validateWorktreePath`, the cross-worktree status sweep                  |
 | [file-content.ts](../src/server/git-commands/file-content.ts) | file content at a ref (`git show`) or from a worktree's disk                                          |
 | [staging.ts](../src/server/git-commands/staging.ts)           | stage/unstage files and hunks, `discardChanges`, `revertToHead`                                       |
-| [operations.ts](../src/server/git-commands/operations.ts)     | commit, checkout, reset, cherry-pick, revert, branch create/delete/rename, stash                      |
+| [operations.ts](../src/server/git-commands/operations.ts)     | checkout, reset, cherry-pick, revert, branch create/delete/rename, stash                              |
 | [validation.ts](../src/server/git-commands/validation.ts)     | allowlist regexes for commit hashes, ref names and relative paths                                     |
 | [concurrency.ts](../src/server/git-commands/concurrency.ts)   | `mapWithConcurrency`, an order-preserving bounded pool                                                |
 
