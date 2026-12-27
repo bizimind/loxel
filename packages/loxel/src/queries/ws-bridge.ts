@@ -8,12 +8,15 @@ import { isToolchainChangedMessage } from "@/api/toolchain-status-model";
 import { toolchainStatuses } from "@/api/toolchain-statuses";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import type { WsMessage } from "@/api/ws-protocol";
+import { inOrder } from "@/components/dockview/change-center-layout";
 import { requestBrowserControl, syncBrowserControlTerminals } from "@/lib/browser-control";
 import { frontendLog } from "@/lib/frontend-logger";
 import { dispatchLoxelEvent } from "@/lib/loxel-events";
-import { dropInboxOpen, openFromInbox, openRequest } from "@/lib/open-path";
+import { openFromInbox, openRequest } from "@/lib/open-path";
 import { handleFileMoved } from "@/lib/panel-creators";
 import { consumeSavedContent } from "@/lib/save-editor-content";
+import { runTabsCommand } from "@/lib/tabs-command";
+import { windowTabs } from "@/lib/window-tabs";
 import { queryClient } from "@/query-client";
 import { useAgentTerminalsStore } from "@/store/agent-terminals";
 import { type EditorKey, useEditorStateStore } from "@/store/editor-state";
@@ -370,16 +373,37 @@ function bridgeConnection({ server: connectionServer, ws }: ServerConnection): (
         void requestBrowserControl(server, message.data);
         break;
 
+      case "tabs_request":
+        // Queued, so that a tab opened just before is listed.
+        void inOrder(() => windowTabs(worktreeRef(server, message.wtPath)))
+          .catch((err: unknown) => {
+            serverLog.error("Could not list a worktree's tabs", {
+              error: err instanceof Error ? err : undefined,
+            });
+            return null;
+          })
+          .then((tabs) => ws.send({ type: "tabs_answer", requestId: message.requestId, tabs }));
+        break;
+
+      case "tabs_command_request":
+        void runTabsCommand(worktreeRef(server, message.wtPath), message.command)
+          .catch((err: unknown) => {
+            serverLog.error("Could not change a worktree's tabs", {
+              error: err instanceof Error ? err : undefined,
+            });
+            return null;
+          })
+          .then((result) =>
+            ws.send({ type: "tabs_command_answer", requestId: message.requestId, result }),
+          );
+        break;
+
       case "browser_control_terminal_ended":
         window.electronAPI?.browserControlTerminalEnded(message.terminalId);
         break;
 
       case "open_from_inbox":
         void openFromInbox(server, message.inboxId, message.message);
-        break;
-
-      case "inbox_open_placed":
-        dropInboxOpen(server, message.inboxId);
         break;
 
       // --- Project-scoped events (carry projectPath) ---

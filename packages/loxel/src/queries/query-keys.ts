@@ -98,6 +98,13 @@ export const queryKeys = {
   repoTrustAll: () => key("repoTrust"),
   /** `GET /api/terminals`; invalidated by `terminals_changed`. */
   runningTerminals: (server: ServerId) => key("runningTerminals", { server }),
+  resourceUsage: (server: ServerId) => key("resourceUsage", { server }),
+  resourceHistory: (server: ServerId) => key("resourceHistory", { server }),
+  resourceHistoryUsage: (server: ServerId, from: number, to: number) =>
+    key("resourceHistory", { server }, "usage", from, to),
+  /** The tabs of the Resource Monitor. */
+  resourceTabs: (server: ServerId, places: readonly string[]) =>
+    key("resourceTabs", { server }, places),
   /** The app update's state, which Electron main keeps, not a server. */
   updateStatus: () => key("updateStatus"),
   version: (server: ServerId) => key("version", { server }),

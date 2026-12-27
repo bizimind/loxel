@@ -5,6 +5,15 @@ export const OPEN_IN_BROWSER_TAB = "open-in-browser-tab";
  * Args: the webview's webContents id, the URL, and whether to open it in the background.
  */
 export const OPEN_IN_NEW_BROWSER_TAB = "browser:open-in-new-tab";
+/** Webview preload → main: the user clicked a `loxel:` link (a URL string) in the page. */
+export const LOXEL_LINK_CLICKED = "loxel-link:clicked";
+/**
+ * Main → webview preload: a script in the frame started a navigation to a `loxel:` link (a URL
+ * string). The preload sends it back as clicked if the user just clicked or typed in the frame.
+ */
+export const LOXEL_LINK_CONFIRM = "loxel-link:confirm";
+/** Main → renderer: follow a link (`LoxelLink`) the user clicked in one of its webviews. */
+export const LOXEL_LINK_FOLLOW = "loxel-link:follow";
 export const SET_DOCK_BADGE = "set-dock-badge";
 export const WINDOW_FOCUS_CHANGE = "window:focus-change";
 /** Main → renderer: the window entered (`true`) or left (`false`) macOS native fullscreen. */
@@ -35,6 +44,10 @@ export const WEBVIEW_FOCUSED = "keybindings:webview-focused";
 export const COPY_WEBVIEW_IMAGE = "browser:copy-image-at";
 /** Measure the window's background browser pages (see browser-page-lifecycle.ts). */
 export const BROWSER_PAGE_USAGE = "browser:page-usage";
+/** Renderer → main: which tab one of the window's pages is in (`BrowserPagePlace`). */
+export const BROWSER_PAGE_PLACE = "browser:page-place";
+/** The processes of every window's browser pages (see browser-page-processes.ts). */
+export const BROWSER_PAGE_PROCESSES = "browser:page-processes";
 /** Freeze one of the window's background browser pages, or resume it. */
 export const BROWSER_PAGE_SET_FROZEN = "browser:page-set-frozen";
 /**

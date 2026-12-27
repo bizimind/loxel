@@ -35,6 +35,14 @@ describe.each(["bare", "regular"] as const)("RegisteredWorktrees, %s repo", (lay
     expect(await worktrees.refresh()).toEqual(NO_CHANGES);
   });
 
+  test("finds the worktree a path is in", async () => {
+    const wtPath = await add("containing");
+    await worktrees.refresh();
+    expect(worktrees.containing(wtPath)).toBe(wtPath);
+    expect(worktrees.containing(`${wtPath}/src/a.ts`)).toBe(wtPath);
+    expect(worktrees.containing(`${wtPath}-other`)).toBeNull();
+  });
+
   test("wt remove counts as removed, once", async () => {
     const wtPath = await add("to-remove");
     await worktrees.refresh();

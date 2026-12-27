@@ -277,7 +277,7 @@ describe("terminals across server restarts", () => {
         ).terminals;
 
       expect(await list()).toEqual([
-        { id: shell.id, worktreePath: "/tmp", cwd: "/tmp", otherHostBuild: false },
+        { id: shell.id, worktreePath: "/tmp", cwd: "/tmp", otherHostBuild: false, isFrozen: false },
       ]);
       expect((await list("?programs"))[0]?.program).toBeNull();
 

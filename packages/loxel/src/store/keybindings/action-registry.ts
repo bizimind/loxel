@@ -114,6 +114,7 @@ export type ActionId =
   | "language.restartServers"
   | "worktree.manageRepoTrust"
   | "app.settings"
+  | "app.resourceMonitor"
   | "app.quitKeepingTerminals"
   | "app.quitEndingTerminals"
   | "app.restart"
@@ -467,6 +468,7 @@ export const ACTIONS: readonly ActionDef[] = [
 
   // App
   { id: "app.settings", label: "Open Settings", category: "app" },
+  { id: "app.resourceMonitor", label: "Open Resource Monitor", category: "app" },
   ...THEME_PREFERENCES.map((theme): ActionDef => ({
     id: `theme.${theme}`,
     label: `Theme: ${THEME_PREFERENCE_LABELS[theme]}`,

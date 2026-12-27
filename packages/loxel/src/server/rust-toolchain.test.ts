@@ -111,7 +111,10 @@ async function makeRustup(
     version = "1.29.2",
     gate,
   }: {
-    /** `show active-toolchain` waits for this file, holding a resolution open. */
+    /**
+     * `show active-toolchain` waits for this file, holding a resolution open. The wait also ends
+     * once the fixture is deleted: after a failure nothing writes the file.
+     */
     gate?: string;
     active: string | { error: string };
     activeReason?: string;
@@ -129,7 +132,7 @@ case "$1 $2" in
     echo "info: This is the version for the rustup toolchain manager, not the rustc compiler." >&2 ;;
   "toolchain list") ${listLines.map((line) => `echo "${line}"`).join("; ") || ":"} ;;
   "show active-toolchain")
-    ${gate ? `while [ ! -e "${gate}" ]; do sleep 0.01; done` : ":"}
+    ${gate ? `while [ -d "${fixture.root}" ] && [ ! -e "${gate}" ]; do sleep 0.01; done` : ":"}
     if [ -n "$RUSTUP_TOOLCHAIN" ]; then echo "$RUSTUP_TOOLCHAIN (overridden by environment variable RUSTUP_TOOLCHAIN)"; exit 0; fi
     ${
       typeof active === "string"
