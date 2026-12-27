@@ -22,7 +22,10 @@ mock.module("@/components/diff/SideBySideDiffView", () => ({
   },
 }));
 mock.module("monaco-editor", () => ({ Uri: { from: (parts: unknown) => parts } }));
-mock.module("@/lib/monaco-theme", () => ({ toMonacoLanguage: (lang: string) => lang }));
+mock.module("@/lib/monaco-theme", () => ({
+  toMonacoLanguage: (lang: string) => lang,
+  getMonacoThemeName: () => "loxel-dark",
+}));
 mock.module("@/lib/monaco-save-action", () => ({ addSaveAction: () => {} }));
 const saveEditorContent = jest.fn(async () => {});
 mock.module("@/lib/save-editor-content", () => ({

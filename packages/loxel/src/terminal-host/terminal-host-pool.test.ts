@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { createNoopLogger } from "@/api/log-entry-model";
 import { TERMINAL_HOST_PROTOCOL } from "@/api/terminal-host-protocol-version";
+import { NO_PROCESS } from "@/test/no-process";
 import { until } from "@/test/until";
 
 import { INITIALIZE_TIMEOUT_MS } from "./host-connection";
@@ -462,7 +463,7 @@ describe("TerminalHostPool and a host found not answering", () => {
     id: crypto.randomUUID(),
     epoch: crypto.randomUUID(),
     offset: 0,
-    pid: 1,
+    pid: NO_PROCESS,
     cols: 80,
     rows: 24,
     meta: { worktreePath: "/wt" },
