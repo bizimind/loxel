@@ -35,6 +35,16 @@ export function isAutoCheckEnabled(raw: string | null): boolean {
   return state !== null && state.autoCheckForUpdates !== false;
 }
 
+/**
+ * Whether the `resourceHistory` setting lets the Resource Monitor keep a history. On by default, and
+ * off for a row that cannot be parsed, like {@link isAutoCheckEnabled}.
+ */
+export function isResourceHistoryEnabled(raw: string | null): boolean {
+  if (raw === null) return true;
+  const state = persistedSettingsState(raw);
+  return state !== null && state.resourceHistory !== false;
+}
+
 /** The theme setting in the persisted settings JSON string; the default (dark) when unset. */
 export function persistedTheme(raw: string | null): ThemePreference {
   return parseThemePreference(persistedSettingsState(raw)?.theme);

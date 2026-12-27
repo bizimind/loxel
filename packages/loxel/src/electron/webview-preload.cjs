@@ -351,3 +351,38 @@ window.addEventListener(
   },
   { capture: true },
 );
+
+// Takes clicks on links to a worktree or tab open in Loxel (`loxel:`), which main follows. Chromium
+// alone would block some before main sees them: those in a frame whose page has a frame-src policy,
+// and those opening a new window from a sandboxed frame. Listens in the isolated world ahead of the
+// page, and counts only the user's own clicks: a click() the page calls is not trusted. See
+// browser-loxel-links.ts.
+
+// Must match LOXEL_LINK_CLICKED in ipc-channels.ts.
+const LOXEL_LINK_CLICKED = "loxel-link:clicked";
+
+const followLoxelLink = (event) => {
+  // A middle click is an auxclick of button 1; a right click, of button 2, opens the menu.
+  if (!event.isTrusted || event.button > 1) return;
+  const link = event
+    .composedPath()
+    .find((node) => node.localName === "a" || node.localName === "area");
+  // As in browsers, clicking a link in text being edited places the caret.
+  if (typeof link?.href !== "string" || link.isContentEditable) return;
+  if (!link.href.startsWith("loxel:")) return;
+  event.preventDefault();
+  ipcRenderer.send(LOXEL_LINK_CLICKED, link.href);
+};
+window.addEventListener("click", followLoxelLink, { capture: true });
+window.addEventListener("auxclick", followLoxelLink, { capture: true });
+
+// A script in another site's frame started a navigation to such a link. Main sees clicks per page,
+// not per frame, so the frame's own user activation says whether the click was in it, read in the
+// isolated world, where the page can't change the answer.
+
+// Must match LOXEL_LINK_CONFIRM in ipc-channels.ts.
+const LOXEL_LINK_CONFIRM = "loxel-link:confirm";
+
+ipcRenderer.on(LOXEL_LINK_CONFIRM, (_event, url) => {
+  if (navigator.userActivation.isActive) ipcRenderer.send(LOXEL_LINK_CLICKED, url);
+});

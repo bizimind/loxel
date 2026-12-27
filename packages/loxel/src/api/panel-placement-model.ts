@@ -41,9 +41,8 @@ export interface PanelPlacement {
 
 /**
  * How a panel is opened from outside the window (`loxel`): where it goes, and whether it takes
- * focus. With `focus: false` the window stays on its worktree and active tab: the panel is added
- * in the background, and one for another worktree waits until the user switches there. Absent
- * `focus` means true.
+ * focus. With `focus: false` the window stays on its worktree and active tab, and the panel is
+ * added in the background. Absent `focus` means true.
  */
 export interface PanelOpenOptions {
   placement?: PanelPlacement;

@@ -27,6 +27,7 @@ import { PrettierLibBackend } from "./prettier-lib-backend";
 import { isRepoTrusted, onRepoTrustChange, reportRepoRestriction } from "./repo-trust";
 import { buildSpawnEnv, refreshLoginShellEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("format");
 
@@ -414,7 +415,10 @@ export class FormatService {
 
     let proc: ReturnType<typeof spawnFormatter>;
     try {
-      proc = spawnFormatter(argv, options.cwd, env);
+      proc = trackTool(
+        { name: basename(command), dir: worktreePath },
+        spawnFormatter(argv, options.cwd, env),
+      );
     } catch (err) {
       log.warn("Formatter could not be started", { command, filePath, error: errorMessage(err) });
       const notice = spawnFailureNotice(command, err, env.PATH ?? "", (failure) =>

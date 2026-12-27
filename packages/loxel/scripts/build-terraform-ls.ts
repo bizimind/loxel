@@ -8,7 +8,7 @@
  * module `source`; built without them, that search is never enabled.
  *
  * Built with `installGoPackage`, so it compiles exactly the modules terraform-ls's own release
- * requires. The server reports the version embedded from its own `version/VERSION`, so no `-X`
+ * requires, except those its manifest's `goModules` raises. The server reports the version embedded from its own `version/VERSION`, so no `-X`
  * flag is needed. Upgrading terraform-ls is its `version` in `language-servers/terraform-ls.json`,
  * which Renovate raises.
  */
@@ -17,12 +17,13 @@ import path from "node:path";
 
 import { BUILD_DIR } from "./download-release-binary";
 import { installGoPackage } from "./go-toolchain";
-import { manifestVersion } from "./language-server-manifest";
+import { manifestGoModules, manifestVersion } from "./language-server-manifest";
 
 await installGoPackage({
   pkg: "github.com/hashicorp/terraform-ls",
   module: "github.com/hashicorp/terraform-ls",
   version: await manifestVersion("terraform-ls"),
+  raise: await manifestGoModules("terraform-ls"),
   outBinary: path.join(
     BUILD_DIR,
     process.platform === "win32" ? "terraform-ls.exe" : "terraform-ls",
