@@ -8,7 +8,7 @@ import { EditorBanner } from "@/components/editor/EditorBanner";
 import { showToast } from "@/components/ui/toast";
 import { codeFontOptions, useCodeFontOptions } from "@/hooks/useCodeFontOptions";
 import { inlayHintsOption, useInlayHintsOption } from "@/hooks/useInlayHintsOption";
-import { isActivatedPanel, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { CODE_EDITOR_OPTIONS } from "@/lib/code-editor-options";
 import { detectIndentation } from "@/lib/detect-indentation";
 import { frontendLog } from "@/lib/frontend-logger";
@@ -56,7 +56,7 @@ function reveal(
 ): void {
   editor.revealLineInCenter(line);
   editor.setPosition({ lineNumber: line, column });
-  editor.focus();
+  if (mayTakeFocus(panelApi)) editor.focus();
   // A one-time jump: the same jump asked for again would change no prop and do nothing.
   panelApi.updateParameters({ line: undefined, column: undefined });
 }
@@ -138,7 +138,7 @@ export function VirtualDocumentPanel({
         editorRef.current = editor;
         caretRow = trackCaretRow(editor);
         // `usePanelActivationFocus` found no editor when the panel opened.
-        if (isActivatedPanel(panelApi)) editor.focus();
+        if (mayTakeFocus(panelApi)) editor.focus();
         // After `create`: the first editor flips the global `detectIndentation`, which resets models.
         model.updateOptions(
           resolveIndentation(useSettingsStore.getState().editor, virtualDocumentFileName(uri), {

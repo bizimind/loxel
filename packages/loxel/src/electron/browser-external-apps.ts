@@ -12,6 +12,7 @@
  */
 import { type OpenExternalPermissionRequest, type WebContents, app } from "electron";
 
+import { LOXEL_SCHEME } from "../loxel-link";
 import { normalizeOrigin } from "../url-utils";
 import { askSiteAccess, siteAccessLoaded, siteAccessState } from "./browser-site-access";
 import type { SiteAccess } from "./site-permission-protocol";
@@ -39,6 +40,9 @@ async function decide(
   const url = details.externalURL ?? "";
   const scheme = schemeOf(url);
   if (!details.isMainFrame || !site || !scheme || contents.isDestroyed()) return false;
+  // Links into Loxel are followed inside it (browser-loxel-links.ts). One that gets here, from a
+  // popup or a redirect, never goes out to the OS and back.
+  if (scheme === LOXEL_SCHEME) return false;
   // The request reaches main after a hop, so the page may have moved on to another site.
   if (contents.mainFrame.origin !== site) return false;
   const activation = userActivationOf(contents);

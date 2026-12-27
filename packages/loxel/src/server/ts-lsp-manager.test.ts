@@ -497,7 +497,16 @@ describe.skipIf(resolveTypeScriptBinary() === null)("TsLspManager with tsc --lsp
     "never lets a project's content mappers run, whatever the client asks",
     async () => {
       root = await realpath(await mkdtemp(join(tmpdir(), "TsLspContentMappers-")));
-      // The package need not exist: TypeScript rejects any content mapper while the gate is shut.
+      // A valid package and a file it maps: TypeScript reports the shut gate only for a mapper it
+      // would otherwise run.
+      await writeFile(join(root, "b.vue"), "<template />\n");
+      const mapper = join(root, "node_modules", "some-mapper");
+      await mkdir(mapper, { recursive: true });
+      const contentMapper = { exec: ["./run"], outputExtensions: { ".vue": ".ts" } };
+      await writeFile(
+        join(mapper, "package.json"),
+        JSON.stringify({ name: "some-mapper", version: "1.0.0", typescript: { contentMapper } }),
+      );
       const tsconfig = JSON.stringify({
         contentMappers: [{ package: "some-mapper", extensions: [".vue"] }],
       });

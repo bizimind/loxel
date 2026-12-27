@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { ProcessTreeRecord, killProcessTrees } from "./kill-process-tree";
+import { PS_ENV, freezeTrees, parseProcessStart } from "@/lib/process-tree";
+
+import { ProcessTreeRecord, endProcessTrees, killProcessTrees } from "./kill-process-tree";
 
 /** Neither gone, nor killed and only waiting to be collected. */
 function isRunning(pid: number): boolean {
@@ -54,6 +56,78 @@ describe("killProcessTrees", () => {
     const ended = Bun.spawn(["/usr/bin/true"]);
     await ended.exited;
     killProcessTrees([ended.pid]);
+    expect(isRunning(bystander.pid)).toBe(true);
+    bystander.kill("SIGKILL");
+    await bystander.exited;
+  });
+});
+
+/** When a running process started, as the Resource Monitor names it. */
+function startOf(pid: number): number {
+  const lstart = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], { env: PS_ENV });
+  return parseProcessStart(lstart.stdout.toString());
+}
+
+test("process start times are the real ones, whatever the time zone", () => {
+  const proc = Bun.spawn(["/bin/sleep", "1000"]);
+  // To a second, and the time the test takes to get here.
+  expect(Math.abs(startOf(proc.pid) - Date.now() / 1000)).toBeLessThan(600);
+  proc.kill("SIGKILL");
+});
+
+describe("endProcessTrees", () => {
+  test("asks a process and what is below it to exit", async () => {
+    const root = spawn(`/bin/sleep 1000 & echo $!; wait`);
+    const [child = 0] = await pidsPrinted(root, 1);
+    await endProcessTrees([{ pid: root.pid, started: startOf(root.pid) }]);
+    await root.exited;
+    expect(root.signalCode).toBe("SIGTERM");
+    expect(isRunning(child)).toBe(false);
+  });
+
+  test("stops one that ignores being asked once the grace period is over", async () => {
+    const root = spawn(`trap '' TERM; echo $$; while :; do /bin/sleep 0.1; done`);
+    await pidsPrinted(root, 1);
+    await endProcessTrees([{ pid: root.pid, started: startOf(root.pid) }], 0);
+    await root.exited;
+    expect(root.signalCode).toBe("SIGKILL");
+  });
+
+  test("asks a frozen process too", async () => {
+    const root = spawn(
+      `trap 'echo bye; exit 0' TERM; echo ready; while :; do /bin/sleep 0.05; done`,
+    );
+    const reader = root.stdout.getReader();
+    await reader.read();
+    freezeTrees([root.pid]);
+    await endProcessTrees([{ pid: root.pid, started: startOf(root.pid) }]);
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("bye\n");
+    expect(await root.exited).toBe(0);
+  });
+
+  test("ends a command that starts itself again as it is ended", async () => {
+    // Its own process group, as a shell gives a command.
+    const respawns = `trap '/bin/sh -c "echo again; exec /bin/sleep 1000" & exit 0' TERM; echo ready; while :; do /bin/sleep 0.05; done`;
+    const root = Bun.spawn(["/bin/sh", "-c", respawns], {
+      detached: true,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    await pidsPrinted(root, 1);
+    await endProcessTrees([{ pid: root.pid, started: startOf(root.pid) }]);
+    const left = Bun.spawnSync(["/bin/ps", "-A", "-o", "pgid=,stat="]).stdout.toString();
+    const running = left.split("\n").filter((line) => {
+      const [group, state = "Z"] = line.trim().split(/\s+/);
+      return Number(group) === root.pid && !state.startsWith("Z");
+    });
+    expect(running).toEqual([]);
+  });
+
+  test("leaves a later process with the number alone", async () => {
+    // Leading a process group, as a shell's command does.
+    const bystander = Bun.spawn(["/bin/sleep", "1000"], { detached: true });
+    await endProcessTrees([{ pid: bystander.pid, started: startOf(bystander.pid) - 60 }], 0);
     expect(isRunning(bystander.pid)).toBe(true);
     bystander.kill("SIGKILL");
     await bystander.exited;

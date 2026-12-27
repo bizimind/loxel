@@ -27,7 +27,7 @@ import { z } from "zod";
 import type { ServerId } from "@/api/worktree-ref";
 import { FindBar } from "@/components/ui/find-bar";
 import { BROWSER_PARTITION, INCOGNITO_PARTITION } from "@/electron/browser-partition";
-import { isActivatedPanel, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { usePanelFind } from "@/hooks/usePanelFind";
 import { runBrowserControlIntent } from "@/lib/browser-control";
 import { registerBrowserPanelTarget } from "@/lib/browser-panel-targets";
@@ -303,7 +303,7 @@ export function BrowserPanel({
       if (document.activeElement === target) return;
       requestAnimationFrame(() => {
         const api = panelApiRef.current;
-        if (api && isActivatedPanel(api) && !rootRef.current?.contains(document.activeElement)) {
+        if (api && mayTakeFocus(api) && !rootRef.current?.contains(document.activeElement)) {
           target.focus();
         }
       });
