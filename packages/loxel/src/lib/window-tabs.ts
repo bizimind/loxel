@@ -6,7 +6,8 @@
 import { Orientation, type SerializedDockview } from "dockview-react";
 
 import type { LayoutNode, WindowTab, WindowTabs } from "@/api/tabs-model";
-import type { WorktreeRef } from "@/api/worktree-ref";
+import type { ListedTab } from "@/api/window-tabs-model";
+import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import { detachedGroups, gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
 import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
 import { isOuterSwapping, savedLayout } from "@/components/dockview/PersistedLayout";
@@ -83,26 +84,68 @@ function panelTab(layout: SerializedDockview, group: SavedGroup, id: string): Wi
   ];
 }
 
-/** The tabs of `worktree` in this window, or of Home for null. */
-export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTabs> {
+/** The layout of `worktree` in this window, and its editor area if it is on screen. */
+async function windowLayout(worktree: WorktreeRef | null) {
   const key = layoutKeyOf(worktree);
   const center = getCenterApiLayoutKey() === key && !isOuterSwapping() ? getCenterApi() : null;
   const layout = center
     ? layoutSnapshot(center)
     : await savedLayout(CENTER_LAYOUT_SCOPE, key, CENTER_LAYOUT_VERSION);
+  return { center, layout };
+}
+
+const layoutTabs = (layout: SerializedDockview): WindowTab[] =>
+  [...gridGroups(layout.grid.root), ...detachedGroups(layout)].flatMap((group) =>
+    group.views.flatMap((id) => panelTab(layout, group, id)),
+  );
+
+/** The tabs of `worktree` in this window, or of Home for null. */
+export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTabs> {
+  const { center, layout } = await windowLayout(worktree);
   const maximized = center?.groups.find((group) => group.api.isMaximized());
   const floating = layout ? detachedGroups(layout) : [];
-  const tabs = layout
-    ? [...gridGroups(layout.grid.root), ...floating].flatMap((group) =>
-        group.views.flatMap((id) => panelTab(layout, group, id)),
-      )
-    : [];
   return {
     shown: center !== null,
     maximized: maximized?.id ?? null,
     layout:
       layout && arrangement(layout.grid.root, layout.grid.orientation !== Orientation.VERTICAL),
     ...(floating.length > 0 ? { floating: floating.map((group) => group.id) } : {}),
-    tabs,
+    tabs: layout ? layoutTabs(layout) : [],
   };
+}
+
+/** How many layouts are read at once, so that other requests of the window are not held up. */
+const LAYOUTS_AT_ONCE = 4;
+
+/**
+ * This window's tabs in Home and in `worktrees`, for the Resource Monitor. They have their favicons,
+ * which `windowTabs` leaves out: scripts read its answer, and a favicon can be a long `data:` URL.
+ */
+export async function allWindowTabs(
+  server: ServerId,
+  worktrees: readonly string[],
+): Promise<ListedTab[]> {
+  const waiting: (string | null)[] = [null, ...worktrees];
+  const found: ListedTab[] = [];
+  const readNext = async (): Promise<void> => {
+    for (let path = waiting.shift(); path !== undefined; path = waiting.shift()) {
+      found.push(...(await listedTabs(server, path)));
+    }
+  };
+  await Promise.all(Array.from({ length: LAYOUTS_AT_ONCE }, readNext));
+  return found;
+}
+
+async function listedTabs(server: ServerId, worktreePath: string | null): Promise<ListedTab[]> {
+  const worktree = worktreePath === null ? null : worktreeRef(server, worktreePath);
+  const { layout } = await windowLayout(worktree);
+  if (!layout) return [];
+  return layoutTabs(layout).map(({ id, title, type, filePath, terminalId, url }) => {
+    const params = layout.panels[id]?.params;
+    const faviconUrl = isRecord(params) ? params.faviconUrl : undefined;
+    return {
+      ...{ worktreePath, id, title, type, filePath, terminalId, url },
+      ...(typeof faviconUrl === "string" ? { faviconUrl } : {}),
+    };
+  });
 }

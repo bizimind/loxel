@@ -503,6 +503,7 @@ export function useActionHandler(): (actionId: ActionId) => void {
       case "tree.focusPrevious":
       case "tree.open":
       case "tree.rename":
+      case "tree.openMenu":
       case "tree.toggleExpanded":
         break;
 

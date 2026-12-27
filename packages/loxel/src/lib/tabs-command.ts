@@ -35,6 +35,14 @@ const uiLog = frontendLog.child("ui");
 /** The command cannot be done, for a reason to print; anything else thrown is a bug. */
 class Refusal extends Error {}
 
+/** Show `worktree`, or Home for null, with the keyboard in the tab it shows. */
+export async function goToWorktree(worktree: WorktreeRef | null): Promise<void> {
+  releasePanelFocus();
+  if (worktree) await showWorktree(worktree);
+  else useWorktreeStore.getState().showHome();
+  if (await settledCenter(layoutKeyOf(worktree))) focusActiveCenterPanel();
+}
+
 /**
  * Run `command` on `worktree`'s tabs in this window. It is queued behind earlier opens, so that
  * `loxel a.ts && loxel tabs move ...` finds the tab.
@@ -295,16 +303,41 @@ async function askToClose(worktree: WorktreeRef, refs: string[]): Promise<TabsCo
   return { failures, asked: true };
 }
 
-async function closeOnceAgreed(worktree: WorktreeRef, tabs: WindowTab[]): Promise<void> {
+/**
+ * Show a tab, then ask the user to close it: they can only decide about a tab they see, and only a
+ * shown tab is known to have unsaved edits. `message` says what closing it means.
+ */
+export async function showAndAskToClose(
+  worktree: WorktreeRef | null,
+  id: string,
+  message: (isUnsaved: boolean) => string,
+): Promise<"shown" | "gone" | "elsewhere"> {
+  const result = await inOrder(() => goToTab(worktree, id));
+  if (result !== "shown") return result;
+  const tab = (await windowTabs(worktree)).tabs.find((open) => open.id === id);
+  if (!tab) return "gone";
+  const agreed = await closeOnceAgreed(worktree, [tab], message);
+  // The user stays on the tab, so it has the keyboard.
+  if (!agreed) focusActiveCenterPanel();
+  return "shown";
+}
+
+/** Ask the user, then close `tabs`. Resolves to false if they cancel. */
+async function closeOnceAgreed(
+  worktree: WorktreeRef | null,
+  tabs: WindowTab[],
+  message?: (isUnsaved: boolean) => string,
+): Promise<boolean> {
   const answer = await askToCloseTabs({
-    worktree: pathName(worktree.path),
+    worktree: worktree ? pathName(worktree.path) : "Home",
+    message,
     tabs: tabs.map((tab) => ({
       title: tab.title,
       isTerminal: tab.type === "terminal",
-      isUnsaved: hasUnsavedEdits(worktree, tab),
+      isUnsaved: () => hasUnsavedEdits(worktree, tab),
     })),
   });
-  if (answer === "cancel") return;
+  if (answer === "cancel") return false;
   const closing: WindowTab[] = [];
   for (const tab of tabs) {
     if (answer === "discard") discardEdits(worktree, tab);
@@ -318,6 +351,7 @@ async function closeOnceAgreed(worktree: WorktreeRef, tabs: WindowTab[]): Promis
     worktree,
     closing.map(({ id }) => id),
   );
+  return true;
 }
 
 /** Close tabs without asking the user. `worktree` is null for Home. */

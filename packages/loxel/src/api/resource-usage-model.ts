@@ -108,6 +108,13 @@ export const ResourceUsageSchema = z.object({
 });
 export type ResourceUsage = z.infer<typeof ResourceUsageSchema>;
 
+/** The answer of `GET /api/resource-usage`. */
+export const ResourceUsageAnswerSchema = ResourceUsageSchema.extend({
+  /** The IDs of the open windows, to ask each for its tabs. */
+  windows: z.array(z.string()),
+});
+export type ResourceUsageAnswer = z.infer<typeof ResourceUsageAnswerSchema>;
+
 /** The body of `POST /api/resource-usage/end`. */
 export const EndProcessesBodySchema = z.object({
   processes: z.array(ProcessIdentitySchema).min(1),

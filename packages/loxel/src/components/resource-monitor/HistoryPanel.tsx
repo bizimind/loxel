@@ -48,20 +48,20 @@ export function useHistoryView(enabled: boolean): HistoryView {
   };
 }
 
-/** The graphs of the history, and the bar that says which time is chosen. */
+/** The bar that says which time the table above it is about, and the graphs to choose it from. */
 export function HistoryPanel({ view }: { view: HistoryView }) {
   const { timeline, range, rangeMs, setRangeMs, selection, select } = view;
   return (
-    <>
-      {timeline && (
-        <HistoryGraphs history={timeline} range={range} selection={selection} onSelect={select} />
-      )}
+    <div className="border-border mt-auto shrink-0 border-t">
       <HistoryBar
         rangeMs={rangeMs}
         onRange={setRangeMs}
         selection={selection}
         onClear={() => select(null)}
       />
-    </>
+      {timeline && (
+        <HistoryGraphs history={timeline} range={range} selection={selection} onSelect={select} />
+      )}
+    </div>
   );
 }

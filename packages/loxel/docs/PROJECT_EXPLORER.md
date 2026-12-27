@@ -151,6 +151,7 @@ Keyboard behavior:
 - typing a name prefix jumps to the next visible matching row, as in `FilesTree`
 - `tree.open` opens focused files and toggles focused directories; default `Enter`
 - `tree.rename` starts inline rename for focused rows that are not fixed; defaults `F2` and `Shift+F6`
+- `tree.openMenu` opens the focused row's context menu, as in `FilesTree`; default `Shift+F10`
 - canceling inline rename restores focus to the renamed row
 - `Cmd+Z` / `Cmd+Shift+Z` undo and redo file operations
 - `Cmd+X`, `Cmd+C` and `Delete` / `Backspace` act on the selected row unless it is fixed; `Cmd+V` pastes into the selected directory (or the selected file's directory), never into a draft or an Others file

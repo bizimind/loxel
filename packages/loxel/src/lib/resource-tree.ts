@@ -63,6 +63,7 @@ export const RESOURCE_GROUPS = [
   { id: "diffs", label: "Diffs" },
   { id: "detached", label: "Detached Processes" },
   { id: "loxel", label: "Loxel Itself" },
+  { id: "emptyWorktrees", label: "Empty Worktrees" },
 ] as const;
 export type ResourceGroup = (typeof RESOURCE_GROUPS)[number]["id"];
 /** Hidden until the user shows them: these tabs have no process of their own. */
@@ -87,7 +88,15 @@ export interface MonitorTab {
   terminalId?: string;
   /** The language of the file it edits. */
   language?: string;
+  /** The address of a browser page. */
+  url?: string;
+  faviconUrl?: string;
 }
+
+/** Where "Reveal" takes the user. The path is null for Home. */
+export type RevealTarget =
+  | { kind: "tab"; tab: MonitorTab }
+  | { kind: "worktree"; path: string | null };
 
 export type ResourceNodeKind =
   | "project"
@@ -101,6 +110,7 @@ export type ResourceNodeKind =
   | "sharedPageProcesses"
   | "process"
   | "group"
+  | "internals"
   | "loxel"
   | "detached";
 
@@ -116,6 +126,8 @@ export interface ResourceNode {
   detail?: string;
   /** Shown when the pointer is on `detail`, in place of all of it. */
   hint?: string;
+  /** The process the row stands for. Unset for a row of several, or of none. */
+  pid?: number;
   /** The command line of a process. `detail` is shortened for display. */
   command?: string;
   /** The row and everything below it. */
@@ -130,8 +142,10 @@ export interface ResourceNode {
   peak?: Usage | null;
   /** In the history, when it ended, in ms since the epoch. Null if it still runs. */
   endedAt?: number | null;
-  /** The tab that "Go to tab" shows. */
+  /** The tab the row stands for, or that a detached process was started in. */
   tab?: MonitorTab;
+  /** What "Reveal" shows: the closest tab or worktree the row is in. Unset if there is none. */
+  target?: RevealTarget;
   /** The tabs that use it. */
   usedBy?: MonitorTab[];
   /**
@@ -139,19 +153,23 @@ export interface ResourceNode {
    * and unset for a process that browser pages share.
    */
   uses?: { id: string; label: string; languageServer?: string }[];
+  /** Whether it is something Loxel runs for itself, rather than what the user opened. */
+  isInternal?: boolean;
   /** The number of processes in a group. */
   count?: number;
   /** The number of processes in the row and below it. */
   size: number;
-  /** The processes that "End Process" ends. Unset if the row cannot be ended. */
+  /** The processes that "Close" ends. Unset if the row cannot be ended. */
   processes?: ProcessIdentity[];
   /** What the sidebar's icon of a project or worktree is made from. */
   avatar?: Avatar;
   terminalId?: string;
   /** Whether a window has the terminal open. */
   isShown?: boolean;
-  /** Whether the user froze the terminal. */
+  /** Whether the user froze the terminal, or Loxel the browser page. */
   isFrozen?: boolean;
+  /** A terminal without a shell, or a browser page that loads once the user opens its tab. */
+  isPending?: boolean;
   languageServer?: { name: string; worktreePath: string | null };
   lastActiveAt?: number | null;
 }
@@ -168,6 +186,8 @@ export interface WorktreeNames {
 export interface ResourceNames {
   /** Null if the worktree is in no known project. */
   worktree: (path: string) => WorktreeNames | null;
+  /** The paths of all known worktrees. */
+  worktrees: readonly string[];
   languageServer: (name: string) => { name: string; languageIds: readonly string[] } | undefined;
 }
 
@@ -246,6 +266,7 @@ function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceN
     kind: "process",
     label: name,
     ...(command && command !== name ? { detail: command.slice(0, MAX_DETAIL_LENGTH) } : {}),
+    pid,
     command,
     own: ownUsage(process),
     total: totalOf(process, children),
@@ -349,11 +370,20 @@ export function placed(places: Places, path: string | null, node: ResourceNode):
   else places.set(path, [node]);
 }
 
+/** Adds what Loxel runs for each worktree as one row, so that the user's own tabs stand out. */
+export function placeInternals(places: Places, internals: Places): void {
+  for (const [path, nodes] of internals) {
+    const id = `internals:${path ?? ""}`;
+    placed(places, path, container({ id, kind: "internals", label: "Loxel internals" }, nodes));
+  }
+}
+
 export function buildResourceTree(
   usage: ResourceUsage,
   { names, tabs, pages, hidden }: ResourceTreeOptions,
 ): ResourceNode[] {
   const places: Places = new Map();
+  const internals: Places = new Map();
   const tabOfTerminal = terminalTabs(tabs);
 
   const byTerminal = Map.groupBy(usage.processes, ({ owner }) =>
@@ -364,35 +394,59 @@ export function buildResourceTree(
     placed(places, terminal.worktreePath, terminalNode(terminal, processes, tabOfTerminal));
   }
 
+  const browser = browserPageNodes(usage.processes, pages);
+  const running = new Set(usage.terminals.map(({ id }) => id));
+  const started = new Set([
+    ...tabs.flatMap((tab) =>
+      tab.terminalId !== undefined && running.has(tab.terminalId) ? [tabId(tab)] : [],
+    ),
+    ...browser.placed.flatMap(({ node }) => (node.tab ? [tabId(node.tab)] : [])),
+  ]);
+  const loaded = new Set(pages.flatMap((page) => pageTab(page) ?? []).map(tabId));
+
   const servers = languageServerNodes(usage.processes, names, tabs);
   const listed = hidden.has("languageServers") ? [] : servers;
   for (const node of listed) {
     const path = node.languageServer?.worktreePath;
-    if (typeof path === "string") placed(places, path, node);
+    if (typeof path === "string") placed(internals, path, node);
   }
 
   for (const tab of tabs) {
-    if (tab.terminalId !== undefined || hidden.has(tab.group)) continue;
-    placed(places, tab.worktreePath, tabNode(tab, servers));
+    if (hidden.has(tab.group)) continue;
+    const kind = PENDING_KINDS[tab.group];
+    if (!kind) placed(places, tab.worktreePath, tabNode(tab, servers));
+    else if (!started.has(tabId(tab))) {
+      // A loaded page without a process crashed, or started after the sample.
+      const isPending = !loaded.has(tabId(tab));
+      placed(places, tab.worktreePath, pendingNode(tab, kind, isPending));
+    }
   }
 
-  const browser = browserPageNodes(usage.processes, pages);
   const showsPages = !hidden.has("browserPages");
   for (const { worktreePath, node } of showsPages ? browser.placed : []) {
     placed(places, worktreePath, node);
   }
 
-  // After everything else, because tools alone do not make a worktree worth a row.
+  // Loxel checks the Git status of all worktrees. Only those in use get a row for it.
   const loxelTools: ResourceNode[] = [];
-  const listedPaths = new Set(places.keys());
-  for (const { worktreePath, node } of hidden.has("tools") ? [] : toolNodes(usage, listedPaths)) {
+  const isRunning = ({ kind, isPending }: ResourceNode) => kind !== "tab" && !isPending;
+  const inUse = new Set([
+    ...internals.keys(),
+    ...[...places].flatMap(([path, nodes]) => (nodes.some(isRunning) ? [path] : [])),
+  ]);
+  for (const { worktreePath, node } of hidden.has("tools") ? [] : toolNodes(usage, inUse)) {
     if (worktreePath === null) loxelTools.push(node);
-    else placed(places, worktreePath, node);
+    else placed(internals, worktreePath, node);
+  }
+  placeInternals(places, internals);
+
+  for (const path of hidden.has("emptyWorktrees") ? [] : names.worktrees) {
+    if (!places.has(path)) places.set(path, []);
   }
 
   const shared = listed.filter(({ languageServer }) => languageServer?.worktreePath === null);
   const detached = detachedNode(usage.processes, names, tabOfTerminal);
-  return [
+  return withPlaces([
     ...projectNodes(places, names),
     ...(showsPages && browser.acrossWorktrees.length > 0
       ? [
@@ -404,7 +458,29 @@ export function buildResourceTree(
       : []),
     ...(detached && !hidden.has("detached") ? [detached] : []),
     ...(hidden.has("loxel") ? [] : [loxelNode(browser.others, [...shared, ...loxelTools])]),
-  ];
+  ]);
+}
+
+/**
+ * Gives each row its target, and marks the internal ones. Rows without a target of their own have
+ * that of the row above.
+ */
+export function withPlaces(
+  nodes: readonly ResourceNode[],
+  above?: RevealTarget,
+  isAboveInternal = false,
+): ResourceNode[] {
+  return nodes.map((node) => {
+    const own: RevealTarget | undefined = node.tab ? { kind: "tab", tab: node.tab } : node.target;
+    const target = own ?? above;
+    const isInternal = isAboveInternal || node.kind === "internals" || node.kind === "loxel";
+    return {
+      ...node,
+      ...(target ? { target } : {}),
+      ...(isInternal ? { isInternal } : {}),
+      children: withPlaces(node.children, target, isInternal),
+    };
+  });
 }
 
 /** The use of Loxel and everything it runs, hidden or not. */
@@ -440,7 +516,7 @@ function terminalNode(
     id: `terminal:${id}`,
     kind: "terminal",
     label: tab?.title || "Terminal",
-    ...(shell ? { detail: shell.name } : {}),
+    ...(shell ? { detail: shell.name, pid: shell.pid, command: shell.command } : {}),
     own: shell ? ownUsage(shell) : NOTHING,
     total: shell ? totalOf(shell, children) : sumUsage(children.map(({ total }) => total)),
     children,
@@ -556,12 +632,36 @@ function toolTexts({ usages, others }: ToolRow): Pick<ResourceNode, "detail" | "
     .filter(Boolean)
     .join(" · ");
   const hint = [
-    worktrees && `Includes ${worktrees} with nothing else listed`,
+    worktrees && `Includes ${worktrees} with nothing else running`,
     ...[...byCommand].toSorted(([, a], [, b]) => b - a).map(([name, count]) => `${name}: ${count}`),
   ]
     .filter(Boolean)
     .join("\n");
   return { ...(detail ? { detail } : {}), ...(hint ? { hint } : {}) };
+}
+
+const tabId = ({ windowId, worktreePath, id }: MonitorTab) =>
+  `tab:${windowId}:${worktreePath ?? ""}:${id}`;
+
+/** The tabs that have a process of their own once they start. */
+const PENDING_KINDS: Partial<Record<ResourceGroup, ResourceNodeKind>> = {
+  terminals: "terminal",
+  browserPages: "browserPage",
+};
+
+/** The row of a terminal or page that is not running, mostly since its worktree was not shown yet. */
+function pendingNode(tab: MonitorTab, kind: ResourceNodeKind, isPending: boolean): ResourceNode {
+  return {
+    id: tabId(tab),
+    kind,
+    label: tab.title,
+    own: null,
+    total: NOTHING,
+    children: [],
+    size: 0,
+    isPending,
+    tab,
+  };
 }
 
 function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNode {
@@ -571,7 +671,7 @@ function tabNode(tab: MonitorTab, servers: readonly ResourceNode[]): ResourceNod
       : [],
   );
   return {
-    id: `tab:${tab.windowId}:${tab.worktreePath ?? ""}:${tab.id}`,
+    id: tabId(tab),
     kind: "tab",
     label: tab.title,
     own: null,
@@ -663,6 +763,8 @@ function browserPageNodes(
       total: sumUsage([...(own ? [own] : []), ...children.map(({ total }) => total)]),
       children,
       size: alone.length,
+      ...(main ? { pid: main.pid } : {}),
+      isFrozen: page.isFrozen,
       ...(tab ? { tab } : {}),
       uses: known.flatMap((pid) => {
         const shared = sharedOf.get(pid);
@@ -690,7 +792,12 @@ export function projectNodes(places: Places, names: ResourceNames): ResourceNode
   const home: ResourceNode[] = [];
   for (const [path, children] of places) {
     if (path === null) {
-      home.push(container({ id: "home", kind: "project", label: "Home" }, children));
+      home.push(
+        container(
+          { id: "home", kind: "project", label: "Home", target: { kind: "worktree", path: null } },
+          children,
+        ),
+      );
       continue;
     }
     const known = names.worktree(path);
@@ -708,7 +815,7 @@ export function projectNodes(places: Places, names: ResourceNames): ResourceNode
           id: `worktree:${path}`,
           kind: "worktree",
           label,
-          ...(known ? { avatar: known.avatar } : {}),
+          ...(known ? { avatar: known.avatar, target: { kind: "worktree", path } } : {}),
         },
         children,
       ),
@@ -738,12 +845,13 @@ function detachedNode(
     if (process.owner.kind !== "detached") return node;
     const { terminalId, worktreePath } = process.owner;
     const tab = terminalId === null ? undefined : tabOfTerminal.get(terminalId);
-    const worktree =
-      worktreePath && (names.worktree(worktreePath)?.label ?? folderName(worktreePath));
+    const known = worktreePath === null ? null : names.worktree(worktreePath);
+    const worktree = worktreePath && (known?.label ?? folderName(worktreePath));
     return {
       ...node,
       detail: [worktree && `from ${worktree}`, node.detail].filter(Boolean).join(" · "),
       ...(tab ? { tab } : {}),
+      ...(known ? { target: { kind: "worktree", path: worktreePath } } : {}),
     };
   });
   return container({ id: "detached", kind: "detached", label: "Detached" }, children);
@@ -796,29 +904,19 @@ export interface ProcessRow {
 /** Every process in `tree` as a flat list. A group is one row. */
 export function flattenProcesses(tree: readonly ResourceNode[]): ProcessRow[] {
   const rows: ProcessRow[] = [];
-  const visit = (
-    node: ResourceNode,
-    place: readonly string[],
-    tab: MonitorTab | undefined,
-    above: Avatar | undefined,
-  ) => {
-    const nearestTab = node.tab ?? tab;
+  const visit = (node: ResourceNode, place: readonly string[], above: Avatar | undefined) => {
     const avatar = node.kind === "worktree" ? node.avatar : above;
     if (node.own) {
-      rows.push({
-        node: nearestTab && !node.tab ? { ...node, tab: nearestTab } : node,
-        place: place.join(" › "),
-        ...(avatar ? { avatar } : {}),
-      });
+      rows.push({ node, place: place.join(" › "), ...(avatar ? { avatar } : {}) });
     }
     // The group's row covers its members, so only their children are listed.
     const isGroup = node.kind === "group" || node.kind === "tool";
     const below = isGroup ? node.children.flatMap((m) => m.children) : node.children;
-    const isPlace = !isGroup && node.kind !== "process" && node.kind !== "project";
+    const isPlace = !isGroup && !["process", "project", "internals"].includes(node.kind);
     const inside = isPlace ? [...place, node.label] : place;
-    for (const child of below) visit(child, inside, nearestTab, avatar);
+    for (const child of below) visit(child, inside, avatar);
   };
-  for (const node of tree) visit(node, [], undefined, undefined);
+  for (const node of tree) visit(node, [], undefined);
   return rows;
 }
 
@@ -859,7 +957,12 @@ function sortValue(node: ResourceNode, { column, own, peak }: Sort): number | st
 }
 
 /** These rows come last in every order. */
-const LAST_KINDS: readonly ResourceNodeKind[] = ["sharedPageProcesses", "detached", "loxel"];
+const LAST_KINDS: readonly ResourceNodeKind[] = [
+  "internals",
+  "sharedPageProcesses",
+  "detached",
+  "loxel",
+];
 
 export function compareNodes(a: ResourceNode, b: ResourceNode, sort: Sort): number {
   const rank = LAST_KINDS.indexOf(a.kind) - LAST_KINDS.indexOf(b.kind);

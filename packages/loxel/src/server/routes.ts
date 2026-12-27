@@ -62,6 +62,7 @@ import type {
 import type { RepoTrustDecision, RepoTrustListResponse } from "@/api/repo-trust-model";
 import {
   EndProcessesBodySchema,
+  type ResourceUsageAnswer,
   RestartLanguageServerBodySchema,
 } from "@/api/resource-usage-model";
 import { type RunningTerminals, SetTerminalFrozenBodySchema } from "@/api/running-terminals-model";
@@ -72,6 +73,7 @@ import {
   type TabsCommandResult,
 } from "@/api/tabs-command-model";
 import type { WindowTabs, WorktreeTabs } from "@/api/tabs-model";
+import { type ListedTab, ListWindowTabsBodySchema } from "@/api/window-tabs-model";
 import type {
   NestedRemoval,
   NestedWorktreePlan,
@@ -264,7 +266,10 @@ export interface RouteContext {
   /** Freeze or resume a terminal. Returns why not, if it cannot be done. */
   setTerminalFrozen: (id: string, isFrozen: boolean) => FreezeRefusal | null;
   /** The Resource Monitor's data and actions. */
-  resourceMonitor: Pick<ResourceMonitor, "usage" | "end"> & {
+  resourceMonitor: Pick<ResourceMonitor, "end"> & {
+    usage: () => Promise<ResourceUsageAnswer>;
+    /** The tabs of a window in Home and in `worktrees`. None if the window is gone. */
+    windowTabs: (windowId: string, worktrees: string[]) => Promise<ListedTab[]>;
     /**
      * Restart a language server. `worktreePath` is null for one that all worktrees share. Returns
      * false if there is no such server.
@@ -3200,6 +3205,19 @@ async function handleResourceHistoryUsage(req: Request, ctx: RouteContext): Prom
   return json(ctx.resourceMonitor.history.usage(from, to));
 }
 
+// POST /api/resource-usage/tabs { windowId, worktrees } — all tabs of one window, in one answer. It
+// needs no Git, unlike /api/tabs for each worktree.
+async function handleListWindowTabs(req: Request, ctx: RouteContext): Promise<Response> {
+  const body = ListWindowTabsBodySchema.safeParse(await parseBody(req));
+  if (!body.success) return error(`Invalid request: ${body.error.issues[0]?.message}`, 400);
+  const { windowId, worktrees } = body.data;
+  try {
+    return json(await ctx.resourceMonitor.windowTabs(windowId, worktrees));
+  } catch (err) {
+    return error(err instanceof Error ? err.message : String(err), 504);
+  }
+}
+
 // POST /api/resource-usage/end { processes } — end processes and everything below them
 async function handleEndProcesses(req: Request, ctx: RouteContext): Promise<Response> {
   const body = EndProcessesBodySchema.safeParse(await parseBody(req));
@@ -4265,6 +4283,7 @@ const routes: Record<string, Record<string, RouteHandler>> = {
     "/api/open": handleOpen,
     "/api/tabs": handleTabsCommand,
     "/api/terminals/frozen": handleSetTerminalFrozen,
+    "/api/resource-usage/tabs": handleListWindowTabs,
     "/api/resource-usage/end": handleEndProcesses,
     "/api/resource-usage/restart-language-server": handleRestartLanguageServer,
     "/api/browser-control": handleBrowserControlRequest,

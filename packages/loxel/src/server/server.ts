@@ -16,6 +16,7 @@ import {
 } from "@/api/tabs-command-model";
 import { type WindowTabs, WindowTabsSchema } from "@/api/tabs-model";
 import { BIN_HEADER_SIZE, BIN_MSG_INPUT, parseBinaryHeader } from "@/api/terminal-stream";
+import { type ListedTab, ListedTabsSchema } from "@/api/window-tabs-model";
 import {
   type FileMoveSource,
   LSP_FRESH_SERVER_PARAM,
@@ -515,6 +516,11 @@ function windowsShowing(wtPath: string): ServerWebSocket<WsData>[] {
 const windowTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>, WindowTabs>(
   WindowTabsSchema,
   { timeoutMs: 5_000, unreadable: "The Loxel window could not read its layout" },
+);
+/** All of a window's tabs, for the Resource Monitor of another one. */
+const allTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>, ListedTab[]>(
+  ListedTabsSchema,
+  { timeoutMs: 10_000, unreadable: "The Loxel window could not read its layouts" },
 );
 /** Longer than a window waits for a worktree's layout to mount (`settledCenter`). */
 const tabsCommandRequests = new WindowTabsRequests<ServerWebSocket<WsData>, TabsCommandResult>(
@@ -1446,6 +1452,10 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
       windowTabsRequests.answer(ws, msg.requestId, msg.tabs);
       break;
 
+    case "all_tabs_answer":
+      allTabsRequests.answer(ws, msg.requestId, msg.tabs);
+      break;
+
     case "tabs_command_answer":
       tabsCommandRequests.answer(ws, msg.requestId, msg.result);
       break;
@@ -1763,7 +1773,15 @@ const routeContext: RouteContext = {
         terminalManager.running().flatMap(({ id, isFrozen }) => (isFrozen ? [id] : [])),
       );
       const terminals = usage.terminals.map((t) => ({ ...t, isFrozen: frozen.has(t.id) }));
-      return { ...usage, terminals };
+      const windows = [...clients.values()].flatMap(({ windowId }) => windowId ?? []);
+      return { ...usage, terminals, windows };
+    },
+    windowTabs: async (windowId, worktrees) => {
+      const [ws] = [...clients].find(([, client]) => client.windowId === windowId) ?? [];
+      if (!ws) return [];
+      return allTabsRequests.ask(ws, (requestId) =>
+        sendTo(ws, { type: "all_tabs_request", requestId, worktrees }),
+      );
     },
     end: (processes) => resourceMonitor.end(processes),
     restartLanguageServer: (name, worktreePath) => {
@@ -1992,6 +2010,7 @@ const server = Bun.serve<WsData>({
       clients.delete(ws);
       if (lastFocusedClient === ws) lastFocusedClient = null;
       windowTabsRequests.windowClosed(ws);
+      allTabsRequests.windowClosed(ws);
       tabsCommandRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
       const [inUse] = activeWindowSockets(null);

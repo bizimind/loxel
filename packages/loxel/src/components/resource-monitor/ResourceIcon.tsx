@@ -1,6 +1,6 @@
 /**
- * The icons of the Resource Monitor. Its rows use the sidebar's avatars and the explorer's file
- * icons.
+ * The icons of the Resource Monitor. Its rows use the sidebar's avatars, the explorer's file icons
+ * and the favicons of browser tabs.
  */
 import {
   ActivityIcon,
@@ -18,12 +18,20 @@ import {
   WrenchIcon,
 } from "lucide-react";
 
+import { Favicon } from "@/components/browser/Favicon";
 import { ProjectIcon } from "@/components/projects/ProjectIcon";
 import { WorktreeIcon } from "@/components/worktrees/WorktreeIcon";
 import { FileTypeIcon } from "@/lib/file-icons";
-import type { Avatar, Resource, ResourceNode, ResourceNodeKind } from "@/lib/resource-tree";
+import type {
+  Avatar,
+  MonitorTab,
+  Resource,
+  ResourceNode,
+  ResourceNodeKind,
+} from "@/lib/resource-tree";
+import { cn } from "@/lib/utils";
 
-/** Used wherever a resource is named: its column, the menus and the bars above the table. */
+/** Used wherever a resource is named: its column, the menus and the bars at the bottom. */
 export const RESOURCE_ICONS: Record<Resource, LucideIcon> = {
   cpu: CpuIcon,
   memory: MemoryStickIcon,
@@ -42,6 +50,7 @@ const KIND_ICONS: Record<ResourceNodeKind, LucideIcon> = {
   sharedPageProcesses: GlobeIcon,
   process: ActivityIcon,
   group: ActivityIcon,
+  internals: BoxIcon,
   loxel: BoxIcon,
   detached: UnlinkIcon,
 };
@@ -112,8 +121,22 @@ export function ResourceAvatar({ avatar }: { avatar: Avatar }) {
   );
 }
 
+/** The favicon of a browser tab, or a globe if it has none. */
+export function PageIcon({ tab, className }: { tab: MonitorTab; className?: string }) {
+  return (
+    <Favicon
+      url={tab.faviconUrl}
+      pageUrl={tab.url}
+      className={cn("text-muted-foreground", className)}
+    />
+  );
+}
+
 export function ResourceIcon({ node }: { node: ResourceNode }) {
   if (node.avatar) return <ResourceAvatar avatar={node.avatar} />;
+  if (node.kind === "browserPage" && node.tab) {
+    return <PageIcon tab={node.tab} className="size-4" />;
+  }
   const filename = iconFile(node);
   if (filename) return <FileTypeIcon filename={filename} className="size-4 shrink-0" />;
   const Icon = node.id === "home" ? HomeIcon : KIND_ICONS[node.kind];

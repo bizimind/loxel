@@ -45,6 +45,7 @@ import {
 } from "@/store/browser-control";
 import {
   type IncognitoTab,
+  setBrowserPageFavicon,
   setBrowserPageLoading,
   setBrowserPageUrl,
   setBrowserPageWebContents,
@@ -201,6 +202,7 @@ export function BrowserPanel({
         updateIncognitoTab(panelId, update);
         return;
       }
+      if ("faviconUrl" in update) setBrowserPageFavicon(panelId, update.faviconUrl);
       const api = panelApiRef.current;
       if (!api) return;
       const { title, ...params } = update;
