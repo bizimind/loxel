@@ -18,12 +18,8 @@ import type { ActionId } from "./keybindings/action-registry";
 
 export type PanelZone = "left" | "bottom" | "right" | "center";
 
-/**
- * All panel IDs. Sidebar panels are described in SIDEBAR_PANELS below.
- * Center-only IDs (diff, editor) exist for backward compatibility with
- * persisted dockview layouts and the ALLOWED_ZONES map.
- */
-export type PanelId = "changes" | "projectFiles" | "git" | "diff" | "editor" | "comments" | "logs";
+/** The sidebar panels' IDs; SIDEBAR_PANELS below describes them. */
+export type PanelId = "changes" | "projectFiles" | "git" | "comments" | "logs";
 
 export interface SidebarPanelDef {
   id: PanelId;
@@ -135,7 +131,7 @@ export interface CenterPanelDef {
  *
  * To add a new center panel type: add an entry here, then register its
  * React component in panels.tsx `components` and its tab in `tabComponents`.
- * Everything else (isCenterPanel, quickstart, keybinding dispatch, split logic)
+ * Everything else (quickstart, keybinding dispatch, split logic)
  * is derived automatically from this registry.
  */
 export const CENTER_PANELS = [
@@ -348,12 +344,9 @@ function panelsInZone(zone: "left" | "bottom" | "right"): SidebarPanelDef[] {
 
 const panelDefMap = new Map<PanelId, SidebarPanelDef>(SIDEBAR_PANELS.map((def) => [def.id, def]));
 
-/** Which zones each PanelId is allowed in. Includes center-only panels. */
+/** Which zones each PanelId is allowed in. */
 function buildAllowedZones(): Record<PanelId, readonly PanelZone[]> {
-  const zones: Partial<Record<PanelId, readonly PanelZone[]>> = {
-    diff: ["center"],
-    editor: ["center"],
-  };
+  const zones: Partial<Record<PanelId, readonly PanelZone[]>> = {};
   for (const def of SIDEBAR_PANELS) {
     zones[def.id] = def.allowedZones;
   }
@@ -390,21 +383,14 @@ export const ZONE_INITIAL_SIZES = { left: 250, bottom: 300, right: 320 } as cons
 /** The smallest an open zone can be dragged: a side zone's width, the bottom zone's height. */
 export const ZONE_MIN_SIZES = { left: 220, bottom: 120, right: 220 } as const;
 
-/** Icon for a sidebar panel (returns undefined for center-only panels). */
+/** Icon for a sidebar panel. */
 export function getPanelIcon(panelId: PanelId): LucideIcon | undefined {
   return panelDefMap.get(panelId)?.icon;
 }
 
-/** Label for a sidebar panel (returns undefined for center-only panels). */
+/** Label for a sidebar panel. */
 export function getPanelLabel(panelId: PanelId): string | undefined {
   return panelDefMap.get(panelId)?.label;
-}
-
-/** Whether a panel ID belongs in the center zone. Derived from CENTER_PANELS. */
-export function isCenterPanel(panelId: string): boolean {
-  return CENTER_PANELS.some((def) =>
-    def.singleton ? panelId === def.idPrefix : panelId.startsWith(def.idPrefix),
-  );
 }
 
 /** Dockview title for a sidebar panel. Falls back to label, then panelId. */

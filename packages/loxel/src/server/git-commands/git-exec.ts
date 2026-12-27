@@ -24,23 +24,43 @@ export interface GitExecResult {
   wallMs: number;
 }
 
-/** The subcommand, skipping git's global options: a name for a command that carries no paths or messages. */
-export function gitCommandLabel(args: readonly string[]): string {
+export interface GitExecEvents {
+  onStart?: (pid: number) => void;
+  onExit?: (cpuSeconds: number | null) => void;
+}
+
+/** The subcommand, skipping git's global options, or undefined if there is none. */
+export function gitSubcommand(args: readonly string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === "-c" || arg === "-C") i++;
-    else if (!arg.startsWith("-")) return `git ${arg}`;
+    else if (!arg.startsWith("-")) return arg;
   }
-  return "git";
+  return undefined;
 }
 
-/** A git that cannot be started reports exit code 1 with the reason on stderr, without rejecting. */
-export async function execGit({
-  args,
-  env,
-  stdin,
-  timeoutMs,
-}: GitExecRequest): Promise<GitExecResult> {
+/** A name for a command that carries no paths or messages. */
+export function gitCommandLabel(args: readonly string[]): string {
+  const subcommand = gitSubcommand(args);
+  return subcommand === undefined ? "git" : `git ${subcommand}`;
+}
+
+/** The CPU time of an ended process and of the processes it waited for. Null if it is not known. */
+export function cpuSecondsOf(proc: Pick<Bun.Subprocess, "resourceUsage">): number | null {
+  const usage = proc.resourceUsage();
+  // In microseconds.
+  return usage ? Number(usage.cpuTime.total) / 1e6 : null;
+}
+
+/**
+ * A git that cannot be started reports exit code 1 with the reason on stderr, without rejecting.
+ * `onStart` gets the process number of one that can. `onExit` gets its CPU time as soon as it ends,
+ * which can be before its output does.
+ */
+export async function execGit(
+  { args, env, stdin, timeoutMs }: GitExecRequest,
+  { onStart, onExit }: GitExecEvents = {},
+): Promise<GitExecResult> {
   const start = performance.now();
   let proc;
   try {
@@ -64,6 +84,8 @@ export async function execGit({
     };
   }
   const spawnBlockMs = performance.now() - start;
+  onStart?.(proc.pid);
+  if (onExit) void proc.exited.then(() => onExit(cpuSecondsOf(proc)));
 
   const timeout = timeoutMs === undefined ? null : killGroupAfter(proc.pid, timeoutMs);
   const [stdout, stderr, exitCode] = await Promise.all([

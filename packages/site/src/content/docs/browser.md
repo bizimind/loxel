@@ -144,7 +144,7 @@ When a page downloads a file, the download starts right away in your Downloads f
 
 ## Site permissions
 
-Pages in browser panels get what a browser gives every site without asking: copying to the clipboard when you click a copy button, fullscreen video, locking the pointer in games and 3D views, keeping the screen awake, reading files you open or drop in them, and saving new files through their Save dialog. A site that wants your camera or microphone, to send notifications, to open a link in another app, to reach your dev servers and devices on your network, or to change a file you only opened asks you first (see [Camera and microphone](#camera-and-microphone), [Other apps](#other-apps), [Local network](#local-network), [Files](#files) and [Notifications](#notifications)). Everything else a browser would ask you about first is turned off, so sites can't use your location or read your clipboard; a site that asks is told no and can offer its usual fallback.
+Pages in browser panels get what a browser gives every site without asking: copying to the clipboard when you click a copy button, fullscreen video, locking the pointer in games and 3D views, keeping the screen awake, reading files you open or drop in them, and saving new files through their Save dialog. A site that wants your camera or microphone, to send notifications, to open a link in another app or to one of your tasks, to reach your dev servers and devices on your network, or to change a file you only opened asks you first (see [Camera and microphone](#camera-and-microphone), [Other apps](#other-apps), [Local network](#local-network), [Files](#files) and [Notifications](#notifications)). Everything else a browser would ask you about first is turned off, so sites can't use your location or read your clipboard; a site that asks is told no and can offer its usual fallback.
 
 When a page goes full screen or hides your pointer, Loxel names the site at the top of the page for a few seconds, every time, and again when you come back, after a while away or from another app or window, to a page that is still full screen or still has your pointer, so a page can't pass itself off as Loxel or as your Mac asking for a password. Press Esc to leave full screen or get your pointer back. Popup windows that sites open can't go full screen or hide your pointer.
 
@@ -161,6 +161,18 @@ Change a site's choice for each device, or remove it so the site asks again, in 
 Links meant for another app, such as a meeting link that opens Zoom or a `mailto:` link, ask before they open it: a bar under the address bar names the site and the app. **Allow** opens that site's links of that kind from then on, **Allow this time** opens just this one, and **Block** turns them down for good. Close the bar to turn down just this link. A link only opens another app right after you click or type in the page, even on a site you allowed, so no page can open an app as it loads. Ads and other frames embedded in a page can't open other apps, and popup windows only open links their site was allowed.
 
 Change or remove a site's choices in **Settings > Browser > Other Apps**.
+
+### Links to your tasks and tabs
+
+A page can link to a task you have open in Loxel, or to one of its tabs. Your agents can build on that: an orchestrator's dashboard where each row takes you to the agent's worktree, or a page beside your tabs that lists them and switches between them.
+
+The first time you click such a link, a bar names the site and asks whether it may switch Loxel to another tab or worktree. **Allow** follows that site's links from then on, **Allow this time** follows just this one, and **Block** turns them down for good. Content embedded from another site asks under its own name. A page with no site of its own, such as a sandboxed frame, asks every time.
+
+- A link only shows what is already open. It never opens, runs or types anything.
+- It works only when you click it or press a key in the page, in the window you clicked in.
+- If the tab was closed, you still land in its task. If the task is gone, you stay where you are. Either way Loxel tells you, and the page never finds out.
+
+Change or remove a site's choice in **Settings > Browser > Other Apps**. Your agents get these links from `loxel tabs --json` (see [Listing tabs](/docs/cli#listing-tabs)).
 
 ### Local network
 

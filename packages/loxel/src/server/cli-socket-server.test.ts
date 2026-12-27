@@ -111,6 +111,10 @@ describe("a server's CLI socket", () => {
       body: JSON.stringify({ filePath: stateDir }),
     });
     expect(open.status).toBe(503);
+
+    // Routed to the tabs handler, which knows no project there.
+    const listed = await overSocket(`/api/tabs?worktree=${encodeURIComponent(stateDir)}`);
+    expect(listed.status).toBe(404);
   });
 
   test("keeps the JSON rule for mutations", async () => {

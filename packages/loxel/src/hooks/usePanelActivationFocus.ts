@@ -1,14 +1,20 @@
 import type { DockviewPanelApi } from "dockview-react";
 import { useEffect } from "react";
 
+import { isPanelFocusHeld } from "@/lib/focus-hold";
 import { registerPanelFocus } from "@/lib/panel-focus";
 
-/**
- * Whether the panel is activated: the active tab in its group, in the active group. Only then may
- * a panel move DOM focus into itself, e.g. once its widget has mounted.
- */
+/** Whether the panel is activated: the active tab in its group, in the active group. */
 export function isActivatedPanel(api: DockviewPanelApi): boolean {
   return api.isActive && api.isGroupActive;
+}
+
+/**
+ * Whether the panel may move DOM focus into itself, e.g. once its widget has mounted: only while it
+ * is activated, and not when it was shown without focus (`lib/focus-hold.ts`).
+ */
+export function mayTakeFocus(api: DockviewPanelApi): boolean {
+  return isActivatedPanel(api) && !isPanelFocusHeld();
 }
 
 /**
@@ -26,6 +32,8 @@ export function isActivatedPanel(api: DockviewPanelApi): boolean {
  * native DOM focus on a descendant, which doesn't re-fire active-change events
  * (those are driven by dockview's explicit setActive calls, not DOM focus).
  *
+ * Nothing is focused while focus is held (`mayTakeFocus`).
+ *
  * The focus function is also registered for keyboard focus navigation, which re-focuses an
  * already-active panel without any activation event (see `lib/panel-focus.ts`).
  *
@@ -39,9 +47,9 @@ export function usePanelActivationFocus(api: DockviewPanelApi | null, focus: () 
   useEffect(() => {
     if (!api) return;
     const tryFocus = () => {
-      if (!isActivatedPanel(api)) return;
+      if (!mayTakeFocus(api)) return;
       requestAnimationFrame(() => {
-        if (api.isGroupActive) focus();
+        if (api.isGroupActive && !isPanelFocusHeld()) focus();
       });
     };
     const a = api.onDidActiveChange(tryFocus);
@@ -56,7 +64,9 @@ export function usePanelActivationFocus(api: DockviewPanelApi | null, focus: () 
     const m = api.onDidGroupChange(() => {
       requestAnimationFrame(() => {
         if (api.isGroupActive && api.group.activePanel?.id === api.id) {
-          requestAnimationFrame(focus);
+          requestAnimationFrame(() => {
+            if (!isPanelFocusHeld()) focus();
+          });
         }
       });
     });

@@ -559,10 +559,11 @@ describe("trust revoked while a formatter runs", () => {
     await tool(bin(".", "biome"), "project-biome");
     const started = join(root, "started");
     const release = join(root, "release");
-    // Resolving the worktree's Node asks this for its version.
+    // Resolving the worktree's Node asks this for its version. Its wait also ends once `root` is
+    // deleted: after a failure nothing writes the file.
     await writeFile(
       join(userBin, "node"),
-      `#!/bin/sh\n: > "${started}"\nwhile [ ! -e "${release}" ]; do sleep 0.01; done\necho v24.0.0\n`,
+      `#!/bin/sh\n: > "${started}"\nwhile [ -d "${root}" ] && [ ! -e "${release}" ]; do sleep 0.01; done\necho v24.0.0\n`,
       { mode: 0o755 },
     );
     const saving = save("a.ts");
