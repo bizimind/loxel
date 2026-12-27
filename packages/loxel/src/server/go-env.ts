@@ -19,6 +19,7 @@ import { isInside, pathOutsideWorktree } from "./path-containment";
 import { buildSpawnEnv } from "./shell-env";
 import { isShippedByRepo } from "./shipped-by-repo";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("server");
 
@@ -407,16 +408,19 @@ function ownGorootEnv(wtPath: string): Record<string, string | undefined> {
  */
 export async function goVersion(wtPath: string, go: string): Promise<string | null> {
   try {
-    const proc = measureSpawn("go", () =>
-      Bun.spawn([go, "version"], {
-        cwd: "/",
-        env: ownGorootEnv(wtPath),
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout: GO_ENV_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-      }),
+    const proc = trackTool(
+      { name: "go", dir: wtPath },
+      measureSpawn("go", () =>
+        Bun.spawn([go, "version"], {
+          cwd: "/",
+          env: ownGorootEnv(wtPath),
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+          timeout: GO_ENV_TIMEOUT_MS,
+          killSignal: "SIGKILL",
+        }),
+      ),
     );
     const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     if (exitCode !== 0) return null;
@@ -500,16 +504,21 @@ async function goEnvVariables(
   ownGoroot = false,
 ): Promise<Record<string, string>> {
   try {
-    const proc = measureSpawn("go", () =>
-      Bun.spawn([binary, "env", "-json", ...names], {
-        cwd,
-        env: ownGoroot ? ownGorootEnv(wtPath) : { ...buildSpawnEnv(), ...goSpawnEnv(wtPath, null) },
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout: GO_ENV_TIMEOUT_MS,
-        killSignal: "SIGKILL",
-      }),
+    const proc = trackTool(
+      { name: "go", dir: wtPath },
+      measureSpawn("go", () =>
+        Bun.spawn([binary, "env", "-json", ...names], {
+          cwd,
+          env: ownGoroot
+            ? ownGorootEnv(wtPath)
+            : { ...buildSpawnEnv(), ...goSpawnEnv(wtPath, null) },
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+          timeout: GO_ENV_TIMEOUT_MS,
+          killSignal: "SIGKILL",
+        }),
+      ),
     );
     const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     if (exitCode !== 0) return {};

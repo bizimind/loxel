@@ -8,6 +8,7 @@ import { untrustedInterpreter } from "./python-env";
 import { isRepoTrusted } from "./repo-trust";
 import { buildSpawnEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("server");
 
@@ -58,15 +59,18 @@ export async function pythonVersion(
 
 async function readVersion(pythonPath: string, cwd: string): Promise<string | null> {
   try {
-    const proc = measureSpawn("python-version", () =>
-      Bun.spawn([pythonPath, "--version"], {
-        cwd,
-        env: buildSpawnEnv(),
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: VERSION_TIMEOUT_MS,
-      }),
+    const proc = trackTool(
+      { name: "python", dir: cwd },
+      measureSpawn("python-version", () =>
+        Bun.spawn([pythonPath, "--version"], {
+          cwd,
+          env: buildSpawnEnv(),
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: VERSION_TIMEOUT_MS,
+        }),
+      ),
     );
     // Python 2 printed the version to stderr.
     const [stdout, stderr] = await Promise.all([

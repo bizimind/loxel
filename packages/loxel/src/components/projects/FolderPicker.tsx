@@ -1,6 +1,5 @@
-import { ChevronRightIcon, FolderIcon, FolderOpenIcon, GitBranchIcon, XIcon } from "lucide-react";
+import { ChevronRightIcon, FolderIcon, FolderOpenIcon, GitBranchIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 
 import * as api from "@/api/client";
 import { localServerId } from "@/api/local-server";
@@ -10,11 +9,9 @@ import { cn } from "@/lib/utils";
 
 interface FolderPickerContentProps {
   onSelect: (path: string) => void;
-  /** If true, any folder can be selected (not just git repos). */
-  allowNonGitFolders?: boolean;
 }
 
-export function FolderPickerContent({ onSelect, allowNonGitFolders }: FolderPickerContentProps) {
+export function FolderPickerContent({ onSelect }: FolderPickerContentProps) {
   const [currentPath, setCurrentPath] = useState("");
   const [dirs, setDirs] = useState<BrowseEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -101,44 +98,39 @@ export function FolderPickerContent({ onSelect, allowNonGitFolders }: FolderPick
             No subdirectories
           </div>
         ) : (
-          dirs.map((dir) => {
-            const canSelect = dir.isGitRepo || allowNonGitFolders;
-            return (
-              <div
-                key={dir.path}
-                className="hover:bg-muted/50 flex cursor-pointer items-center gap-2.5 px-4 py-1.5 transition-colors"
-                onClick={() => navigateTo(dir.path)}
-                onDoubleClick={() => canSelect && onSelect(dir.path)}
+          dirs.map((dir) => (
+            <div
+              key={dir.path}
+              className="hover:bg-muted/50 flex cursor-pointer items-center gap-2.5 px-4 py-1.5 transition-colors"
+              onClick={() => navigateTo(dir.path)}
+              onDoubleClick={() => onSelect(dir.path)}
+            >
+              {dir.isGitRepo ? (
+                <GitBranchIcon className="text-link size-4 shrink-0" />
+              ) : (
+                <FolderIcon className="text-muted-foreground size-4 shrink-0" />
+              )}
+              <span
+                className={cn(
+                  "truncate text-xs",
+                  dir.isGitRepo ? "text-foreground font-medium" : "text-foreground",
+                )}
               >
-                {dir.isGitRepo ? (
-                  <GitBranchIcon className="text-link size-4 shrink-0" />
-                ) : (
-                  <FolderIcon className="text-muted-foreground size-4 shrink-0" />
-                )}
-                <span
-                  className={cn(
-                    "truncate text-xs",
-                    dir.isGitRepo ? "text-foreground font-medium" : "text-foreground",
-                  )}
-                >
-                  {dir.name}
-                </span>
-                {canSelect && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-link ml-auto h-6 shrink-0 px-2 text-[10px]"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelect(dir.path);
-                    }}
-                  >
-                    {dir.isGitRepo ? "Open" : "Select"}
-                  </Button>
-                )}
-              </div>
-            );
-          })
+                {dir.name}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-link ml-auto h-6 shrink-0 px-2 text-[10px]"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect(dir.path);
+                }}
+              >
+                {dir.isGitRepo ? "Open" : "Select"}
+              </Button>
+            </div>
+          ))
         )}
       </div>
 
@@ -158,47 +150,5 @@ export function FolderPickerContent({ onSelect, allowNonGitFolders }: FolderPick
         </Button>
       </div>
     </div>
-  );
-}
-
-// --- Legacy portal-wrapped variant for backward compatibility ---
-
-interface FolderPickerProps {
-  open: boolean;
-  onSelect: (path: string) => void;
-  onClose: () => void;
-}
-
-export function FolderPicker({ open, onSelect, onClose }: FolderPickerProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50"
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div className="bg-popover border-border flex h-[480px] w-[520px] flex-col rounded-lg border shadow-2xl">
-        <div className="border-border flex items-center justify-between border-b px-4 py-3">
-          <h3 className="text-foreground text-sm font-medium">Open Project</h3>
-          <button
-            onClick={onClose}
-            className="text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            <XIcon className="size-4" />
-          </button>
-        </div>
-        <FolderPickerContent onSelect={onSelect} />
-      </div>
-    </div>,
-    document.body,
   );
 }

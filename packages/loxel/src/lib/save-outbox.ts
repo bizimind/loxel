@@ -513,6 +513,12 @@ export async function unsavedFilesOf(server: ServerId, worktreePath: string): Pr
   return [...files];
 }
 
+/** Forget `editor`'s save: the user discarded its edits. */
+export function forgetEditorSave(editor: EditorFileEntry): void {
+  const entry = entryOfInstance(editor.instanceId);
+  if (entry) removeEntry(entry);
+}
+
 /** Forget the saves of a file of `server`, or of everything under a folder, that the user deleted. */
 export function forgetOutboxPath(server: ServerId, path: string): void {
   for (const entry of entries.values()) {

@@ -15,6 +15,7 @@ import { getNodeEnv } from "./node-env";
 import { isRepoTrusted } from "./repo-trust";
 import { buildSpawnEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
+import { trackTool } from "./tool-runs";
 
 const log = logger.child("format");
 
@@ -114,19 +115,22 @@ export class PrettierLibBackend implements FormatterBackend {
       return null;
     }
     try {
-      const proc = measureSpawn("prettier", () =>
-        Bun.spawn([nodePath, "-e", HOST_SOURCE, packageDir, this.workingDir()], {
-          cwd: "/",
-          env: { ...buildSpawnEnv(), PATH, MISE_NOT_FOUND_AUTO_INSTALL: "0" },
-          stdin: "ignore",
-          // A project's config may print; replies have their own channel.
-          stdout: "ignore",
-          // Waiting on a pipe here would let a child of the project's code hold up exit detection.
-          stderr: "inherit",
-          detached: true,
-          serialization: "json",
-          ipc: (reply: unknown) => this.handleReply(reply),
-        }),
+      const proc = trackTool(
+        { name: "prettier", dir: this.wtPath },
+        measureSpawn("prettier", () =>
+          Bun.spawn([nodePath, "-e", HOST_SOURCE, packageDir, this.workingDir()], {
+            cwd: "/",
+            env: { ...buildSpawnEnv(), PATH, MISE_NOT_FOUND_AUTO_INSTALL: "0" },
+            stdin: "ignore",
+            // A project's config may print; replies have their own channel.
+            stdout: "ignore",
+            // Waiting on a pipe here would let a child of the project's code hold up exit detection.
+            stderr: "inherit",
+            detached: true,
+            serialization: "json",
+            ipc: (reply: unknown) => this.handleReply(reply),
+          }),
+        ),
       );
       this.proc = proc;
       void this.watchExit(proc);

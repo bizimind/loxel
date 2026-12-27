@@ -10,6 +10,7 @@ function terminal(overrides: Partial<RunningTerminal> = {}): RunningTerminal {
     worktreePath: "/projects/shop/feat-cart",
     cwd: "/projects/shop/feat-cart",
     otherHostBuild: false,
+    isFrozen: false,
     program: null,
     ...overrides,
   };

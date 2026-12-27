@@ -17,9 +17,11 @@ interface ContextMenuProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   position: { x: number; y: number };
+  /** Where to render the menu. A menu opened in a modal dialog must be inside that dialog. */
+  container?: HTMLElement | null;
 }
 
-function ContextMenu({ children, open, onOpenChange, position }: ContextMenuProps) {
+function ContextMenu({ children, open, onOpenChange, position, container }: ContextMenuProps) {
   const triggerId = React.useId();
 
   // A click inside a <webview> (a browser panel's page) is handled by the page's own document, so
@@ -48,7 +50,7 @@ function ContextMenu({ children, open, onOpenChange, position }: ContextMenuProp
         tabIndex={-1}
         className="pointer-events-none fixed size-0 opacity-0"
       />
-      <MenuPrimitive.Portal>
+      <MenuPrimitive.Portal container={container ?? undefined}>
         <MenuPrimitive.Positioner
           className="isolate z-50 outline-none"
           side="bottom"
