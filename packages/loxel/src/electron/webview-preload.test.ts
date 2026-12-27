@@ -8,6 +8,8 @@ import {
   BROWSER_NOTIFICATION_REQUEST_PERMISSION,
   BROWSER_NOTIFICATION_SHOW,
   JAVASCRIPT_DIALOG_RUN,
+  LOXEL_LINK_CLICKED,
+  LOXEL_LINK_CONFIRM,
   POINTER_LOCK_CHANGE,
   REGISTRATION_NOTIFICATION_CLOSE,
   REGISTRATION_NOTIFICATION_LIST,
@@ -403,5 +405,61 @@ describe("pointer lock reports", () => {
   test("ignore a change the page dispatched itself", () => {
     pointerLockChange?.listener({ isTrusted: false });
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("clicks on links into Loxel", () => {
+  const LINK = "loxel://open/worktree/x";
+  const link = { localName: "a", href: LINK };
+
+  function click(path: object[], { type = "click", isTrusted = true, button = 0 } = {}) {
+    const preventDefault = mock();
+    const listener = frameListeners.get(type)?.listener as unknown as (event: object) => void;
+    listener({ isTrusted, button, composedPath: () => path, preventDefault });
+    return preventDefault;
+  }
+
+  test("go to main instead of navigating, in whatever is clicked inside the link", () => {
+    expect(frameListeners.get("click")?.options).toEqual({ capture: true });
+    expect(click([{ localName: "b" }, link, {}])).toHaveBeenCalledTimes(1);
+    expect(click([link], { type: "auxclick", button: 1 })).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls).toEqual([
+      [LOXEL_LINK_CLICKED, LINK],
+      [LOXEL_LINK_CLICKED, LINK],
+    ]);
+  });
+
+  test("leave everything else to the page", () => {
+    const untouched = [
+      click([link], { isTrusted: false }),
+      click([link], { type: "auxclick", button: 2 }),
+      click([{ localName: "a", href: "https://example.com/" }]),
+      click([{ localName: "a", href: LINK, isContentEditable: true }]),
+      click([{ localName: "button" }]),
+    ];
+    for (const preventDefault of untouched) expect(preventDefault).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("a script's navigation counts as one only if the user acted in the frame", () => {
+    const environmentNavigator = globalThis.navigator;
+    const confirm = (isActive: boolean) => {
+      Object.defineProperty(globalThis, "navigator", {
+        value: { userActivation: { isActive } },
+        configurable: true,
+      });
+      ipcListeners.get(LOXEL_LINK_CONFIRM)?.({}, LINK);
+    };
+    try {
+      confirm(false);
+      expect(send).not.toHaveBeenCalled();
+      confirm(true);
+      expect(send.mock.calls).toEqual([[LOXEL_LINK_CLICKED, LINK]]);
+    } finally {
+      Object.defineProperty(globalThis, "navigator", {
+        value: environmentNavigator,
+        configurable: true,
+      });
+    }
   });
 });

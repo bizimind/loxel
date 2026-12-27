@@ -3,7 +3,7 @@ packages:
 
 catalog:
   # The root's typechecker and the tsc Loxel ships (packages/loxel/scripts/copy-typescript.ts).
-  "@typescript/native": npm:typescript@7.1.0-dev.20261117.1
+  "@typescript/native": npm:typescript@7.1.2
 
 # Delay newly published versions to reduce supply-chain risk. The pnpm this repo requires also checks
 # every entry of an existing lockfile against this window, so `pnpm install --frozen-lockfile` in CI
@@ -23,17 +23,6 @@ minimumReleaseAgeExclude:
   # which 7.1.0's batch-file escaping missed, so never go below 7.1.1. 7.1.2 only repairs a 7.1.0
   # %~dp0 regression. Published 2026-11-29. Drop once it is a week old.
   - "cross-spawn@7.1.2"
-  # Loxel ships this nightly's tsc as its TypeScript language server: built with Go 1.27.4 and
-  # golang.org/x/text 0.43.0, it carries the Go standard library fixes 7.0.2's tsc (Go 1.26.4) lacks.
-  # Published 2026-11-17. Drop once it is a week old.
-  - "typescript@7.1.0-dev.20261117.1"
-  - "@typescript/typescript-darwin-arm64@7.1.0-dev.20261117.1"
-  - "@typescript/typescript-darwin-x64@7.1.0-dev.20261117.1"
-  - "@typescript/typescript-linux-arm@7.1.0-dev.20261117.1"
-  - "@typescript/typescript-linux-arm64@7.1.0-dev.20261117.1"
-  - "@typescript/typescript-linux-x64@7.1.0-dev.20261117.1"
-  - "@typescript/typescript-win32-arm64@7.1.0-dev.20261117.1"
-  - "@typescript/typescript-win32-x64@7.1.0-dev.20261117.1"
 
 overrides:
   # Overrides lift transitive dependencies past vulnerability fixes their dependents have not picked
@@ -51,6 +40,7 @@ overrides:
   "nanoid@>=4.0.0 <5.1.16": "5.1.16"
   postcss: "8.5.26"
   "postcss-selector-parser@<7.1.6": "7.1.6"
+  "semver@>=7.0.0 <7.8.6": "7.8.6"
   # css-select 6's default adapter needs exports domutils 4 dropped; css-select 7 is built for it.
   "svgo>css-select": "^7.0.0"
 

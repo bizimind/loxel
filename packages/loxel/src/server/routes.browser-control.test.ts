@@ -38,6 +38,7 @@ describe("browser control routes", () => {
         sent.push({ windowId, msg });
         return true;
       },
+      windowWithTabs: () => null,
       sendToWorktreeWindows: (_wtPath, windowId, msg, primary) => {
         if (!showsWorktree) return false;
         worktreeSent.push({ windowId, msg, primary });
@@ -64,10 +65,15 @@ describe("browser control routes", () => {
       homeDrafts: {} as never,
       startTerminal: async () => {},
       listTerminals: async () => ({ terminals: [] }),
+      notifications: () => [],
+      askWindowTabs: async () => null,
+      runTabsCommand: async () => null,
       queueForWindow: () => "full",
       dropQueuedTerminal: () => {},
       agentTerminals: {} as never,
       agentTerminalPolicy: () => "run",
+      setTerminalFrozen: undefined as never,
+      resourceMonitor: undefined as never,
       browserControl: new BrowserControlRequests({
         liveTerminals: () => ["t1"],
         onTerminalEnded: (id) => ended.push(id),

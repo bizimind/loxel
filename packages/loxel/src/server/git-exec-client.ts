@@ -10,13 +10,32 @@ export interface GitExecMessage {
   request: GitExecRequest;
 }
 
+/** Sent when git has started, before the reply. */
+export interface GitExecStarted {
+  id: number;
+  pid: number;
+}
+
+/** Sent when git has ended, which can be before its output has. */
+export interface GitExecExited {
+  id: number;
+  /** Null if it is not known. */
+  cpuSeconds: number | null;
+}
+
 export interface GitExecReply {
   id: number;
   result: GitExecResult;
 }
 
+/** Called with the process number once git runs. The function it returns is called when git ended. */
+export type OnGitStart = (pid: number) => (cpuSeconds: number | null) => void;
+
 interface PendingRequest {
   args: readonly string[];
+  onStart?: OnGitStart;
+  /** What `onStart` returned, until it was called. */
+  onExit?: (cpuSeconds: number | null) => void;
   resolve: (result: GitExecResult) => void;
   reject: (error: Error) => void;
 }
@@ -55,11 +74,11 @@ export class GitExecClient {
 
   constructor(private readonly createWorker: () => GitExecWorker = createGitExecWorker) {}
 
-  exec(request: GitExecRequest): Promise<GitExecResult> {
+  exec(request: GitExecRequest, onStart?: OnGitStart): Promise<GitExecResult> {
     const { worker, pending } = this.current ?? this.start();
     const id = this.nextId++;
     return new Promise<GitExecResult>((resolve, reject) => {
-      pending.set(id, { args: request.args, resolve, reject });
+      pending.set(id, { args: request.args, onStart, resolve, reject });
       // Hold the process open only while a result is owed, so idle scripts and tests can exit.
       worker.ref();
       const message: GitExecMessage = { id, request };
@@ -75,9 +94,24 @@ export class GitExecClient {
   private start(): WorkerState {
     const worker = this.createWorker();
     const state: WorkerState = { worker, pending: new Map() };
-    worker.addEventListener("message", (event: MessageEvent<GitExecReply>) => {
-      this.settle(state, event.data);
-    });
+    worker.addEventListener(
+      "message",
+      (event: MessageEvent<GitExecStarted | GitExecExited | GitExecReply>) => {
+        const { data } = event;
+        if ("result" in data) {
+          this.settle(state, data);
+          return;
+        }
+        const request = state.pending.get(data.id);
+        if (!request) return;
+        if ("pid" in data) {
+          request.onExit = request.onStart?.(data.pid);
+        } else {
+          request.onExit?.(data.cpuSeconds);
+          request.onExit = undefined;
+        }
+      },
+    );
     worker.addEventListener("error", (event: ErrorEvent) => {
       log.error("Git exec worker failed", { error: event.message });
       this.retire(state, `it failed: ${summarizeWorkerError(event.message)}`);
@@ -102,7 +136,8 @@ export class GitExecClient {
 
   private retire(state: WorkerState, reason: string): void {
     if (this.current === state) this.current = null;
-    for (const { args, reject } of state.pending.values()) {
+    for (const { args, onExit, reject } of state.pending.values()) {
+      onExit?.(null);
       reject(
         new Error(`Git exec worker stopped while running ${gitCommandLabel(args)}: ${reason}`),
       );

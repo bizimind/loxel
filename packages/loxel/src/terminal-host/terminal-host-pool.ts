@@ -267,6 +267,11 @@ export class TerminalHostPool implements TerminalHost {
     this.owners.get(id)?.host.setMeta(id, meta);
   }
 
+  /** The process numbers of all hosts, including unresponsive ones. */
+  hostPids(): number[] {
+    return [...this.hosts].flatMap(({ pid }) => (pid === undefined ? [] : [pid]));
+  }
+
   /** Every host's answer, from the hosts that can tell; see `SocketTerminalHost.supports`. */
   async foregroundProcesses(): Promise<ForegroundProcesses> {
     const answers = await Promise.all(

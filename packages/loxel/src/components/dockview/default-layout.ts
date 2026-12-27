@@ -2,13 +2,7 @@ import type { DockviewApi } from "dockview-react";
 
 import { collapseZone, expandZone, getGroupZone } from "@/store/layout-actions";
 import type { PanelId } from "@/store/panel-config";
-import {
-  ZONE_DIRECTION_MAP,
-  ZONE_INITIAL_SIZES,
-  getCenterPanelDefByType,
-  getPanelTitle,
-  isCenterPanel,
-} from "@/store/panel-config";
+import { ZONE_DIRECTION_MAP, ZONE_INITIAL_SIZES, getPanelTitle } from "@/store/panel-config";
 import { buildToolbarEntries, getEffectiveLayoutConfig } from "@/store/settings-store";
 import type { ToolsBarEntry } from "@/store/worktree-tools-bar";
 import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
@@ -149,7 +143,7 @@ export function syncSidebarFromLayout(api: DockviewApi): void {
   const rightEntries: ToolsBarEntry[] = [];
 
   for (const panel of api.panels) {
-    if (isCenterPanel(panel.id) || panel.id === "centerHost") continue;
+    if (panel.id === "centerHost") continue;
     const zone = getGroupZone(api, panel.group);
     if (zone === "left") leftEntries.push({ panelId: panel.id as PanelId });
     else if (zone === "bottom") bottomEntries.push({ panelId: panel.id as PanelId });
@@ -167,31 +161,6 @@ export function syncSidebarFromLayout(api: DockviewApi): void {
     if (size > 0) newSizes[zone] = size;
   }
   scoped.setState({ sidebarSizes: newSizes });
-}
-
-/**
- * Populate terminal instances from the center dockview layout.
- *
- * Called after center layout restore. The terminals[] array in ToolsBarStore is not
- * persisted — only the dockview layout is — so we derive terminal instances from it.
- */
-export function syncTerminalsFromLayout(api: DockviewApi): void {
-  const terminalDef = getCenterPanelDefByType("terminal")!;
-  const terminals = api.panels
-    .filter((p) => p.id.startsWith(terminalDef.idPrefix))
-    .map((p) => {
-      const raw = p.params;
-      const terminalId =
-        typeof raw === "object" &&
-        raw !== null &&
-        "terminalId" in raw &&
-        typeof (raw as Record<string, unknown>).terminalId === "string"
-          ? ((raw as Record<string, unknown>).terminalId as string)
-          : p.id.slice(terminalDef.idPrefix.length);
-      return { id: p.id, title: p.title ?? terminalDef.titlePrefix, terminalId };
-    });
-
-  getCurrentWorktreeToolsBar().setState({ terminals });
 }
 
 /**

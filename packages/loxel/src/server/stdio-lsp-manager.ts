@@ -56,6 +56,12 @@ export interface SpawnOptions {
   env?: Record<string, string>;
 }
 
+/** A running language server. `worktreePath` is null if it serves all worktrees. */
+export interface RunningLanguageServer {
+  pid: number;
+  worktreePath: string | null;
+}
+
 /** How long a server has to exit after SIGTERM before it gets SIGKILL; a hung one never exits. */
 export const SERVER_STOP_GRACE_MS = 3000;
 
@@ -774,12 +780,27 @@ export abstract class StdioLspManager<TSession extends BaseLspSession, TContext 
     });
   }
 
-  /** Have every client reconnect to a fresh server, one that reads its schemas again. */
-  restartSessions(reason: string): void {
-    for (const { ws } of [...this.sessions.values()]) {
+  /**
+   * Restart the server of `worktreePath`, or every server if it is not given. The clients reconnect
+   * and get a new one.
+   */
+  restartSessions(reason: string, worktreePath?: string): void {
+    for (const session of [...this.sessions.values()]) {
+      const { ws } = session;
+      if (worktreePath !== undefined && this.getSessionWorkspace(session) !== worktreePath)
+        continue;
       this.detach(ws);
       ws.close(LSP_RESTART_CLOSE_CODE, reason);
     }
+  }
+
+  /** The running servers. */
+  runningServers(): RunningLanguageServer[] {
+    return [...this.sessions.values()].flatMap((session) => {
+      const { pid, exitCode, signalCode } = session.proc;
+      if (exitCode !== null || signalCode !== null) return [];
+      return [{ pid, worktreePath: this.getSessionWorkspace(session) }];
+    });
   }
 
   /** End a running session that cannot go on, the way a server that cannot start ends. */
