@@ -70,6 +70,8 @@ export function fakeHost(channels: SiteAccessChannels, { listening = true } = {}
   const of = (channel: string) => sent.filter((m) => m.channel === channel).map((m) => m.payload);
   return {
     host,
+    /** The payloads main sent the window on `channel`. */
+    sentOn: of,
     requests: () => of(channels.request).map((p) => siteAccessRequestSchema.parse(p)),
     withdrawn: () => of(channels.withdrawn),
     respond: (id: number, answer: SitePermissionAnswer) =>

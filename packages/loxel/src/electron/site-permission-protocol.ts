@@ -74,7 +74,7 @@ export function withExternalAppDecision(
   return Object.keys(schemes).length > 0 ? { ...others, [origin]: schemes } : others;
 }
 
-/** Window renderer → main: the settings' decisions for both kinds of site access. */
+/** Window renderer → main: the settings' decisions for each kind of site access. */
 export interface SiteAccessSites {
   externalApps: ExternalAppSites;
   localNetwork: LocalNetworkSites;
@@ -89,8 +89,9 @@ export function parseSiteAccessSites(value: unknown): SiteAccessSites {
 }
 
 /**
- * What a site asks for: to open a link in another app, to reach the local network, or to read or
- * write a file or folder the user gave it (File System Access).
+ * What a site asks for: to open a link in another app, to follow a link to a worktree or tab in
+ * Loxel, to reach the local network, or to read or write a file or folder the user gave it (File
+ * System Access).
  */
 export const siteAccessSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -100,6 +101,13 @@ export const siteAccessSchema = z.discriminatedUnion("kind", [
     scheme: z.string(),
     /** The app that opens such links (`zoom.us`), or empty when the OS doesn't say. */
     app: z.string(),
+  }),
+  z.object({
+    kind: z.literal("loxel-link"),
+    /** The site of the frame with the link; `"null"` when it has none. */
+    origin: z.string(),
+    /** What to call a page with no origin, which can't be saved an answer; null with one. */
+    opaque: z.string().nullable(),
   }),
   z.object({ kind: z.literal("local-network"), origin: z.string() }),
   z.object({
@@ -116,10 +124,19 @@ export const siteAccessSchema = z.discriminatedUnion("kind", [
 export type SiteAccess = z.infer<typeof siteAccessSchema>;
 
 /**
+ * Whether an answer about `access` covers only what was asked, with nothing to save: Chromium keeps
+ * file access itself, and a page with no origin is no site to save an answer for.
+ */
+export function isAskedEachTime(access: SiteAccess): boolean {
+  return access.kind === "file-system" || (access.kind === "loxel-link" && access.opaque !== null);
+}
+
+/**
  * Main → window renderer: ask the user whether to let a site have `access`. Allow this time opens
- * this one link, or lets the page reach the local network while the panel stays on the site. File
- * access is never saved: its prompt offers Allow (`allow-once`) and Block (`dismiss`), and Chromium
- * keeps either answer for as long as the page holds the file or folder.
+ * this one link, or lets the page reach the local network while the panel stays on the site. What is
+ * asked each time (`isAskedEachTime`) is never saved: its prompt offers Allow (`allow-once`) and
+ * Block (`dismiss`). For file access, Chromium keeps either answer for as long as the page holds the
+ * file or folder.
  */
 export const siteAccessRequestSchema = z.object({
   id: z.number().int(),
