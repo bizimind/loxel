@@ -73,12 +73,13 @@ async function connectWindow({ port, auth }: { port: number; auth: { Authorizati
   return { ws, log };
 }
 
-/** The first message of `type` the window got. */
+/** The first message of `type` the window got, from its message number `since` on. */
 async function received<K extends WsMessage["type"]>(
   log: CaptureLog<WsMessage>,
   type: K,
+  since = 0,
 ): Promise<Extract<WsMessage, { type: K }>> {
-  const seq = await log.waitFor((message) => message.type === type, { label: type });
+  const seq = await log.waitFor((message) => message.type === type, { since, label: type });
   return log.entries[seq] as Extract<WsMessage, { type: K }>;
 }
 
@@ -145,8 +146,9 @@ describe("a server with no window connected", () => {
 
       /** What `window` was sent until now: the server answers a socket's messages in order. */
       const fence = async (window: Awaited<ReturnType<typeof connectWindow>>) => {
+        const since = window.log.entries.length;
         window.ws.send(JSON.stringify({ type: "subscribe_logs" }));
-        await received(window.log, "log_error_snapshot");
+        await received(window.log, "log_error_snapshot", since);
       };
       // A reloads before it places the panel: it gets the request again, with no second
       // notification.
@@ -156,19 +158,16 @@ describe("a server with no window connected", () => {
       expect(await received(reloaded.log, "open_from_inbox")).toEqual(delivered);
       await fence(reloaded);
       expect(reloaded.log.entries.some((m) => m.type === "notification_added")).toBe(false);
-      // Every window that says hello gets it until one places the panel; then the others are told
-      // to drop their copy.
+      // Another window does not get it too, until the one that has it closes without placing it.
       const windowB = await connectWindow(current);
       windowB.ws.send(hello(crypto.randomUUID()));
-      expect(await received(windowB.log, "open_from_inbox")).toEqual(delivered);
-      reloaded.ws.send(JSON.stringify({ type: "inbox_open_done", inboxId: delivered.inboxId }));
-      expect(await received(windowB.log, "inbox_open_placed")).toEqual({
-        type: "inbox_open_placed",
-        inboxId: delivered.inboxId,
-      });
       await fence(windowB);
-      expect(windowB.log.entries.some((m) => m.type === "notification_added")).toBe(false);
+      expect(windowB.log.entries.some((m) => m.type === "open_from_inbox")).toBe(false);
       reloaded.ws.close();
+      expect(await received(windowB.log, "open_from_inbox")).toEqual(delivered);
+      expect(windowB.log.entries.some((m) => m.type === "notification_added")).toBe(false);
+      windowB.ws.send(JSON.stringify({ type: "inbox_open_done", inboxId: delivered.inboxId }));
+      await fence(windowB);
       windowB.ws.close();
       await stopServer(current.server);
 

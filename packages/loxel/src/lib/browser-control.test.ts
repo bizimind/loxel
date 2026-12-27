@@ -189,6 +189,7 @@ describe("syncing the live terminals with main", () => {
     worktreePath: null,
     cwd: "/",
     otherHostBuild: false,
+    isFrozen: false,
   });
   const control = {
     terminalLabel: "pnpm dev",

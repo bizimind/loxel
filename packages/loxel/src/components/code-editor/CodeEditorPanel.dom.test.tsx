@@ -54,6 +54,11 @@ interface FakeRange {
 
 class FakeEditor {
   listeners: ((e: { eol: string }) => void)[] = [];
+  position: { lineNumber: number } | null = null;
+  setPosition = (position: { lineNumber: number }) => {
+    this.position = position;
+  };
+  revealLineInCenter = () => {};
   constructor(
     public options: { model: FakeModel; readOnly: boolean },
     public model = options.model,
@@ -135,6 +140,7 @@ mock.module("@/components/code-editor/caret-row", () => ({
 
 const { CodeEditorPanel } = await import("./CodeEditorPanel");
 const { LayoutServerContext, PanelContext } = await import("@/components/dockview/panel-context");
+const { holdPanelFocus, releasePanelFocus } = await import("@/lib/focus-hold");
 const { outboxEntriesForTests, resetSaveOutboxForTests } = await import("@/lib/save-outbox");
 const { fileEditorKey, useEditorStateStore } = await import("@/store/editor-state");
 
@@ -147,6 +153,7 @@ const panelApi = {
   onDidActiveChange: () => ({ dispose() {} }),
   onDidActiveGroupChange: () => ({ dispose() {} }),
   onDidGroupChange: () => ({ dispose() {} }),
+  updateParameters: () => {},
 } as unknown as DockviewPanelApi;
 
 let fileResponse: () => Response | Promise<Response>;
@@ -156,14 +163,14 @@ let fileReads: string[] = [];
 let writeResponse: () => Response;
 const realFetch = globalThis.fetch;
 
-function renderPanel(worktree: WorktreeRef | null = null) {
+function renderPanel(worktree: WorktreeRef | null = null, line?: number) {
   // No delay before the hook's one retry, so a failure settles at once.
   const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
   return render(
     <QueryClientProvider client={client}>
       <LayoutServerContext.Provider value={localServerId()}>
         <PanelContext.Provider value={{ worktree }}>
-          <CodeEditorPanel filePath={FILE} onClose={() => {}} panelApi={panelApi} />
+          <CodeEditorPanel filePath={FILE} onClose={() => {}} panelApi={panelApi} line={line} />
         </PanelContext.Provider>
       </LayoutServerContext.Provider>
     </QueryClientProvider>,
@@ -205,6 +212,24 @@ afterEach(() => {
   resetSaveOutboxForTests();
   globalThis.fetch = realFetch;
   onlineManager.setOnline(true);
+});
+
+describe("CodeEditorPanel focus", () => {
+  test("a tab shown without focus jumps to its line without taking the keyboard", async () => {
+    try {
+      holdPanelFocus();
+      renderPanel(null, 7);
+      await waitFor(() => expect(mountedEditor().position?.lineNumber).toBe(7));
+      expect(focusCalls).toBe(0);
+
+      releasePanelFocus();
+      cleanup();
+      renderPanel(null, 7);
+      await waitFor(() => expect(focusCalls).toBeGreaterThan(0));
+    } finally {
+      releasePanelFocus();
+    }
+  });
 });
 
 describe("CodeEditorPanel model URI", () => {
