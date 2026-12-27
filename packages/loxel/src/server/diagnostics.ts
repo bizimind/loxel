@@ -9,6 +9,7 @@ import type { TypeScriptDiagnostic } from "@/api/diagnostics-model";
 import { logger } from "./logger";
 import { measureSpawn } from "./spawn-metrics";
 import { stress } from "./stress-detector";
+import { trackTool } from "./tool-runs";
 import { resolveTypeScriptBinary } from "./typescript-path";
 import { INTERNAL_WORKTREE_PREFIX, REF_PATTERN, symlinkNodeModules } from "./worktree-utils";
 
@@ -39,7 +40,7 @@ export async function getDiagnostics(
   if (!ref) {
     const config = PROJECT_CONFIG_FILES.find((file) => existsSync(join(cwd, file)));
     if (!config) return [];
-    return runTypeScriptInDir(cwd, cwd, config);
+    return runTypeScriptInDir(cwd, cwd, config, cwd);
   }
 
   if (!REF_PATTERN.test(ref)) {
@@ -83,7 +84,7 @@ async function runDiagnosticsInWorktree(cwd: string, ref: string): Promise<TypeS
     // Symlink node_modules from main repo
     await symlinkNodeModules(cwd, tmpDir);
 
-    const diagnostics = await runTypeScriptInDir(tmpDir, tmpDir, config);
+    const diagnostics = await runTypeScriptInDir(tmpDir, tmpDir, config, cwd);
     cache.set(ref, diagnostics);
     return diagnostics;
   } finally {
@@ -103,11 +104,13 @@ async function runDiagnosticsInWorktree(cwd: string, ref: string): Promise<TypeS
 
 /**
  * Run TypeScript with --noEmit on a project config in a directory and parse the output.
+ * `worktree` is the one it runs for: `dir` can be a temporary checkout.
  */
 async function runTypeScriptInDir(
   dir: string,
   stripPrefix: string,
   config: string,
+  worktree: string,
 ): Promise<TypeScriptDiagnostic[]> {
   const tsc = resolveTypeScriptBinary();
   if (!tsc) {
@@ -130,13 +133,16 @@ async function runTypeScriptInDir(
       ...["--tsBuildInfoFile", join(tempDir, "tsconfig.tsbuildinfo")],
       ...["--generateTrace", traceSink],
     ];
-    const proc = measureSpawn("tsc", () =>
-      Bun.spawn([tsc, ...args, "-p", config], {
-        cwd: dir,
-        env: { ...process.env, NO_COLOR: "1" },
-        stdout: "pipe",
-        stderr: "ignore",
-      }),
+    const proc = trackTool(
+      { name: "tsc", dir: worktree },
+      measureSpawn("tsc", () =>
+        Bun.spawn([tsc, ...args, "-p", config], {
+          cwd: dir,
+          env: { ...process.env, NO_COLOR: "1" },
+          stdout: "pipe",
+          stderr: "ignore",
+        }),
+      ),
     );
 
     // Race against timeout

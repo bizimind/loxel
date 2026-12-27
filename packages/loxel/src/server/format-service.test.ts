@@ -745,7 +745,12 @@ describe("FormatService failure notices", () => {
       const spy = spyOn(Bun, "spawn").mockImplementation(((...args: Parameters<typeof spawn>) => {
         const proc = spawn(...args);
         return new Proxy(proc, {
-          get: (target, key) => (key === "stdin" ? stdin : Reflect.get(target, key)),
+          get: (target, key) => {
+            if (key === "stdin") return stdin;
+            const value: unknown = Reflect.get(target, key);
+            // Its methods only work on the process itself.
+            return typeof value === "function" ? value.bind(target) : value;
+          },
         });
       }) as typeof spawn);
       try {

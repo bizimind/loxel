@@ -89,7 +89,7 @@ function setup() {
   const a = addFile("/repo/a.ts");
   const b = addFile("/repo/b.ts", { referencePanel: a.id, direction: "within" });
   const c = addFile("/repo/c.ts", { referencePanel: a.id, direction: "right" });
-  setCenterApi(api, layoutKeyOf(localRef("/repo")));
+  setCenterApi(api, layoutKeyOf(useWorktreeStore.getState().activeWorktree));
   return { api, a, b, c };
 }
 

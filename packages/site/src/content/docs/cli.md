@@ -35,6 +35,13 @@ loxel --browser-use [open flags] [--incognito] <url>
 loxel --browser-use [--worktree <path>] [--focus | --no-focus] --tab <tab>
 loxel browser-use <page> <command> [args...]
 loxel terminal [--cwd <dir>] [--title <name>] [open flags] [--] [command...]
+loxel tabs --json [--worktree <path>]
+loxel tabs move <tab> (--group <group> [--first] | --before <tab> | --after <tab>) [--worktree <path>]
+loxel tabs focus <tab> [--worktree <path>]
+loxel tabs close <tab>... [--worktree <path>]
+loxel group merge <group> --into <group> [--worktree <path>]
+loxel group maximize <tab | group> [--worktree <path>]
+loxel group restore [--worktree <path>]
 loxel --version
 
 open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree <path>] [--focus | --no-focus]
@@ -56,6 +63,9 @@ open flags: [--split left|right|up|down | --replace] [--group <tab>] [--worktree
 | `loxel --incognito https://...`             | Open a URL in an incognito tab                            |
 | `loxel --browser-use http://localhost:5173` | Ask to control a new tab and print its page id            |
 | `loxel browser-use "$page" snapshot`        | Show the elements of a page you control                   |
+| `loxel tabs --json`                         | List the tabs open in the current worktree                |
+| `loxel tabs close "$tab"`                   | Close a tab by its id (see below)                         |
+| `loxel group maximize "$group"`             | Fill the editor area with one group (see below)           |
 
 ---
 
@@ -75,7 +85,7 @@ An agent that runs its commands in a sandbox can use `loxel` only if the sandbox
 
 ## Files and folders
 
-`loxel <path>` goes to the window you are working in: the window of the Loxel terminal it runs in, or else the most recently focused Loxel window. Other windows are left alone. A file or folder inside one of your projects' worktrees opens in that worktree, switching to it if needed when the open takes focus (a folder is revealed in the file tree). Anything else opens in the [Others section](/docs/editor#other-folders) of that window's active worktree, so files don't need to be inside a git repository. To use a different worktree, see [Choosing the worktree](#choosing-the-worktree). If Loxel is still starting, the CLI prints `waiting for a Loxel window...` and waits up to 30 seconds for a window to connect; if no window is open at all, see [When no window is open](#when-no-window-is-open). Files and folders opened from Finder take the same path (see [Opening files from Finder](/docs/editor#opening-files-from-finder)).
+`loxel <path>` goes to the window you are working in: the window of the Loxel terminal it runs in, or else the most recently focused Loxel window. A background open for a worktree whose tabs are in another window goes to that window instead. Other windows are left alone. A file or folder inside one of your projects' worktrees opens in that worktree, switching to it if needed when the open takes focus (a folder is revealed in the file tree). Anything else opens in the [Others section](/docs/editor#other-folders) of that window's active worktree, so files don't need to be inside a git repository. To use a different worktree, see [Choosing the worktree](#choosing-the-worktree). If Loxel is still starting, the CLI prints `waiting for a Loxel window...` and waits up to 30 seconds for a window to connect; if no window is open at all, see [When no window is open](#when-no-window-is-open). Files and folders opened from Finder take the same path (see [Opening files from Finder](/docs/editor#opening-files-from-finder)).
 
 ---
 
@@ -157,6 +167,106 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 
 ---
 
+## Listing tabs
+
+`loxel tabs --json` prints the tabs open in the worktree that contains the current directory (outside a git repository, a Loxel terminal's own worktree). `--worktree <path>` lists another worktree of your projects, even one no window is showing. An agent can use it to see what is already open, or to keep track of the terminals it started in other worktrees.
+
+```json
+{
+  "worktree": "/Users/me/app/.worktrees/fix-login",
+  "link": "loxel://open/worktree/0f8fad5b-…",
+  "windowId": "0b6e8c1e-41a3-4f0c-9d6c-1b0c6b4a2f10",
+  "shown": true,
+  "maximized": null,
+  "layout": {
+    "arrange": "left-to-right",
+    "children": [
+      { "group": "g7f3a" },
+      { "arrange": "top-to-bottom", "children": [{ "group": "g04c9" }, { "group": "gb21e" }] }
+    ]
+  },
+  "tabs": [
+    {
+      "id": "terminal-5f0c…",
+      "link": "loxel://open/worktree/0f8fad5b-…/tab/terminal-5f0c…",
+      "type": "terminal",
+      "title": "claude",
+      "active": true,
+      "visible": true,
+      "group": "gb21e",
+      "running": true,
+      "unread": false
+    }
+  ]
+}
+```
+
+### How the tabs are arranged
+
+`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g7f3a` is on the left, with `g04c9` over `gb21e` to its right. It is `null` when there are no groups. Floating groups are listed in `floating` instead, when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
+
+A group keeps its id until it closes: moving tabs, switching worktrees, reloading and restarting Loxel don't change it. Ids are unique within a worktree's layout, not across worktrees.
+
+`shown` is `true` while the window shows this worktree. `maximized` is the group filling the editor area while it is [maximized](/docs/panel-layout#center), or `null`; the other groups are hidden behind it.
+
+### The tabs
+
+Tabs are listed group by group, in the order of the tab bar.
+
+| Field      | On                                 | Meaning                                                                                                                                                                                                                 |
+| ---------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`       | Every tab                          | Identifies the tab in its worktree. It stays the same when you move the tab, switch worktrees or reload. Don't rely on what's in it                                                                                     |
+| `link`     | Every tab, and the worktree itself | Takes you there when you click it in a page in a browser panel (see [Links to your tasks and tabs](/docs/browser#links-to-your-tasks-and-tabs)). Left out when the project's worktree metadata is off                   |
+| `type`     | Every tab                          | `terminal`, `browser`, `code-editor`, `markdown-editor`, `drawing`, `media`, `diff` or `database`; new types may appear                                                                                                 |
+| `source`   | Diffs and code editors             | What the tab shows. A `diff`: `git` changes, a `patch` from a Markdown file, or two `files` compared. A `code-editor`: a `file`, or `virtual` text that isn't a file, such as a library's source from a language server |
+| `title`    | Every tab                          | The title on the tab                                                                                                                                                                                                    |
+| `active`   | Every tab                          | `true` for the worktree's active tab                                                                                                                                                                                    |
+| `visible`  | Every tab                          | `true` for the tab in front in its group                                                                                                                                                                                |
+| `group`    | Every tab                          | The group (split) the tab is in now, as `layout` names it                                                                                                                                                               |
+| `filePath` | Tabs showing a file                | The file's absolute path                                                                                                                                                                                                |
+| `url`      | Browser tabs                       | The page's address                                                                                                                                                                                                      |
+| `running`  | Terminals                          | Whether the terminal's shell is running. The shell stays open after a command exits, so this isn't the command's status                                                                                                 |
+| `unread`   | Terminals and browsers             | Whether the tab has a [notification](/docs/coding-agents#notifications) you haven't seen                                                                                                                                |
+
+The answer comes from a Loxel window, so it is what the window has at that moment. Each window keeps its own tabs for a worktree. The command asks the window of the Loxel terminal it runs in, or, outside Loxel or when that window is closed, the window you are working in. If that window has no tabs for the worktree and another one does, it asks the other one. `windowId` says which window answered. In a worktree the window isn't showing, a page keeps the title and address it had when you left.
+
+What `loxel` opens in the background in a worktree you aren't looking at is listed right away, like any other tab. It is there when you go to the worktree, even if you reload or close the window first, or quit Loxel and keep your terminals. Incognito tabs are never listed.
+
+`loxel tabs` never launches Loxel or opens a window: if Loxel isn't running, or no window is open, the command fails. Since `tabs` is a subcommand, open a file or folder of that name as `loxel ./tabs`.
+
+---
+
+## Moving, focusing and closing tabs
+
+These commands change the tabs that `loxel tabs --json` lists, so you can tell an agent to tidy up your tabs. They name tabs and groups by the `id` and `group` in that list, and act on the same window and worktree, with the same `--worktree <path>`.
+
+| Command                                    | What it does                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `loxel tabs move <tab> --group <group>`    | Moves the tab to the end of a group, or to its start with `--first`                               |
+| `loxel tabs move <tab> --before <tab>`     | Moves the tab right before another tab, in that tab's group. `--after <tab>` moves it right after |
+| `loxel tabs focus <tab>`                   | Shows the tab and gives it the keyboard, switching the window to its worktree if needed           |
+| `loxel tabs close <tab>...`                | Closes one or more tabs, once you agree                                                           |
+| `loxel group merge <group> --into <group>` | Moves all of a group's tabs to the end of another group                                           |
+| `loxel group maximize <tab \| group>`      | [Maximizes](/docs/panel-layout#center) a group, bringing the tab to its front if you name one     |
+| `loxel group restore`                      | Brings back the groups behind a maximized one                                                     |
+
+```sh
+# Close every diff in this worktree
+loxel tabs --json | jq -r '.tabs[] | select(.type == "diff") | .id' | xargs loxel tabs close
+```
+
+Apart from `close`, they print nothing when they succeed. An unknown tab or group, or anything else Loxel can't do, is an error and exits with status 1.
+
+**Closing asks you first.** A dialog in Loxel lists the tabs, and nothing closes until you click **Close**. If any has unsaved changes, you choose **Save and Close**, **Discard and Close** or **Cancel** instead. Closing a terminal ends anything running in it. The command doesn't wait for you: it prints that Loxel is asking you, and exits with status 3. A closed tab can be reopened like any other.
+
+**Only `focus` takes you somewhere.** The other commands never switch your worktree, and leave the tab you are on active with your cursor in it. If a command closes that tab or hides it behind a maximized group, no other tab gets the keyboard until you click, so nothing you type ends up in the wrong terminal. Run outside a Loxel terminal, `focus` also brings Loxel to the front.
+
+**Worktrees you aren't looking at.** You can move, merge and close tabs there, and you see the result when you go there. Only the worktree on screen can have a maximized group, so `maximize` fails for another one.
+
+You can also name a tab as `<group>/<id>`, which finds it only while it is in that group. Since `group` is a subcommand, open a file or folder of that name as `loxel ./group`.
+
+---
+
 ## Layout flags
 
 By default a file, URL or terminal opens as a new tab in the group of the active tab. Layout flags choose another spot, in the layout of the worktree the panel opens in:
@@ -181,7 +291,7 @@ With focus, an open shows you what it opened: Loxel comes to the front when you 
 
 On macOS, Loxel keeps running after you close its last window, and agents keep working in its terminals. What `loxel` opens then isn't lost: it waits for the next Loxel window, and the CLI prints `loxel: no Loxel window is open; this will open in the next window to connect` and succeeds. A `loxel terminal` command starts running right away, without its panel.
 
-When you open a window (click Loxel in the Dock, for example), everything that waited opens in it, in the order it was asked for, each in its worktree without switching the window there, and a notification for each worktree says what opened while you were away, such as **2 terminals and a file opened while you were away**. Click the notification to go there. Until you go there, they stay safe: if the window reloads or closes first, they open in the next one. Opens wait through a restart of Loxel, up to 100 of them, for at most 3 days. A folder doesn't wait: `loxel <folder>` reveals it in an open window, so with none it fails right away with **No Loxel window is open to show the folder in**. A terminal still has to be running to open: one that ended in the meantime, for example because you quit Loxel and ended its terminals, is dropped.
+When you open a window (click Loxel in the Dock, for example), everything that waited opens in it, in the order it was asked for, each in its worktree without switching the window there, and a notification for each worktree says what opened while you were away, such as **2 terminals and a file opened while you were away**. Click the notification to go there. They are there when you go to their worktree, even if the window reloads or closes first. Up to 100 opens can wait for a window, also through a restart of Loxel. Files and pages wait for at most 3 days, terminals for as long as they run. A folder doesn't wait: `loxel <folder>` reveals it in an open window, so with none it fails right away with **No Loxel window is open to show the folder in**. A terminal still has to be running to open: one that ended in the meantime, for example because you quit Loxel and ended its terminals, is dropped.
 
 When `loxel` brings Loxel to the front, or launches it, it waits for the window that comes up instead, as long as 30 seconds, so your own opens show up the moment the window does.
 
