@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useCallback, useRef } from "react";
 
 import { startPanelDrag } from "@/components/tools-bar/ToolbarZone";
+import { panelHeaderProps } from "@/lib/focus-targets";
 import { cn } from "@/lib/utils";
 import type { PanelId } from "@/store/panel-config";
 
@@ -46,6 +47,7 @@ export function DraggablePanelHeader({
   return (
     <div
       ref={dragImageRef}
+      {...panelHeaderProps()}
       className={cn(
         "border-border shrink-0 cursor-grab border-b px-3 py-2 active:cursor-grabbing",
         className,

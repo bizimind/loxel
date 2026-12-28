@@ -55,7 +55,7 @@ Double-click a terminal or file tab's title, right-click the tab and choose **Re
 
 Press `Cmd+Shift+T` (**Reopen Closed Tab** in the command palette) to bring back the tab you last closed in this worktree; keep pressing to go further back. It returns to its place among its group's tabs, or to the active group if its group is gone. Editors and browsers come back on the same file or page, a code editor with its cursor where you left it. A browser's back and forward history doesn't come back, and a terminal's session ended when you closed it, so you get a new terminal with the same title. Closed tabs are remembered until you close the window.
 
-Press `Ctrl+Shift+Enter` (**Maximize Group** in the command palette), or right-click a tab and choose **Maximize Group**, to let a group fill the center area. The other groups stay open behind it, and terminals in them keep running at their size. The tool panels and sidebars stay where they are. Next and previous tab stay inside the group, and `Ctrl+Shift+Arrow` skips the hidden groups. To get them back, press the shortcut again, choose **Restore Group Size**, or click the icon at the right of the group's tabs. Going to a tab in another group, opening a new split, or reloading the window also restores them, and switching to another worktree and back does too.
+Press `Ctrl+Shift+Enter` while focus is in a center panel (**Maximize Group** in the command palette), or right-click a tab and choose **Maximize Group**, to let a group fill the center area. Tool panels can't be maximized: there `Ctrl+Shift+Enter` works like `Enter`, so modifiers still held from `Ctrl+Shift+Arrow` don't get in the way. The other groups stay open behind it, and terminals in them keep running at their size. The tool panels and sidebars stay where they are. Next and previous tab stay inside the group, and `Ctrl+Shift+Arrow` skips the hidden groups. To get them back, press the shortcut again, choose **Restore Group Size**, or click the icon at the right of the group's tabs. Going to a tab in another group, opening a new split, or reloading the window also restores them, and switching to another worktree and back does too.
 
 ### Right sidebar
 
@@ -125,7 +125,7 @@ Move focus between panels without the mouse.
 
 **Move focus without moving the panel:**
 
-`Ctrl+Shift+Arrow` moves keyboard focus to the panel group in the arrow direction, leaving the panel itself in place. Past the center's edge it continues into the side tool bars and the worktree sidebar, and down into an open bottom panel. `Ctrl+Shift+Space` collapses or expands the sidebar or panel that holds focus.
+`Ctrl+Shift+Arrow` moves keyboard focus to the panel group in the arrow direction, leaving the panel itself in place. Past the center's edge it continues into the side tool bars and the worktree sidebar, and down into an open bottom panel. In a side tool bar, up and down step through the buttons and go round from the last to the first. `Ctrl+Shift+Space` collapses or expands the sidebar or panel that holds focus.
 
 ---
 

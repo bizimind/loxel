@@ -89,7 +89,9 @@ mock.module("@/lib/loxel-events", () => ({
   },
 }));
 
+const originalToolsBar = await import("@/store/tools-bar");
 mock.module("@/store/tools-bar", () => ({
+  ...originalToolsBar,
   getCenterApi: () => centerApiState.api,
   // Home's layout, on the window's server.
   getCenterApiLayoutKey: () => (centerApiState.api ? "home" : null),

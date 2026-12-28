@@ -48,16 +48,29 @@ export function togglePanelMaximized(panel: IDockviewPanel): void {
   panel.group.api.maximize();
 }
 
+/**
+ * The panel the maximize key acts on: the active tab of the group holding focus, or the center's
+ * active tab (also for a browser page, whose host is outside every group and activates its panel as
+ * it takes focus).
+ */
+function focusedCenterPanel(): IDockviewPanel | undefined {
+  const api = getCenterApi();
+  if (!api) return undefined;
+  const focused = document.activeElement;
+  const group = focused ? api.groups.find((g) => g.element.contains(focused)) : undefined;
+  return group?.activePanel ?? api.activePanel;
+}
+
 export function canToggleActiveGroupMaximized(): boolean {
-  const panel = getCenterApi()?.activePanel;
+  const panel = focusedCenterPanel();
   return panel !== undefined && canTogglePanelMaximized(panel);
 }
 
 export function toggleActiveGroupMaximized(): void {
-  const panel = getCenterApi()?.activePanel;
+  const panel = focusedCenterPanel();
   if (panel) togglePanelMaximized(panel);
 }
 
 export function activeGroupMaximizeLabel(): string {
-  return maximizeGroupLabel(getCenterApi()?.activePanel?.group.api.isMaximized() ?? false);
+  return maximizeGroupLabel(focusedCenterPanel()?.group.api.isMaximized() ?? false);
 }
