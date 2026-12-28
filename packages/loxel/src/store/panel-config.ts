@@ -31,16 +31,13 @@ export interface SidebarPanelDef {
   allowedZones: readonly PanelZone[];
   /** Whether this panel is the default-active panel for its zone on fresh load. */
   defaultActive: boolean;
-  /** Title used in dockview tab. Falls back to `label` if not set. */
-  dockviewTitle?: string;
 }
 
 /**
  * Single source of truth for all sidebar panel configuration.
  * Order within each zone determines toolbar icon order and layout creation order.
  *
- * Sidebar groups never split — all panels in a zone share one tabbed group.
- * This is enforced by onWillShowOverlay in App.tsx, not per-panel config.
+ * A zone shows one of its panels at a time (ZoneLayout).
  *
  * To add/remove/reconfigure a sidebar panel: edit this array.
  * To change which panels are open by default: toggle `defaultActive`.
@@ -53,7 +50,6 @@ export const SIDEBAR_PANELS: readonly SidebarPanelDef[] = [
     defaultZone: "left",
     allowedZones: ["left", "bottom", "right"],
     defaultActive: false,
-    dockviewTitle: "Files",
   },
   {
     id: "changes",
@@ -375,13 +371,15 @@ export const DEFAULT_ACTIVE_RIGHT: PanelId | null =
 /** All sidebar zones. Use this instead of inline `["left", "bottom", "right"] as const`. */
 export const SIDEBAR_ZONES: readonly ("left" | "bottom" | "right")[] = ["left", "bottom", "right"];
 
-/** Maps sidebar zone → dockview direction for positioning relative to center. */
-export const ZONE_DIRECTION_MAP = { left: "left", bottom: "below", right: "right" } as const;
-
 /** Initial size for each zone (width for left/right, height for bottom). */
 export const ZONE_INITIAL_SIZES = { left: 250, bottom: 300, right: 320 } as const;
 /** The smallest an open zone can be dragged: a side zone's width, the bottom zone's height. */
 export const ZONE_MIN_SIZES = { left: 220, bottom: 120, right: 220 } as const;
+
+/** Whether `id` names a tool panel (one of SIDEBAR_PANELS). */
+export function isSidebarPanel(id: string): id is PanelId {
+  return panelDefMap.has(id as PanelId);
+}
 
 /** Icon for a sidebar panel. */
 export function getPanelIcon(panelId: PanelId): LucideIcon | undefined {
@@ -391,10 +389,4 @@ export function getPanelIcon(panelId: PanelId): LucideIcon | undefined {
 /** Label for a sidebar panel. */
 export function getPanelLabel(panelId: PanelId): string | undefined {
   return panelDefMap.get(panelId)?.label;
-}
-
-/** Dockview title for a sidebar panel. Falls back to label, then panelId. */
-export function getPanelTitle(panelId: PanelId): string {
-  const def = panelDefMap.get(panelId);
-  return def?.dockviewTitle ?? def?.label ?? panelId;
 }

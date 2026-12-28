@@ -1,40 +1,32 @@
 /**
- * CenterHost — hosts the nested center dockview inside the outer dockview.
- *
- * The outer dockview manages sidebar zones (left/bottom/right) and the center host.
- * This component renders a second PersistedLayoutComponent for center panels
- * (editors, terminals, etc.) with their own persistence and tab management. Home, shown with no
- * worktree active, renders the same center layout on its own, without the outer dockview.
+ * The editor area: a dockview of center panels (editors, terminals, etc.) with their own
+ * persistence and tab management, between the tool zones (ZoneLayout). Home, shown with no
+ * worktree active, renders the same center layout on its own, without zones.
  */
-import type { DockviewApi, IDockviewPanelProps } from "dockview-react";
-import { useCallback, useEffect, useRef } from "react";
+import type { DockviewApi, IDockviewPanel } from "dockview-react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
-import { withDrawingCachePreserved } from "@/components/excalidraw-editor/ExcalidrawEditor";
+import { preserveDrawingCacheThroughTeardown } from "@/components/excalidraw-editor/ExcalidrawEditor";
 import { restoreLayoutWhenAnotherGroupActivates } from "@/lib/center-maximize";
-import { focusAreaProps } from "@/lib/focus-targets";
+import { FOCUS_AREA_ATTR, focusAreaProps } from "@/lib/focus-targets";
 import { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
+import { requestPanelFocus } from "@/lib/panel-focus";
 import { activeLayoutKey, HOME_LAYOUT_KEY, type LayoutKey } from "@/store/active-worktree";
-import { setCenterApi } from "@/store/tools-bar";
+import { clearCenterApi, setCenterApi } from "@/store/tools-bar";
 
 import { CenterWatermark } from "./center-watermark";
 import { releaseClosedPanels } from "./closed-panels";
 import { newGroupId } from "./group-ids";
 import { MaximizedGroupActions } from "./maximized-group-actions";
 import { centerComponents, centerTabComponents, homeComponents, homeTabComponents } from "./panels";
-import {
-  PersistedLayoutComponent,
-  type PersistedLayoutProps,
-  isOuterSwapping,
-} from "./PersistedLayout";
+import { PersistedLayoutComponent, type PersistedLayoutProps } from "./PersistedLayout";
 
 /**
- * The active worktree's editor area, in the outer dockview's `centerHost` panel, keyed by the
- * worktree it mounted for. A worktree switch remounts it (the outer swap removes its panel), so it
- * keeps that key: following the new active worktree would swap the outgoing center to the new
- * worktree's layout while the outer swap removes it, and the center API would name that layout
- * meanwhile. Leaving for Home unmounts the outer dockview.
+ * The active worktree's editor area, keyed by the worktree it mounted for. App remounts it on a
+ * worktree switch (keyed by the layout), so it keeps that key: every instance shows one worktree's
+ * layout, and the center API never names a layout it is swapping out.
  */
-export function CenterHostComponent(_props: IDockviewPanelProps) {
+export function WorktreeCenter() {
   const mountedKeyRef = useRef(activeLayoutKey());
   return (
     <CenterLayout
@@ -68,25 +60,39 @@ function CenterLayout({
   // The layout this instance belongs to: the one shown at mount.
   const layoutKeyRef = useRef(layoutKey);
   const centerApiRef = useRef<DockviewApi | null>(null);
-  const swappingRef = useRef(false);
 
-  // Clear stale centerApi on unmount so no callers operate on a disposed API
+  // Clear the center API on unmount so no callers operate on a disposed one, unless the next
+  // layout's has replaced it already.
   useEffect(() => {
-    return () => setCenterApi(null);
+    return () => {
+      if (centerApiRef.current) clearCenterApi(centerApiRef.current);
+    };
   }, []);
+
+  // A layout effect's cleanup runs as the unmount begins, before the drawings in it are torn down.
+  useLayoutEffect(() => preserveDrawingCacheThroughTeardown, []);
 
   const handleApiReady = useCallback((api: DockviewApi) => {
     setCenterApi(api, layoutKeyRef.current);
 
+    // Activating a panel (a tab click, a new panel, closing the active tab, moving it) asks for
+    // keyboard focus in it. The restore before this ran asked for none.
+    const requestFocus = (panel: IDockviewPanel | undefined) => {
+      if (panel) requestPanelFocus(panel.id, panel.view.content.element);
+    };
+    api.onDidActivePanelChange((event) => requestFocus(event.panel));
+    api.onDidMovePanel(({ panel }) => {
+      if (panel === api.activePanel) requestFocus(panel);
+    });
+    // A layout mounted while focus has nowhere to be (a worktree switch dropped it with the
+    // previous layout, or left it on the worktree row clicked) hands it to its active panel.
+    if (focusIsUnclaimed()) requestFocus(api.activePanel);
+
     restoreLayoutWhenAnotherGroupActivates(api);
 
-    // Not during layout swaps — both the center's own swap (worktree switch
-    // changes layoutKey) and the outer swap (unmounts CenterHost entirely).
-    releaseClosedPanels(api, layoutKeyRef.current, () => swappingRef.current || isOuterSwapping());
-  }, []);
-
-  const handleClear = useCallback((api: DockviewApi) => {
-    withDrawingCachePreserved(() => api.clear());
+    // Unmounting the layout (a worktree switch) removes nothing: dockview's dispose fires no
+    // removals, so these are groups and panels closed for good.
+    releaseClosedPanels(api, layoutKeyRef.current);
   }, []);
 
   return (
@@ -99,15 +105,23 @@ function CenterLayout({
         groupIdGenerator={newGroupId}
         createDefaultLayout={() => {}}
         onApiReady={handleApiReady}
-        performClear={handleClear}
         components={components}
         tabComponents={tabComponents}
         watermarkComponent={CenterWatermark}
         rightHeaderActionsComponent={MaximizedGroupActions}
         scrollbars="native"
         apiRef={centerApiRef}
-        swappingRef={swappingRef}
       />
     </div>
   );
+}
+
+/**
+ * Whether keyboard focus is nowhere the user put it in a panel: on the page itself, or on the
+ * worktree sidebar's entry for the switch that mounted this layout.
+ */
+function focusIsUnclaimed(): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  return active.closest(`[${FOCUS_AREA_ATTR}="worktrees"]`) !== null;
 }

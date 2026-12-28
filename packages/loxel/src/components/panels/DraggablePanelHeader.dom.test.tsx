@@ -38,7 +38,7 @@ describe("DraggablePanelHeader", () => {
     expect(header.getAttribute("draggable")).toBe("true");
     const { proceeded, setData } = dragHeader(header);
     expect(proceeded).toBe(true);
-    expect(setData).toHaveBeenCalledWith("text/plain", "logs");
+    expect(setData).toHaveBeenCalledWith("application/x-loxel-panel", "logs");
   });
 
   // The header's dragging is suspended rather than its dragstart cancelled: a cancelled dragstart
@@ -76,6 +76,6 @@ describe("DraggablePanelHeader", () => {
     fireEvent.pointerDown(screen.getByText("Logs"));
 
     expect(header.getAttribute("draggable")).toBe("true");
-    expect(dragHeader(header).setData).toHaveBeenCalledWith("text/plain", "logs");
+    expect(dragHeader(header).setData).toHaveBeenCalledWith("application/x-loxel-panel", "logs");
   });
 });

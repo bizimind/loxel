@@ -22,7 +22,7 @@ export interface ToolsBarEntry {
   panelId: PanelId;
 }
 
-interface WorktreeToolsBarState {
+export interface WorktreeToolsBarState {
   leftEntries: ToolsBarEntry[];
   bottomEntries: ToolsBarEntry[];
   rightEntries: ToolsBarEntry[];
@@ -37,6 +37,7 @@ interface WorktreeToolsBarState {
 
 export const {
   useStore: useWorktreeToolsBar,
+  getStore: getWorktreeToolsBar,
   getCurrent: getCurrentWorktreeToolsBar,
   purge: purgeToolsBarWorktree,
 } = createWorktreeStore<WorktreeToolsBarState>(() => ({

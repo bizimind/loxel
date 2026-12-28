@@ -9,7 +9,7 @@ import type { PanelId } from "@/store/panel-config";
 import { getPanelIcon, getPanelLabel } from "@/store/panel-config";
 import { useWorktreeToolsBar } from "@/store/worktree-tools-bar";
 
-import { useToolbarZone } from "./ToolbarZone";
+import { startPanelDrag, useToolbarZone } from "./ToolbarZone";
 
 /**
  * Self-contained toolbar icon. Only requires `panelId` — everything
@@ -38,11 +38,7 @@ export function ToolsBarIcon({ panelId }: { panelId: PanelId }) {
 
   const handleDragStart = useCallback(
     (e: React.DragEvent) => {
-      e.dataTransfer.setData("text/plain", panelId);
-      e.dataTransfer.effectAllowed = "move";
-      if (dragImageRef.current) {
-        e.dataTransfer.setDragImage(dragImageRef.current, 16, 16);
-      }
+      startPanelDrag(e, panelId, dragImageRef.current);
     },
     [panelId],
   );
@@ -69,7 +65,8 @@ export function ToolsBarIcon({ panelId }: { panelId: PanelId }) {
             ? "bg-primary text-primary-foreground"
             : "text-muted-foreground hover:text-foreground hover:bg-muted",
         )}
-        onClick={() => toggleSidebarPanel(panelId)}
+        // A click from Enter or Space has no pointer (`detail` 0)
+        onClick={(e) => toggleSidebarPanel(panelId, { fromPointer: e.detail > 0 })}
         onKeyDown={handleKeyDown}
         draggable
         onDragStart={handleDragStart}

@@ -15,6 +15,12 @@ export const TOOLBAR_PANEL_ATTR = "data-toolbar-panel";
 /** Marks a keyboard-navigable worktree sidebar entry; the value is its path. */
 export const SIDEBAR_ENTRY_ATTR = "data-sidebar-entry";
 
+/**
+ * Marks what a panel shows outside its own content element (a browser page, laid over the layout);
+ * the value is the panel's id. Focus there is the panel's (`lib/panel-focus.ts`).
+ */
+export const PANEL_OWNER_ATTR = "data-panel-owner";
+
 /** Marks the element inside a panel that should receive focus when the panel is navigated to. */
 export const PANEL_AUTOFOCUS_ATTR = "data-panel-autofocus";
 

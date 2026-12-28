@@ -10,7 +10,7 @@ import type { ListedTab } from "@/api/window-tabs-model";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import { detachedGroups, gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
 import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
-import { isOuterSwapping, savedLayout } from "@/components/dockview/PersistedLayout";
+import { savedLayout } from "@/components/dockview/PersistedLayout";
 import { isRecord } from "@/lib/is-record";
 import { CENTER_LAYOUT_SCOPE, CENTER_LAYOUT_VERSION } from "@/lib/layout-key-schema";
 import { layoutKeyOf } from "@/store/active-worktree";
@@ -87,7 +87,7 @@ function panelTab(layout: SerializedDockview, group: SavedGroup, id: string): Wi
 /** The layout of `worktree` in this window, and its editor area if it is on screen. */
 async function windowLayout(worktree: WorktreeRef | null) {
   const key = layoutKeyOf(worktree);
-  const center = getCenterApiLayoutKey() === key && !isOuterSwapping() ? getCenterApi() : null;
+  const center = getCenterApiLayoutKey() === key ? getCenterApi() : null;
   const layout = center
     ? layoutSnapshot(center)
     : await savedLayout(CENTER_LAYOUT_SCOPE, key, CENTER_LAYOUT_VERSION);

@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatWorktreeRef, sameWorktreeRef, type WorktreeRef } from "@/api/worktree-ref";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
+import { ResizeHandle } from "@/components/ui/resize-handle";
 import { getTreeActionForEvent } from "@/hooks/useTreeKeyboardNav";
 import { focusSidebarEntryById, handleSidebarEntryKeyDown } from "@/lib/focus-navigation";
 import { focusAreaProps, SIDEBAR_ENTRY_ATTR, sidebarEntryProps } from "@/lib/focus-targets";
@@ -37,7 +38,6 @@ import { useWorktreeStore } from "@/store/worktrees";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { LoxelLogoTile } from "../ui/loxel-logo";
 import { EnableNestingDialog } from "./EnableNestingDialog";
-import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { ICON_PX, iconLeft, iconLeftExpanded, railDepth, railWidth } from "./worktree-geometry";
 import { WorktreeTree } from "./WorktreeTree";
 
@@ -257,8 +257,12 @@ export function Sidebar() {
       {...focusAreaProps("worktrees")}
     >
       {sidebarExpanded && (
-        <SidebarResizeHandle
-          width={expandedWidth}
+        <ResizeHandle
+          size={expandedWidth}
+          axis="x"
+          growsTowardEnd
+          label="Resize sidebar"
+          className="absolute top-0 -right-0.5 h-full w-1"
           onResize={setDragWidth}
           onResizeEnd={handleResizeEnd}
           onReset={handleResizeReset}

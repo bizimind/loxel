@@ -1,0 +1,151 @@
+import { afterEach, describe, expect, mock, test } from "bun:test";
+
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
+
+import { localRef } from "@/api/local-server";
+
+/** What the server's store holds, by key; nothing is stored until something writes it. */
+const stored = new Map<string, string>();
+const originalClient = await import("@/api/client");
+mock.module("@/api/client", () => ({
+  ...originalClient,
+  getStore: async (key: string) => stored.get(key) ?? null,
+  putStore: async (key: string, value: string) => void stored.set(key, value),
+}));
+
+const { useZonePersistence, ZONE_STATE_PREFIX, ZONE_STATE_VERSION, createDefaultZoneState } =
+  await import("./zone-persistence");
+const { layoutSessionRow } = await import("@/components/dockview/layout-storage");
+const { LAYOUT_VERSION } = await import("@/components/dockview/default-layout");
+const { layoutKeyOf } = await import("@/store/active-worktree");
+const { getWorktreeToolsBar } = await import("@/store/worktree-tools-bar");
+
+afterEach(() => {
+  cleanup();
+  stored.clear();
+});
+
+/** A worktree no other test uses: the window's cache of shown zones is shared. */
+let next = 0;
+function freshWorktree() {
+  return localRef(`/repo-${next++}`);
+}
+
+function storedZones(key: ReturnType<typeof layoutKeyOf>) {
+  const raw = stored.get(layoutSessionRow(ZONE_STATE_PREFIX, key));
+  return raw ? (JSON.parse(raw) as { version: number; data: unknown }) : null;
+}
+
+describe("useZonePersistence", () => {
+  test("a worktree with nothing stored starts from the defaults, written for the window", async () => {
+    const worktree = freshWorktree();
+    const key = layoutKeyOf(worktree);
+    const { result } = renderHook(() => useZonePersistence(key));
+    await waitFor(() => expect(result.current).toBe(true));
+
+    const defaults = createDefaultZoneState();
+    const store = getWorktreeToolsBar(worktree).getState();
+    expect(store.leftEntries.map((e) => e.panelId)).toEqual(defaults.left.entries);
+    expect(store.activeBottomPanel).toBe(defaults.bottom.active);
+    expect(storedZones(key)).toEqual({ version: ZONE_STATE_VERSION, data: defaults });
+  });
+
+  test("loads the stored zones into the worktree's store", async () => {
+    const worktree = freshWorktree();
+    const key = layoutKeyOf(worktree);
+    const zones = {
+      left: { entries: ["comments"], active: "comments", size: 333 },
+      bottom: { entries: ["git", "logs"], active: null, size: 222 },
+      right: { entries: ["projectFiles", "changes"], active: "changes", size: 444 },
+    };
+    stored.set(
+      layoutSessionRow(ZONE_STATE_PREFIX, key),
+      JSON.stringify({ version: ZONE_STATE_VERSION, data: zones }),
+    );
+    const { result } = renderHook(() => useZonePersistence(key));
+    await waitFor(() => expect(result.current).toBe(true));
+
+    const store = getWorktreeToolsBar(worktree).getState();
+    expect(store.rightEntries.map((e) => e.panelId)).toEqual(["projectFiles", "changes"]);
+    expect(store.activeLeftPanel).toBe("comments");
+    expect(store.activeBottomPanel).toBeNull();
+    expect(store.sidebarSizes).toEqual({ left: 333, bottom: 222, right: 444 });
+  });
+
+  test("migrates the zones of the outer dockview layout stored before, and stores them", async () => {
+    const worktree = freshWorktree();
+    const key = layoutKeyOf(worktree);
+    const leaf = (id: string, views: string[], size: number) => ({
+      type: "leaf",
+      data: { id, views, activeView: views[0] },
+      size,
+    });
+    const outer = {
+      grid: {
+        orientation: "VERTICAL",
+        root: {
+          type: "branch",
+          size: 1600,
+          data: [
+            {
+              type: "branch",
+              size: 700,
+              data: [
+                leaf("l", ["git"], 260),
+                leaf("c", ["centerHost"], 1000),
+                leaf("r", ["comments"], 0),
+              ],
+            },
+            leaf("b", ["logs", "projectFiles", "changes"], 0),
+          ],
+        },
+      },
+      panels: {},
+    };
+    stored.set(
+      layoutSessionRow("outer", key),
+      JSON.stringify({ version: LAYOUT_VERSION, data: outer }),
+    );
+    const { result } = renderHook(() => useZonePersistence(key));
+    await waitFor(() => expect(result.current).toBe(true));
+
+    const store = getWorktreeToolsBar(worktree).getState();
+    expect(store.leftEntries).toEqual([{ panelId: "git" }]);
+    expect(store.activeLeftPanel).toBe("git");
+    expect(store.activeBottomPanel).toBeNull();
+    expect(store.sidebarSizes.left).toBe(260);
+    expect(storedZones(key)?.data).toMatchObject({
+      left: { entries: ["git"], active: "git", size: 260 },
+    });
+    // The outer row stays as it was.
+    expect(stored.has(layoutSessionRow("outer", key))).toBe(true);
+  });
+
+  test("writes zone changes", async () => {
+    const worktree = freshWorktree();
+    const key = layoutKeyOf(worktree);
+    const { result, unmount } = renderHook(() => useZonePersistence(key));
+    await waitFor(() => expect(result.current).toBe(true));
+    const store = getWorktreeToolsBar(worktree);
+
+    stored.clear();
+    store.setState({
+      activeRightPanel: null,
+      sidebarSizes: { left: 301, bottom: 202, right: 303 },
+    });
+    // Unmounting flushes the debounced write.
+    unmount();
+
+    const written = storedZones(key);
+    expect(written?.data).toMatchObject({
+      right: { active: null, size: 303 },
+      left: { size: 301 },
+    });
+  });
+
+  test("Home has no zones, so it is ready at once and stores nothing", () => {
+    const { result } = renderHook(() => useZonePersistence(layoutKeyOf(null)));
+    expect(result.current).toBe(true);
+    expect(stored.size).toBe(0);
+  });
+});

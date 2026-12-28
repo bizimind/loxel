@@ -1,23 +1,12 @@
-import type { DockviewApi } from "dockview-react";
-import { useEffect, useRef } from "react";
-
 import "dockview-react/dist/styles/dockview.css";
+import { useEffect } from "react";
+
 import { CloseTabsDialogHost } from "@/components/dockview/close-tabs-dialog";
 import { useLoxelLinks } from "@/lib/loxel-link-navigation";
 
 import { BrowserPagePool } from "./components/browser/BrowserPagePool";
 import { CommandPaletteModal } from "./components/command-palette/CommandPaletteModal";
-import { HomeCenter } from "./components/dockview/CenterHost";
-import { LAYOUT_VERSION, createDefaultLayout } from "./components/dockview/default-layout";
-import {
-  onOuterLayoutChange,
-  onOuterLayoutRestored,
-  onOuterSwapAbandoned,
-  performOuterClear,
-  setupOuterDockview,
-} from "./components/dockview/outer-dockview-setup";
-import { outerComponents } from "./components/dockview/panels";
-import { PersistedLayoutComponent } from "./components/dockview/PersistedLayout";
+import { HomeCenter, WorktreeCenter } from "./components/dockview/CenterHost";
 import { FileSearchModal } from "./components/file-search/FileSearchModal";
 import { StatusBar } from "./components/panels/StatusBar";
 import { TopBar } from "./components/panels/TopBar";
@@ -34,6 +23,7 @@ import { LeftToolsBar } from "./components/tools-bar/LeftToolsBar";
 import { RightToolsBar } from "./components/tools-bar/RightToolsBar";
 import { ConfirmDialogHost } from "./components/ui/confirm-dialog-host";
 import { ToastContainer } from "./components/ui/toast";
+import { ZoneLayout } from "./components/zones/ZoneLayout";
 import { useDiffSource } from "./hooks/useDiffSource";
 import { useFontSettingsSync } from "./hooks/useFontSettingsSync";
 import { useKeybindings } from "./hooks/useKeybindings";
@@ -41,12 +31,12 @@ import { useLoxelEventListeners } from "./hooks/useLoxelEventListeners";
 import { useThemeSync } from "./hooks/useThemeSync";
 import { useWindowPresence } from "./hooks/useWindowPresence";
 import { useWsSubscription } from "./hooks/useWsSubscription";
+import { trackFocusAreas } from "./lib/focus-navigation";
 import { useShownWorktree } from "./queries/use-scope";
 import { useUpdateStatusBridge } from "./queries/use-update-status";
 import { useWsBridge } from "./queries/ws-bridge";
 import { layoutKeyOf } from "./store/active-worktree";
 import { useProjectStore } from "./store/projects";
-import { useWorktreeToolsBar } from "./store/worktree-tools-bar";
 
 import "./styles/dockview-theme.css";
 import "./styles/worktree-tree.css";
@@ -63,24 +53,14 @@ export default function App() {
 
   const activeWorktree = useWorktreeStore((s) => s.activeWorktree);
   const shownWorktree = useShownWorktree();
-  const activeLeftPanel = useWorktreeToolsBar((s) => s.activeLeftPanel);
-  const activeBottomPanel = useWorktreeToolsBar((s) => s.activeBottomPanel);
-  const activeRightPanel = useWorktreeToolsBar((s) => s.activeRightPanel);
-  const apiRef = useRef<DockviewApi | null>(null);
-
-  // Sync active panels in dockview when tools bar state changes
-  useEffect(() => {
-    const api = apiRef.current;
-    if (!api) return;
-    if (activeLeftPanel) api.getPanel(activeLeftPanel)?.api.setActive();
-    if (activeBottomPanel) api.getPanel(activeBottomPanel)?.api.setActive();
-    if (activeRightPanel) api.getPanel(activeRightPanel)?.api.setActive();
-  }, [activeLeftPanel, activeBottomPanel, activeRightPanel]);
 
   // Fetch initial data on mount
   useEffect(() => {
     useProjectStore.getState().fetchProjects();
   }, []);
+
+  // Where keyboard navigation is when focus is on nothing marked (a menu, the page itself)
+  useEffect(() => trackFocusAreas(), []);
 
   // WS subscription lifecycle
   useWsSubscription(activeWorktree);
@@ -99,21 +79,10 @@ export default function App() {
             <Sidebar />
             <LeftToolsBar />
             <div className="flex-1 overflow-hidden">
-              <PersistedLayoutComponent
-                className="dockview-theme-abyss h-full"
-                storagePrefix="outer"
-                layoutKey={layoutKeyOf(shownWorktree)}
-                layoutVersion={LAYOUT_VERSION}
-                createDefaultLayout={createDefaultLayout}
-                onApiReady={setupOuterDockview}
-                onLayoutRestored={onOuterLayoutRestored}
-                onLayoutChange={onOuterLayoutChange}
-                performClear={performOuterClear}
-                onSwapAbandoned={onOuterSwapAbandoned}
-                apiRef={apiRef}
-                components={outerComponents}
-                scrollbars="native"
-              />
+              {/* One set of zones and editor area per worktree: a switch mounts the next one's */}
+              <ZoneLayout key={layoutKeyOf(shownWorktree)} layoutKey={layoutKeyOf(shownWorktree)}>
+                <WorktreeCenter />
+              </ZoneLayout>
             </div>
             <RightToolsBar />
           </div>
