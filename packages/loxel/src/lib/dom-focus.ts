@@ -19,12 +19,18 @@ export function focusVisibly(element: HTMLElement): boolean {
 
 /**
  * Focus the element inside `container` marked `preferred` (an attribute), or its first tabbable
- * element, or the container itself. Returns whether focus is now inside the container.
+ * element outside what `skip` matches, or the container itself. Returns whether focus is now inside
+ * the container.
  */
-export function focusWithin(container: HTMLElement, preferred?: string): boolean {
+export function focusWithin(
+  container: HTMLElement,
+  { preferred, skip }: { preferred?: string; skip?: string } = {},
+): boolean {
   const target =
     (preferred && container.querySelector<HTMLElement>(`[${preferred}]`)) ||
-    container.querySelector<HTMLElement>(TABBABLE);
+    [...container.querySelectorAll<HTMLElement>(TABBABLE)].find(
+      (el) => !skip || el.closest(skip) === null,
+    );
   if (target && focusVisibly(target)) return true;
   focusElementItself(container);
   return container.contains(document.activeElement);

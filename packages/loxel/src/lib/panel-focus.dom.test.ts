@@ -214,3 +214,21 @@ describe("requestPanelFocus", () => {
     expect(document.activeElement).toBe(secondWidget);
   });
 });
+
+describe("a panel landed on by keyboard", () => {
+  test("takes focus in its content, not on a header control", () => {
+    const content = document.createElement("div");
+    const header = document.createElement("div");
+    header.setAttribute("data-panel-header", "");
+    const close = document.createElement("button");
+    header.append(close);
+    const row = document.createElement("button");
+    content.append(header, row);
+    document.body.append(content);
+
+    requestPanelFocus("no-handler-panel", content, { visible: true });
+
+    expect(document.activeElement).toBe(row);
+    content.remove();
+  });
+});

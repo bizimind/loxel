@@ -24,6 +24,17 @@ export const PANEL_OWNER_ATTR = "data-panel-owner";
 /** Marks the element inside a panel that should receive focus when the panel is navigated to. */
 export const PANEL_AUTOFOCUS_ATTR = "data-panel-autofocus";
 
+/**
+ * Marks a panel's header. A panel landed on takes focus in its content, never on a header control
+ * (`lib/panel-focus.ts`).
+ */
+export const PANEL_HEADER_ATTR = "data-panel-header";
+
+/** Props for a panel's header. */
+export function panelHeaderProps() {
+  return { [PANEL_HEADER_ATTR]: "" };
+}
+
 /** Props for a focus area container element. */
 export function focusAreaProps(name: FocusAreaName) {
   return { [FOCUS_AREA_ATTR]: name };
@@ -37,7 +48,7 @@ export function toolbarPanelProps(panelId: PanelId) {
 /**
  * Props for the element that should take focus when keyboard navigation lands on a panel that
  * registered no focus handler (see `lib/panel-focus.ts`); otherwise its first tabbable element
- * is focused.
+ * outside its header is focused, or the panel itself.
  */
 export function panelAutofocusProps() {
   return { [PANEL_AUTOFOCUS_ATTR]: "" };

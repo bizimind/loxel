@@ -115,6 +115,17 @@ afterEach(() => {
 });
 
 describe("moveFocus between areas", () => {
+  test("up and down in a side tool bar go round past its ends", () => {
+    const w = renderWindow();
+    api = w.api;
+    w.projectFilesIcon!.focus();
+
+    moveFocus("up");
+    expect(document.activeElement?.getAttribute("data-toolbar-panel")).toBe("changes");
+    moveFocus("down");
+    expect(document.activeElement).toBe(w.projectFilesIcon);
+  });
+
   test("left and right step through the sidebar, the tool bars and the center", () => {
     const w = renderWindow();
     api = w.api;

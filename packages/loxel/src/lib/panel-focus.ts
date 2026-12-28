@@ -13,7 +13,7 @@
 
 import { focusWithin, holdsFocus } from "./dom-focus";
 import { isPanelFocusHeld } from "./focus-hold";
-import { PANEL_AUTOFOCUS_ATTR, PANEL_OWNER_ATTR } from "./focus-targets";
+import { PANEL_AUTOFOCUS_ATTR, PANEL_HEADER_ATTR, PANEL_OWNER_ATTR } from "./focus-targets";
 
 /** Focuses the panel's widget; returns false when it had nothing to focus (e.g. still loading). */
 type PanelFocusHandler = () => boolean;
@@ -118,7 +118,10 @@ function attempt(request: FocusRequest): boolean {
     const handler = handlers.get(request.panelId);
     if (handler) handler();
     else if (request.visible && request.content) {
-      focusWithin(request.content, PANEL_AUTOFOCUS_ATTR);
+      focusWithin(request.content, {
+        preferred: PANEL_AUTOFOCUS_ATTR,
+        skip: `[${PANEL_HEADER_ATTR}]`,
+      });
     }
   }
   if (!panelHoldsFocus(request)) return false;

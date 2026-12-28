@@ -118,6 +118,15 @@ function currentArea(): FocusArea {
   return (active && areaOf(active)) ?? lastArea;
 }
 
+/**
+ * Whether the user is in the center panels: focus is in one, or on the page after a press in the
+ * center. Context check for keys that act on a center panel, so they don't reach one from a side
+ * panel or the worktree sidebar.
+ */
+export function isInCenterArea(): boolean {
+  return currentArea().kind === "center";
+}
+
 // ---------------------------------------------------------------------------
 // Center
 // ---------------------------------------------------------------------------
@@ -238,10 +247,12 @@ function enterBottomPanel(): boolean {
   return true;
 }
 
+/** Step to the next or previous item of a bar; past either end it goes round to the other. */
 function moveInBar(side: BarSide, from: PanelId | null, step: 1 | -1): void {
   const items = barItems(side);
   const index = items.findIndex((i) => i.panelId === from);
-  const target = items[index === -1 ? (step === 1 ? 0 : items.length - 1) : index + step];
+  const next = index === -1 ? (step === 1 ? 0 : items.length - 1) : index + step;
+  const target = items[(next + items.length) % items.length];
   if (target) focusBarItem(target);
 }
 

@@ -12,6 +12,7 @@ import { activeGroupMaximizeLabel, canToggleActiveGroupMaximized } from "@/lib/c
 import type { EditorCodeActionId } from "@/lib/editor-code-actions";
 import { canRunEditorCodeAction } from "@/lib/editor-code-actions";
 import { getFocusedFindTarget } from "@/lib/find-targets";
+import { isInCenterArea } from "@/lib/focus-navigation";
 import { isFocusInCenter } from "@/lib/focus-targets";
 import { getActiveEditorFile } from "@/lib/reveal-in-explorer";
 import { canRenameActiveTab } from "@/lib/tab-rename";
@@ -270,7 +271,8 @@ export const ACTIONS: readonly ActionDef[] = [
     label: "Maximize / Restore Group",
     contextLabel: activeGroupMaximizeLabel,
     category: "panel",
-    isEnabled: canToggleActiveGroupMaximized,
+    // Only from the center: elsewhere the key is left to what has focus (⌃⇧↩ as ↩ in a side panel).
+    isEnabled: () => isInCenterArea() && canToggleActiveGroupMaximized(),
   },
 
   // Reload the focused browser panel's page, bypassing the cache.
