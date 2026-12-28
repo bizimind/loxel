@@ -50,7 +50,7 @@ describe("useZonePersistence", () => {
     expect(storedZones(key)).toEqual({ version: ZONE_STATE_VERSION, data: defaults });
   });
 
-  test("loads the stored zones into the worktree's store", async () => {
+  test("loads the stored zones into the worktree's store, leaving out the app's buttons", async () => {
     const worktree = freshWorktree();
     const key = layoutKeyOf(worktree);
     const zones = {
@@ -70,13 +70,8 @@ describe("useZonePersistence", () => {
     await waitFor(() => expect(result.current).toBe(true));
 
     const store = getWorktreeToolsBar(worktree).getState();
-    expect(store.rightEntries.map((e) => e.panelId)).toEqual([
-      "notifications",
-      "projectFiles",
-      "changes",
-      "settings",
-      "resourceMonitor",
-    ]);
+    // Zones stored while they held the app-wide buttons: those are placed app-wide now
+    expect(store.rightEntries.map((e) => e.panelId)).toEqual(["projectFiles", "changes"]);
     expect(store.activeLeftPanel).toBe("comments");
     expect(store.activeBottomPanel).toBeNull();
     expect(store.sidebarSizes).toEqual({ left: 333, bottom: 222, right: 444 });

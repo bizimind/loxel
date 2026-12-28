@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  SIDEBAR_PANELS,
-  TOOLBAR_APP_ITEMS,
-  ZONE_INITIAL_SIZES,
-  ZONE_MIN_SIZES,
-} from "@/store/panel-config";
+import { SIDEBAR_PANELS, ZONE_INITIAL_SIZES, ZONE_MIN_SIZES } from "@/store/panel-config";
 
 import {
   createDefaultZoneState,
@@ -16,7 +11,7 @@ import {
 } from "./zone-persistence";
 
 /** Every toolbar item: the panels, and the app-wide buttons. */
-const ALL_PANELS = [...SIDEBAR_PANELS.map((def) => def.id), ...TOOLBAR_APP_ITEMS].toSorted();
+const ALL_PANELS = SIDEBAR_PANELS.map((def) => def.id).toSorted();
 
 function panelsOf(state: ZoneState) {
   return [...state.left.entries, ...state.bottom.entries, ...state.right.entries].toSorted();
@@ -27,22 +22,21 @@ describe("parseZoneState", () => {
     const state: ZoneState = {
       left: { entries: ["projectFiles", "changes", "comments"], active: "changes", size: 300 },
       bottom: { entries: ["git", "logs"], active: null, size: 250 },
-      right: { entries: ["resourceMonitor", "notifications", "settings"], active: null, size: 400 },
+      right: { entries: [], active: null, size: 400 },
     };
     expect(parseZoneState(state)).toEqual(state);
   });
 
-  test("keeps the app-wide buttons where they were arranged, restores missing ones on the right, and takes Comments off it", () => {
+  test("drops the app-wide buttons zones held for a while, and takes Comments off the right", () => {
     const state = parseZoneState({
       left: { entries: ["settings", "projectFiles", "changes"], active: null, size: 300 },
       bottom: { entries: ["git", "logs", "notifications"], active: null, size: 250 },
-      right: { entries: ["comments"], active: null, size: 300 },
+      right: { entries: ["comments", "resourceMonitor"], active: null, size: 300 },
     });
     // Comments is the worktree's, so not on the right, the app-wide side: back in its default zone
-    expect(state?.left.entries).toEqual(["settings", "projectFiles", "changes", "comments"]);
-    // Not allowed at the bottom: back at the right toolbar's end
+    expect(state?.left.entries).toEqual(["projectFiles", "changes", "comments"]);
     expect(state?.bottom.entries).toEqual(["git", "logs"]);
-    expect(state?.right.entries).toEqual(["resourceMonitor", "notifications"]);
+    expect(state?.right.entries).toEqual([]);
   });
 
   test("drops unknown and duplicated panels and adds missing ones to their default zone", () => {

@@ -357,9 +357,10 @@ export const ALLOWED_ZONES: Record<PanelId, readonly PanelZone[]> = buildAllowed
 
 /**
  * The side toolbars' app-wide buttons: the Resource Monitor, the notification center and Settings.
- * They sit among the panels' toggles, and move and reorder like them, between the left and right
- * toolbars. Each opens as a popover or dialog, or, in its panel mode, as an app panel: a column at
- * the window's edge beside its toolbar, shown in every worktree (app-panels.ts).
+ * They follow a toolbar's panel toggles, and move and reorder like them between the left and right
+ * toolbars, but where they are is the app's (app-panels.ts), the same in every worktree. Each opens
+ * as a popover or dialog, or, in its panel mode, as an app panel: a column at the window's edge
+ * beside its toolbar.
  */
 export type ToolbarAppItemId = "resourceMonitor" | "notifications" | "settings";
 /** Where they start: after the right zone's panels, in this order. */
@@ -389,14 +390,11 @@ export function toolbarItemZones(id: ToolbarItemId): readonly PanelZone[] {
 /** Default toolbar entries per zone, derived from SIDEBAR_PANELS defaultZone. */
 export const DEFAULT_TOOLBAR_ENTRIES: Record<
   "leftEntries" | "bottomEntries" | "rightEntries",
-  { panelId: ToolbarItemId }[]
+  { panelId: PanelId }[]
 > = {
   leftEntries: panelsInZone("left").map((def) => ({ panelId: def.id })),
   bottomEntries: panelsInZone("bottom").map((def) => ({ panelId: def.id })),
-  rightEntries: [
-    ...panelsInZone("right").map((def) => ({ panelId: def.id })),
-    ...TOOLBAR_APP_ITEMS.map((id) => ({ panelId: id })),
-  ],
+  rightEntries: panelsInZone("right").map((def) => ({ panelId: def.id })),
 };
 
 /** Default active panel per zone (first `defaultActive: true` panel, or null). */

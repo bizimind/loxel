@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 
 import { localRef } from "@/api/local-server";
+import { useAppPanelsStore } from "@/store/app-panels";
 import { purgeWorktreeStores } from "@/store/worktree-store";
 import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
 import { activeWorktreeFields, useWorktreeStore } from "@/store/worktrees";
@@ -30,6 +31,7 @@ function drag(type: "dragover" | "drop", target: HTMLElement, id: string, y: num
 }
 
 const state = () => getCurrentWorktreeToolsBar().getState();
+const sides = () => useAppPanelsStore.getState().sides;
 const ids = (entries: { panelId: string }[]) => entries.map((e) => e.panelId);
 const slot = (id: string) => document.querySelector<HTMLElement>(`[data-toolbar-slot="${id}"]`)!;
 const zone = (name: "left" | "right" | "bottom") =>
@@ -42,19 +44,27 @@ function layOut(toolbar: HTMLElement) {
   });
 }
 
+/** The side toolbars as the window renders them: a zone's panels, then the app buttons on its side. */
 function renderBars() {
   const { leftEntries, rightEntries } = state();
+  const { left, right } = sides();
   render(
     <>
       <ToolbarZone zone="left" data-testid="left">
         {leftEntries.map((e) => (
           <ToolbarItem key={e.panelId} id={e.panelId} zone="left" />
         ))}
+        {left.map((id) => (
+          <ToolbarItem key={id} id={id} zone="left" />
+        ))}
         <ToolbarDropSlot />
       </ToolbarZone>
       <ToolbarZone zone="right" data-testid="right">
         {rightEntries.map((e) => (
           <ToolbarItem key={e.panelId} id={e.panelId} zone="right" />
+        ))}
+        {right.map((id) => (
+          <ToolbarItem key={id} id={id} zone="right" />
         ))}
         <ToolbarDropSlot />
       </ToolbarZone>
@@ -73,10 +83,13 @@ beforeEach(() => {
   getCurrentWorktreeToolsBar().setState({
     leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }],
     bottomEntries: [{ panelId: "git" }, { panelId: "logs" }],
-    rightEntries: [{ panelId: "comments" }, { panelId: "notifications" }, { panelId: "settings" }],
+    rightEntries: [{ panelId: "comments" }],
     activeLeftPanel: null,
     activeBottomPanel: null,
     activeRightPanel: null,
+  });
+  useAppPanelsStore.setState({
+    sides: { left: [], right: ["notifications", "settings", "resourceMonitor"] },
   });
 });
 
@@ -105,8 +118,9 @@ describe("ToolbarZone", () => {
     renderBars();
     drag("drop", zone("right"), "changes", 40);
 
+    // Above the notifications button: last among the panels, which come before the app's buttons
     expect(ids(state().leftEntries)).toEqual(["projectFiles"]);
-    expect(ids(state().rightEntries)).toEqual(["comments", "changes", "notifications", "settings"]);
+    expect(ids(state().rightEntries)).toEqual(["comments", "changes"]);
   });
 
   test("an item reorders within its own side", () => {
@@ -116,13 +130,22 @@ describe("ToolbarZone", () => {
     expect(ids(state().leftEntries)).toEqual(["changes", "projectFiles"]);
   });
 
-  test("the app-wide buttons are items too: settings moves to the left", () => {
+  test("the app-wide buttons are items too: settings moves to the left, for every worktree", () => {
     renderBars();
     expect(slot("settings").getAttribute("draggable")).toBe("true");
     drag("drop", zone("left"), "settings", 200);
 
-    expect(ids(state().leftEntries)).toEqual(["projectFiles", "changes", "settings"]);
-    expect(ids(state().rightEntries)).toEqual(["comments", "notifications"]);
+    expect(sides()).toEqual({ left: ["settings"], right: ["notifications", "resourceMonitor"] });
+    expect(ids(state().leftEntries)).toEqual(["projectFiles", "changes"]);
+    expect(ids(state().rightEntries)).toEqual(["comments"]);
+  });
+
+  test("a button dropped above a panel goes first among the buttons", () => {
+    renderBars();
+    drag("drop", zone("right"), "resourceMonitor", 5);
+
+    expect(sides().right).toEqual(["resourceMonitor", "notifications", "settings"]);
+    expect(ids(state().rightEntries)).toEqual(["comments"]);
   });
 
   test("the bottom panels can't be dragged, and the bottom zone takes no drop", () => {

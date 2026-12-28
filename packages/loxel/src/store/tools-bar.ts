@@ -1,9 +1,10 @@
 import type { DockviewApi } from "dockview-react";
 
 import type { LayoutKey } from "./active-worktree";
+import { appItemSide, useAppPanelsStore } from "./app-panels";
 import { usePanelBadgeStore } from "./panel-badges";
 import type { PanelId, ToolbarItemId } from "./panel-config";
-import { toolbarItemZones } from "./panel-config";
+import { ALLOWED_ZONES, isToolbarAppItem } from "./panel-config";
 import type { SidebarZone } from "./settings-store";
 import type { ToolsBarEntry } from "./worktree-tools-bar";
 import { getCurrentWorktreeToolsBar, useWorktreeToolsBar } from "./worktree-tools-bar";
@@ -24,7 +25,7 @@ export const ENTRIES_KEY = {
 
 /** Find which zone a panel is in, or null if not present. */
 function findPanelZone(
-  panelId: ToolbarItemId,
+  panelId: PanelId,
   leftEntries: ToolsBarEntry[],
   bottomEntries: ToolsBarEntry[],
   rightEntries: ToolsBarEntry[],
@@ -51,10 +52,20 @@ export function useSidebarPanelShown(panelId: PanelId): boolean {
   );
 }
 
-/** The zone whose toolbar holds an item (a panel or an app-wide button), or null if none does. */
+/**
+ * The zone whose toolbar holds an item, or null if none does: a panel's in the shown worktree, an
+ * app-wide button's in every worktree.
+ */
 export function getToolbarItemZone(id: ToolbarItemId): SidebarZone | null {
+  if (isToolbarAppItem(id)) return appItemSide(useAppPanelsStore.getState(), id);
   const { leftEntries, bottomEntries, rightEntries } = getCurrentWorktreeToolsBar().getState();
   return findPanelZone(id, leftEntries, bottomEntries, rightEntries);
+}
+
+/** A side toolbar's items in order: its zone's panels, then the app-wide buttons on that side. */
+export function getToolbarItems(zone: "left" | "right"): ToolbarItemId[] {
+  const panels = getCurrentWorktreeToolsBar().getState()[ENTRIES_KEY[zone]];
+  return [...panels.map((e) => e.panelId), ...useAppPanelsStore.getState().sides[zone]];
 }
 
 /** The visible panel of a sidebar zone, or null when the zone is collapsed. */
@@ -170,15 +181,27 @@ export function showPanel(panelId: PanelId): void {
 }
 
 /**
- * Move a panel to a zone (a toolbar icon or a panel header dropped on it), before the panel at
- * `beforePanel` in it, or at the end of its toggles. Within its own zone this reorders it. An open
- * panel stays open in its new zone, which then shows it.
+ * Move a toolbar item to a zone (a toolbar icon or a panel header dropped on it), before the item
+ * `beforePanel` in it, or at the end. Within its own zone this reorders it. An open panel stays open
+ * in its new zone, which then shows it. A zone's panels come before the app-wide buttons, so a panel
+ * put before a button goes last among the panels, and a button put before a panel first among the
+ * buttons.
  */
 export function movePanelToZone(
   panelId: ToolbarItemId,
   toZone: SidebarZone,
   beforePanel: ToolbarItemId | null = null,
 ): void {
+  if (isToolbarAppItem(panelId)) {
+    if (toZone === "bottom" || panelId === beforePanel) return;
+    const { sides, placeItem } = useAppPanelsStore.getState();
+    const before =
+      beforePanel === null || isToolbarAppItem(beforePanel)
+        ? beforePanel
+        : (sides[toZone].find((id) => id !== panelId) ?? null);
+    placeItem(panelId, toZone, before);
+    return;
+  }
   const scoped = getCurrentWorktreeToolsBar();
   const state = scoped.getState();
   const fromZone = findPanelZone(
@@ -188,7 +211,7 @@ export function movePanelToZone(
     state.rightEntries,
   );
   if (!fromZone || panelId === beforePanel) return;
-  if (!toolbarItemZones(panelId).includes(toZone)) return;
+  if (!ALLOWED_ZONES[panelId].includes(toZone)) return;
 
   const fromKey = ENTRIES_KEY[fromZone];
   const toKey = ENTRIES_KEY[toZone];

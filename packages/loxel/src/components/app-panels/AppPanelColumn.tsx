@@ -13,10 +13,10 @@ import { cn } from "@/lib/utils";
 import {
   APP_PANEL_WIDTHS,
   type AppPanelId,
+  appItemSide,
   appPanelWidth,
   useAppPanelsStore,
 } from "@/store/app-panels";
-import { useWorktreeToolsBar } from "@/store/worktree-tools-bar";
 import { useWorktreeStore } from "@/store/worktrees";
 
 /** How long the column takes to slide shut (index.css `--zone-slide`), keeping its panel meanwhile. */
@@ -37,9 +37,7 @@ const APP_PANELS: Record<AppPanelId, { Icon: LucideIcon; content: () => ReactNod
 /** The side of the window the column shows the open app panel on (see `appPanelSide`). */
 function useOpenSide(open: AppPanelId | null): "left" | "right" | null {
   const hasToolbars = useWorktreeStore((s) => s.activeWorktree !== null);
-  const onLeft = useWorktreeToolsBar(
-    (s) => open !== null && s.leftEntries.some((e) => e.panelId === open),
-  );
+  const onLeft = useAppPanelsStore((s) => open !== null && appItemSide(s, open) === "left");
   if (open === null) return null;
   return hasToolbars && onLeft ? "left" : "right";
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { focusAreaProps } from "@/lib/focus-targets";
+import { useAppPanelsStore } from "@/store/app-panels";
 import { usePanelBadgeStore } from "@/store/panel-badges";
 import { isSidebarPanel } from "@/store/panel-config";
 import { useWorktreeToolsBar } from "@/store/worktree-tools-bar";
@@ -44,6 +45,8 @@ function usePointerIntent() {
  */
 export function SidePanelsNotch() {
   const leftEntries = useWorktreeToolsBar((s) => s.leftEntries);
+  // The app-wide buttons placed on the left, after the panels
+  const appItems = useAppPanelsStore((s) => s.sides.left);
   const activeLeft = useWorktreeToolsBar((s) => s.activeLeftPanel);
   const hasBadge = usePanelBadgeStore((s) =>
     leftEntries.some(
@@ -52,14 +55,15 @@ export function SidePanelsNotch() {
     ),
   );
   const { open, ...pointer } = usePointerIntent();
-  const empty = leftEntries.length === 0;
+  const count = leftEntries.length + appItems.length;
+  const empty = count === 0;
 
   return (
     <ToolbarZone
       zone="left"
       className="side-notch"
       // The notch's open height fits its items (at least one slot's worth, index.css)
-      style={{ "--notch-items": leftEntries.length } as React.CSSProperties}
+      style={{ "--notch-items": count } as React.CSSProperties}
       data-open={open || undefined}
       data-empty={empty || undefined}
       {...pointer}
@@ -72,6 +76,9 @@ export function SidePanelsNotch() {
         <ToolbarActivePill />
         {leftEntries.map((e) => (
           <ToolbarItem key={e.panelId} id={e.panelId} zone="left" />
+        ))}
+        {appItems.map((id) => (
+          <ToolbarItem key={id} id={id} zone="left" />
         ))}
         <ToolbarDropSlot />
       </div>

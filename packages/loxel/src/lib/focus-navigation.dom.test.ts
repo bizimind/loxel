@@ -125,10 +125,14 @@ beforeEach(() => {
   getCurrentWorktreeToolsBar().setState({
     leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }],
     bottomEntries: [],
-    rightEntries: [{ panelId: "comments" }, { panelId: "notifications" }, { panelId: "settings" }],
+    rightEntries: [{ panelId: "comments" }],
     activeLeftPanel: null,
     activeBottomPanel: null,
     activeRightPanel: null,
+  });
+  // The app-wide buttons, after the right zone's panels
+  useAppPanelsStore.setState({
+    sides: { left: [], right: ["notifications", "settings", "resourceMonitor"] },
   });
   // Run deferred focus (after React lays out a shown zone) at once.
   spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => {
@@ -307,7 +311,35 @@ describe("moveFocusedItem (⌃⌘ arrows)", () => {
 
     expect(moveFocusedItem("right")).toBe(true);
     expect(ids("leftEntries")).toEqual(["projectFiles"]);
-    expect(ids("rightEntries")).toEqual(["comments", "notifications", "settings", "changes"]);
+    // After the right zone's panels, before the app-wide buttons
+    expect(ids("rightEntries")).toEqual(["comments", "changes"]);
+  });
+
+  test("moves an app-wide button for every worktree, not among the zone's panels", () => {
+    const w = renderWindow();
+    api = w.api;
+    w.settingsButton!.focus();
+
+    expect(moveFocusedItem("up")).toBe(true);
+    expect(useAppPanelsStore.getState().sides.right).toEqual([
+      "settings",
+      "notifications",
+      "resourceMonitor",
+    ]);
+    // Up again would cross into the zone's panels: it stays first among the buttons
+    expect(moveFocusedItem("up")).toBe(true);
+    expect(useAppPanelsStore.getState().sides.right[0]).toBe("settings");
+
+    expect(moveFocusedItem("left")).toBe(true);
+    expect(useAppPanelsStore.getState().sides).toEqual({
+      left: ["settings"],
+      right: ["notifications", "resourceMonitor"],
+    });
+    expect(
+      getCurrentWorktreeToolsBar()
+        .getState()
+        .leftEntries.map((e) => e.panelId),
+    ).toEqual(["projectFiles", "changes"]);
   });
 
   test("hands a focused worktree to the movers, and leaves the editor area's tabs to the action", () => {

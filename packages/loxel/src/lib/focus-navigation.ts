@@ -39,17 +39,16 @@ import {
 import { useProjectStore } from "@/store/projects";
 import type { SidebarZone } from "@/store/settings-store";
 import {
-  ENTRIES_KEY,
   getActiveSidebarPanel,
   getCenterApi,
   getSidebarPanelElement,
   getSidebarPanelZone,
   getToolbarItemZone,
+  getToolbarItems,
   movePanelToZone,
   togglePanel,
   ZONE_PANEL_ATTR,
 } from "@/store/tools-bar";
-import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
 import { useWorktreeStore } from "@/store/worktrees";
 
 import {
@@ -559,12 +558,13 @@ function moveToolbarItem(
     if (zone === direction) return;
     movePanelToZone(raw, direction);
   } else {
-    const entries = getCurrentWorktreeToolsBar().getState()[ENTRIES_KEY[zone]];
-    const index = entries.findIndex((e) => e.panelId === raw);
+    const items = getToolbarItems(zone);
+    const index = items.indexOf(raw);
     const target = direction === "up" ? index - 1 : index + 1;
-    if (index === -1 || target < 0 || target >= entries.length) return;
-    // Up: before the previous item; down: before the one after the next (or at the end).
-    const before = direction === "up" ? entries[target]!.panelId : entries[target + 1]?.panelId;
+    if (index === -1 || target < 0 || target >= items.length) return;
+    // Up: before the previous item; down: before the one after the next (or at the end). Panels
+    // stay before the app-wide buttons, so neither crosses into the other's group.
+    const before = direction === "up" ? items[target]! : items[target + 1];
     movePanelToZone(raw, zone, before ?? null);
   }
 

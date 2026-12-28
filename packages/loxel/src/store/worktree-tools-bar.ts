@@ -2,7 +2,7 @@
  * Per-worktree tools bar state (entries, active panels, sidebar sizes).
  * Each worktree gets its own store instance via the worktree store factory.
  */
-import type { ToolbarItemId, PanelId } from "./panel-config";
+import type { PanelId } from "./panel-config";
 import {
   DEFAULT_ACTIVE_BOTTOM,
   DEFAULT_ACTIVE_LEFT,
@@ -18,9 +18,9 @@ export interface SidebarSizes {
   right: number;
 }
 
-/** A toolbar's item, in its order: a tool panel's toggle, or an app-wide button (`panelId`). */
+/** A zone's tool panel, in its toolbar's order. The app-wide buttons after them are the app's. */
 export interface ToolsBarEntry {
-  panelId: ToolbarItemId;
+  panelId: PanelId;
 }
 
 export interface WorktreeToolsBarState {
