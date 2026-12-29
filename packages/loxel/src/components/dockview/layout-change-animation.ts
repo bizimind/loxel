@@ -21,7 +21,7 @@ import { FOCUS_AREA_ATTR, PANEL_OWNER_ATTR } from "@/lib/focus-targets";
 import { cardOf, HOST_HIDDEN_ATTR } from "./panel-content-layer";
 
 /** The animation's length and easing. */
-const MOVE = { duration: 280, easing: "cubic-bezier(0.2, 0, 0, 1)" } as const;
+const MOVE = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" } as const;
 
 /** On the root while a change animates: the split containers let a group show outside its place. */
 const MOVING_ATTR = "data-panel-moving";
