@@ -174,7 +174,9 @@ function isAnimated(kind: string): kind is AnimatedChange {
  * function.
  */
 export function animateLayoutChanges(api: DockviewApi): () => void {
-  let before: (Before & { kind: AnimatedChange }) | null = null;
+  // The layout from before the changes still to animate. Changes made together (a restore and the
+  // move after it, in one key press) animate as one, from where the first started.
+  let pending: (Before & { kind: AnimatedChange }) | null = null;
   // Where a dragged tab was dropped, for the drop's change
   let dropPoint: { x: number; y: number } | null = null;
   const subscriptions = [
@@ -183,20 +185,23 @@ export function animateLayoutChanges(api: DockviewApi): () => void {
       queueMicrotask(() => (dropPoint = null));
     }),
     api.onWillMutateLayout(({ kind }) => {
-      before = null;
-      if (!isAnimated(kind)) return;
+      if (!isAnimated(kind) || pending) return;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      before = { ...measure(api), kind };
+      pending = { ...measure(api), kind };
+      // Mid-flight, measured above: the next animation carries on from there
       running?.end();
+      // Once the changes are done, and React has drawn what they show: a new panel's host, when it
+      // was added in `flushSync` (panel-creators.ts)
+      queueMicrotask(() => {
+        const from = pending;
+        const point = dropPoint;
+        pending = null;
+        if (from) animate(api, from, point);
+      });
     }),
-    api.onDidMutateLayout(() => {
-      const from = before;
-      const point = dropPoint;
-      before = null;
-      if (!from) return;
-      // Once React has drawn what the change shows: a new panel's host, when it was added in
-      // `flushSync` (panel-creators.ts)
-      queueMicrotask(() => animate(api, from, point));
+    api.onDidMutateLayout(({ kind }) => {
+      // Animated as the last of the changes made together
+      if (pending && isAnimated(kind)) pending.kind = kind;
     }),
   ];
   return () => {
@@ -215,6 +220,7 @@ function animate(
   from: Before & { kind: AnimatedChange },
   dropPoint: { x: number; y: number } | null,
 ): void {
+  running?.end();
   const maximizing = from.kind === "maximize";
   // The panel the change is about: the one moved to another group (dragging a whole group onto
   // another moves several: none of them flies), or else the one added
@@ -340,9 +346,12 @@ function animate(
     animations.push(flight[1].animate([box(tabFrom), box(tabTo)], MOVE));
   }
 
+  // Each run cleans up after itself, once, whichever run comes next
+  let ended = false;
   const end = () => {
-    if (running?.end !== end) return;
-    running = undefined;
+    if (ended) return;
+    ended = true;
+    if (running?.end === end) running = undefined;
     for (const animation of animations) animation.cancel();
     flight?.[0].remove();
     tab?.removeAttribute(LANDING_ATTR);
