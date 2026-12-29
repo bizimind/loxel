@@ -8,9 +8,13 @@ import type { DockviewPanelApi } from "dockview-react";
 import { GlobeIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import {
+  activatePanel,
+  cardAnchor,
+  cardOf,
+  contentHostProps,
+} from "@/components/dockview/panel-content-layer";
 import { PanelErrorBoundary } from "@/components/dockview/panel-error-boundary";
-import { isActivatedPanel } from "@/hooks/usePanelFocusHandler";
-import { focusAreaProps, PANEL_OWNER_ATTR } from "@/lib/focus-targets";
 import { frontendLog } from "@/lib/frontend-logger";
 import { onWebviewFocus } from "@/lib/webview-focus";
 import { activeLayoutKey, layoutServer, layoutWorktree } from "@/store/active-worktree";
@@ -95,9 +99,7 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !slot) return;
-    const activate = () => {
-      if (!isActivatedPanel(slot.api)) slot.api.setActive();
-    };
+    const activate = () => activatePanel(slot.api);
     const offWebviewFocus = onWebviewFocus(() => {
       if (host.contains(document.activeElement)) activate();
     });
@@ -109,14 +111,8 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
   }, [slot]);
 
   return (
-    <div
-      ref={hostRef}
-      // Over its slot, the whole of a group's card, so it takes the card's rounded corners.
-      className="corner-superellipse fixed overflow-hidden rounded-(--card-radius) [[data-dragging]_&]:pointer-events-none"
-      {...focusAreaProps("center")}
-      // Laid over its panel's slot, so focus in it is the panel's though outside its content
-      {...{ [PANEL_OWNER_ATTR]: page.id }}
-    >
+    // Over its slot, the whole of a group's card
+    <div ref={hostRef} {...contentHostProps(page.id)}>
       <PanelErrorBoundary panelName="browser" Icon={GlobeIcon} center>
         <BrowserPanel
           url={page.initialUrl}
@@ -259,24 +255,21 @@ function stackingLevel(slot: HTMLElement): string {
 }
 
 /**
- * Anchor `host` to the card of the group showing its panel (the slot fills it): the page then
- * follows the card itself, frame by frame, as the editor area's layout animates (a panel moving to
- * another group), where placing it from script would only catch where the card ends up. Returns
- * whether it is anchored; a panel in no group yet isn't.
+ * Anchor `host` to the card of the group showing its panel (the slot fills it), as hosts are laid
+ * (dockview-theme.css): the page then follows the card itself, frame by frame, as the editor area's
+ * layout animates, where its slot, in dockview's overlay for "always" rendered panels, is placed a
+ * frame late. Returns whether it is anchored; a panel in no group yet isn't.
  */
 function anchorToCard(slot: PageSlot, host: HTMLElement): boolean {
   const group = slot.api.group;
-  const card = group?.element.querySelector<HTMLElement>(":scope > .dv-content-container");
+  const card = group && cardOf(group.element);
   if (!group || !card) return false;
-  const name = `--page-card-${group.id.replaceAll(/[^\w-]/g, "_")}`;
+  const name = cardAnchor(group.id);
   if (card.style.getPropertyValue("anchor-name") !== name)
     card.style.setProperty("anchor-name", name);
   if (host.style.getPropertyValue("position-anchor") !== name) {
     host.style.setProperty("position-anchor", name);
-    host.style.left = "anchor(left)";
-    host.style.top = "anchor(top)";
-    host.style.width = "anchor-size(width)";
-    host.style.height = "anchor-size(height)";
+    for (const property of ["left", "top", "width", "height"] as const) host.style[property] = "";
   }
   return true;
 }

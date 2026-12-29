@@ -1,10 +1,14 @@
 /**
- * Center panels' content, rendered apart from dockview: each panel renders only an empty slot in
- * its group, named as an anchor, and its content goes (through a portal, so it keeps its React
- * context) into a host in a layer over the editor area, positioned with `anchor()` to that slot and
- * clipped to the card's shape (dockview-theme.css). When dockview moves a panel, the slot moves and
- * the host follows; a move animates the hosts from where they were (panel-move-animation.ts).
- * Browser pages are hosted the same way by BrowserPagePool.tsx.
+ * Center panels' content, rendered apart from dockview. Each panel renders only an empty slot in its
+ * group, and its content goes into a host laid over the slot with `anchor()`, clipped to the card's
+ * shape (`.panel-content-host` in dockview-theme.css). When dockview moves a panel, the slot moves
+ * and the host follows; a move animates the hosts from where they were (panel-move-animation.ts).
+ *
+ * Two owners place hosts this way:
+ * - `LayeredPanelContent`: a panel's own content, through a portal (so it keeps its React context)
+ *   into the layer over the editor area, anchored to the panel's slot. It lives as long as its panel.
+ * - The browser page pool (BrowserPagePool.tsx): pages outlive their layout, so their hosts stay in
+ *   the pool and are anchored to their group's card.
  */
 import type { DockviewPanelApi } from "dockview-react";
 import { type ReactNode, createContext, use, useCallback, useEffect, useState } from "react";
@@ -12,6 +16,43 @@ import { createPortal } from "react-dom";
 
 import { isActivatedPanel } from "@/hooks/usePanelFocusHandler";
 import { focusAreaProps, PANEL_OWNER_ATTR } from "@/lib/focus-targets";
+
+/** On a layered host whose panel dockview doesn't show (a move can keep it shown meanwhile). */
+export const HOST_HIDDEN_ATTR = "data-hidden";
+
+function anchorIdent(id: string): string {
+  return id.replaceAll(/[^\w-]/g, "_");
+}
+
+/** The anchor name of a panel's slot. */
+function slotAnchor(panelId: string): string {
+  return `--panel-slot-${anchorIdent(panelId)}`;
+}
+
+/** The anchor name of a group's card. */
+export function cardAnchor(groupId: string): string {
+  return `--group-card-${anchorIdent(groupId)}`;
+}
+
+/** A group's card: the box its shown panel's content fills. */
+export function cardOf(group: HTMLElement): HTMLElement | null {
+  return group.querySelector<HTMLElement>(":scope > .dv-content-container");
+}
+
+/** Props of a host of a panel's content: its shape, and that focus in it is the panel's. */
+export function contentHostProps(panelId: string) {
+  return {
+    className: "panel-content-host",
+    ...focusAreaProps("center"),
+    // Laid over its panel's slot, so focus in it is the panel's though outside its content
+    [PANEL_OWNER_ATTR]: panelId,
+  };
+}
+
+/** Activate the panel, as a click in dockview's own panel content does: hosts are outside it. */
+export function activatePanel(api: DockviewPanelApi): void {
+  if (!isActivatedPanel(api)) api.setActive();
+}
 
 const LayerContext = createContext<HTMLElement | null>(null);
 
@@ -47,11 +88,8 @@ export function LayeredPanelContent({
 }) {
   const layer = use(LayerContext);
   const visible = usePanelVisible(api);
-  const anchor = `--panel-slot-${api.id.replaceAll(/[^\w-]/g, "_")}`;
-  // Focus in the content is the panel's, as a click in a group activates it
-  const activate = useCallback(() => {
-    if (!isActivatedPanel(api)) api.setActive();
-  }, [api]);
+  const anchor = slotAnchor(api.id);
+  const activate = useCallback(() => activatePanel(api), [api]);
 
   return (
     <>
@@ -59,13 +97,11 @@ export function LayeredPanelContent({
       {layer &&
         createPortal(
           <div
-            className="panel-content-host"
+            {...contentHostProps(api.id)}
             style={{ positionAnchor: anchor } as React.CSSProperties}
             // Not `hidden`, so a move can keep it shown until it lands (dockview-theme.css)
-            data-hidden={visible ? undefined : ""}
+            {...{ [HOST_HIDDEN_ATTR]: visible ? undefined : "" }}
             onFocusCapture={activate}
-            {...focusAreaProps("center")}
-            {...{ [PANEL_OWNER_ATTR]: api.id }}
           >
             {children}
           </div>,

@@ -580,15 +580,16 @@
   /* An underline under the icon, title and close button, never past the tab or out of the strip */
   top: calc(anchor(bottom) + var(--tab-indicator-gap));
   height: 2px;
+  /* (A moving tab's copy has no strip box, panel-move-animation.ts: no bound there) */
   left: max(
     anchor(--active-tab left),
     calc(anchor(--active-tab-box left) + 4px),
-    anchor(--tab-strip left)
+    anchor(--tab-strip left, 0px)
   );
   right: max(
     anchor(--active-tab right),
     calc(anchor(--active-tab-box right) + 4px),
-    anchor(--tab-strip right)
+    anchor(--tab-strip right, 0px)
   );
   border-radius: 9999px;
   background-color: var(--ring);
@@ -838,8 +839,9 @@
   border-bottom: 0;
 }
 
-/* A center panel's content, in the layer over its slot (panel-content-layer.tsx): laid over the
-   slot, which fills its group's card, with the card's surface and shape; out of the way of a drag,
+/* A center panel's content (panel-content-layer.tsx: a panel's own content in the layer over the
+   editor area, or a browser page from the page pool): laid over the anchor its owner names (the
+   panel's slot, or its group's card), with the card's surface and shape; out of the way of a drag,
    so dockview's drop targets under it take the drop. A panel's move animates its box from where it
    was (panel-move-animation.ts). */
 .panel-content-host {
@@ -922,9 +924,7 @@
   margin: 0;
 }
 
-/* The copy's underline sticks to it; the strip it is kept inside adds no box here */
+/* The copy's underline sticks to it */
 .moving-tab-layer .active-tab-indicator {
-  left: max(anchor(--active-tab left), calc(anchor(--active-tab-box left) + 4px));
-  right: max(anchor(--active-tab right), calc(anchor(--active-tab-box right) + 4px));
   transition: none !important;
 }

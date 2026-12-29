@@ -12,7 +12,9 @@
 import type { DockviewApi, IDockviewPanel } from "dockview-react";
 import { flushSync } from "react-dom";
 
-import { FOCUS_AREA_ATTR, PANEL_OWNER_ATTR } from "./focus-targets";
+import { FOCUS_AREA_ATTR, PANEL_OWNER_ATTR } from "@/lib/focus-targets";
+
+import { cardOf, HOST_HIDDEN_ATTR } from "./panel-content-layer";
 
 /** The move's length and easing. */
 const MOVE = { duration: 280, easing: "cubic-bezier(0.2, 0, 0, 1)" } as const;
@@ -57,7 +59,7 @@ function tabOf(panel: IDockviewPanel): HTMLElement | null {
   return panel.view.tab.element.closest<HTMLElement>(".dv-tab");
 }
 
-/** The content hosts (each over its group's card), by the id of the panel each one is. */
+/** The content hosts, by the id of the panel each one is. */
 function hosts(): Map<string, HTMLElement> {
   const found = new Map<string, HTMLElement>();
   for (const host of document.querySelectorAll<HTMLElement>(`[${PANEL_OWNER_ATTR}]`)) {
@@ -81,9 +83,10 @@ function groupElements(api: DockviewApi): Map<string, HTMLElement> {
 }
 
 /**
- * A copy of `tab`, with an underline of its own, in the top layer, inside copies of its ancestors
- * (shown as `display: contents`, so they add no boxes) for the same rules to style it as the
- * active tab of the active group. Returns the layer and the copy of the tab.
+ * A copy of `tab`, with an underline of its own, in the top layer, inside shallow copies of its
+ * ancestors: they add no boxes (`display: contents`), only the classes and attributes the tab's
+ * rules match by, so the same rules style it as the active tab of the active group. Returns the
+ * layer and the copy of the tab.
  */
 function copyTab(tab: HTMLElement): [HTMLElement, HTMLElement] {
   const layer = document.createElement("div");
@@ -157,7 +160,7 @@ export function movePanelAnimated(api: DockviewApi, panel: IDockviewPanel, move:
   for (const [id, host] of hosts()) {
     const before = hostsBefore.get(id);
     const group = groupOf.get(id);
-    const card = group?.querySelector(":scope > .dv-content-container");
+    const card = group && cardOf(group);
     // Where it lands is its group's card: a page's host is anchored to it only once the page pool
     // catches up, a frame later, and until then to a card that may be gone (top left)
     if (card && api.getPanel(id)?.api.isVisible) {
@@ -172,7 +175,8 @@ export function movePanelAnimated(api: DockviewApi, panel: IDockviewPanel, move:
     // Hidden by the move (its tab is no longer its group's active one): it stays, following its group
     const oldGroup = groupOfBefore.get(id);
     const oldGroupBox = oldGroup && groupsBefore.get(oldGroup);
-    if (!before || !oldGroup?.isConnected || !oldGroupBox || !host.matches(".panel-content-host")) {
+    // (Pages are hidden by the page pool, which keeps them laid out; they don't stay.)
+    if (!before || !oldGroup?.isConnected || !oldGroupBox || !host.hasAttribute(HOST_HIDDEN_ATTR)) {
       continue;
     }
     lingering.push(host);
