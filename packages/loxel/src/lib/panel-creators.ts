@@ -1,10 +1,3 @@
-/**
- * Imperative panel creation and lifecycle functions.
- *
- * These use the center layout on screen unless they are given another one, and read from Zustand
- * stores directly. They are module-level (not React hooks) because
- * they must run outside the React render cycle (event handlers, store actions).
- */
 import type {
   AddPanelOptions,
   AddPanelPositionOptions,
@@ -13,6 +6,14 @@ import type {
   IDockviewPanel,
   PanelOptions,
 } from "dockview-react";
+/**
+ * Imperative panel creation and lifecycle functions.
+ *
+ * These use the center layout on screen unless they are given another one, and read from Zustand
+ * stores directly. They are module-level (not React hooks) because
+ * they must run outside the React render cycle (event handlers, store actions).
+ */
+import { flushSync } from "react-dom";
 
 import type { AgentOrigin } from "@/api/agent-terminal-model";
 import * as api from "@/api/client";
@@ -222,11 +223,15 @@ function addPlacedPanel(
   const joined = batchGroup(dv, placement);
   const ref = joined ? undefined : placementReference(dv, placement);
   return keepingUserFocus(dv, focus, () => {
-    const panel = dv.addPanel({
-      ...options,
-      position: joined ? { referenceGroup: joined } : ref && placedPosition(ref, placement),
-      inactive: !focus,
-    });
+    const add = () =>
+      dv.addPanel({
+        ...options,
+        position: joined ? { referenceGroup: joined } : ref && placedPosition(ref, placement),
+        inactive: !focus,
+      });
+    // A new split animates open with the panel's content in it (layout-change-animation.ts),
+    // which React draws at once here
+    const panel = placement?.split ? flushSync(add) : add();
     if (!joined) rememberBatch(placement, panel.group);
     // Added before closing, so a group holding only the replaced tab isn't removed in between.
     if (ref && placement?.replace) ref.api.close();

@@ -18,6 +18,7 @@ import { ActiveTabIndicator } from "./active-tab-indicator";
 import { CenterWatermark } from "./center-watermark";
 import { releaseClosedPanels } from "./closed-panels";
 import { newGroupId } from "./group-ids";
+import { animateLayoutChanges } from "./layout-change-animation";
 import { MaximizedGroupActions } from "./maximized-group-actions";
 import { NewTabMenu } from "./new-tab-menu";
 import { PanelContentLayer } from "./panel-content-layer";
@@ -78,6 +79,9 @@ function CenterLayout({
     return () => clearCenterApi(api);
   }, [api]);
 
+  // Panels moving and opening in new splits glide to where they land
+  useEffect(() => (api ? animateLayoutChanges(api) : undefined), [api]);
+
   // A layout effect's cleanup runs as the unmount begins, before the drawings in it are torn down.
   useLayoutEffect(() => preserveDrawingCacheThroughTeardown, []);
 
@@ -122,6 +126,8 @@ function CenterLayout({
           leftHeaderActionsComponent={GroupLeftActions}
           rightHeaderActionsComponent={MaximizedGroupActions}
           scrollbars="native"
+          // Panels don't float over the layout (Shift-dragging a tab row would float its group)
+          disableFloatingGroups
         />
       </PanelContentLayer>
     </div>

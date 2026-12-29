@@ -574,7 +574,7 @@
   /* An underline under the icon, title and close button, never past the tab or out of the strip */
   top: calc(anchor(bottom) + var(--tab-indicator-gap));
   height: 2px;
-  /* (A moving tab's copy has no strip box, panel-move-animation.ts: no bound there) */
+  /* (A moving tab's copy has no strip box, layout-change-animation.ts: no bound there) */
   left: max(
     anchor(--active-tab left),
     calc(anchor(--active-tab-box left) + 4px),
@@ -834,10 +834,9 @@
 }
 
 /* A center panel's content (panel-content-layer.tsx: a panel's own content in the layer over the
-   editor area, or a browser page from the page pool): laid over the anchor its owner names (the
-   panel's slot, or its group's card), with the card's surface and shape; out of the way of a drag,
-   so dockview's drop targets under it take the drop. A panel's move animates its box from where it
-   was (panel-move-animation.ts). */
+   editor area, or a browser page from the page pool): laid over its group's card, with the card's
+   surface and shape; out of the way of a drag, so dockview's drop targets under it take the drop.
+   A layout change animates its box from where it was (layout-change-animation.ts). */
 .panel-content-host {
   --card: var(--editor-surface);
   position: fixed;
@@ -857,9 +856,9 @@
   pointer-events: none;
 }
 
-/* A center panel's move (panel-move-animation.ts). Each group animates from its old box to its new
-   one, so the split containers let it show outside its place; the group the panel lands in is above
-   the others. */
+/* A change of the editor area's layout (layout-change-animation.ts). Each group animates from its
+   old box to its new one, so the split containers let it show outside its place; the group the
+   panel lands in is above the others. */
 :root[data-panel-moving] .card-dockview .dv-split-view-container,
 :root[data-panel-moving] .card-dockview .dv-view {
   overflow: visible;

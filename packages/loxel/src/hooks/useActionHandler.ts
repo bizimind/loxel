@@ -8,7 +8,6 @@ import { useCallback } from "react";
 import type { PanelPlacement, SplitDirection } from "@/api/panel-placement-model";
 import { isToolchainSelectAction } from "@/api/toolchain-status-model";
 import { formatWorktreeRef, worktreeRef } from "@/api/worktree-ref";
-import { movePanelAnimated } from "@/components/dockview/panel-move-animation";
 import { showToast } from "@/components/ui/toast";
 import { openAppItem } from "@/lib/app-panels";
 import { getFocusedBrowserPanel } from "@/lib/browser-panel-targets";
@@ -252,18 +251,15 @@ export function useActionHandler(): (actionId: ActionId) => void {
         const posMap = { right: "right", left: "left", up: "top", down: "bottom" } as const;
         const position = posMap[direction];
 
-        // The panels' content glides to where the move puts it
-        movePanelAnimated(api, active, () => {
-          // Moving changes the grid, which restores the layout anyway; do it first so the hidden
-          // groups are there to move to.
-          if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
-          const adjacent = findAdjacentCenterGroup(api, active.group, direction);
-          if (adjacent) {
-            active.api.moveTo({ group: adjacent, position: "center" });
-          } else {
-            splitOrPromote(active, position);
-          }
-        });
+        // Moving changes the grid, which restores the layout anyway; do it first so the hidden
+        // groups are there to move to.
+        if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
+        const adjacent = findAdjacentCenterGroup(api, active.group, direction);
+        if (adjacent) {
+          active.api.moveTo({ group: adjacent, position: "center" });
+        } else {
+          splitOrPromote(active, position);
+        }
         requestAnimationFrame(() => active.api.setActive());
         break;
       }
