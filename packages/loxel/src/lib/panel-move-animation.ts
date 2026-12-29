@@ -57,7 +57,7 @@ function tabOf(panel: IDockviewPanel): HTMLElement | null {
   return panel.view.tab.element.closest<HTMLElement>(".dv-tab");
 }
 
-/** The content hosts, by the id of the panel each one is. */
+/** The content hosts (each over its group's card), by the id of the panel each one is. */
 function hosts(): Map<string, HTMLElement> {
   const found = new Map<string, HTMLElement>();
   for (const host of document.querySelectorAll<HTMLElement>(`[${PANEL_OWNER_ATTR}]`)) {
@@ -157,8 +157,11 @@ export function movePanelAnimated(api: DockviewApi, panel: IDockviewPanel, move:
   for (const [id, host] of hosts()) {
     const before = hostsBefore.get(id);
     const group = groupOf.get(id);
-    if (shown(host)) {
-      const to = host.getBoundingClientRect();
+    const card = group?.querySelector(":scope > .dv-content-container");
+    // Where it lands is its group's card: a page's host is anchored to it only once the page pool
+    // catches up, a frame later, and until then to a card that may be gone (top left)
+    if (card && api.getPanel(id)?.api.isVisible) {
+      const to = card.getBoundingClientRect();
       // Newly shown: from where its group was, at the insets it has there
       const groupFrom = group && (groupsBefore.get(group) ?? source);
       const from =
