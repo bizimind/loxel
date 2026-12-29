@@ -42,11 +42,10 @@ function outerLayout({
 
 describe("zoneStateFromOuterLayout", () => {
   test("takes each zone's panels, open panel and size from the groups around the center", () => {
+    // The right zone is no more: its panels are left out, for parseZoneState to put in their own zone
     expect(zoneStateFromOuterLayout(outerLayout())).toEqual({
       left: { entries: ["projectFiles", "changes"], active: "changes", size: 250 },
       bottom: { entries: ["git", "logs"], active: "logs", size: 300 },
-      // Collapsed: no open panel, and the initial size to open at.
-      right: { entries: ["comments"], active: null, size: ZONE_INITIAL_SIZES.right },
     });
   });
 
@@ -84,7 +83,6 @@ describe("zoneStateFromOuterLayout", () => {
     expect(zoneStateFromOuterLayout(layout)).toEqual({
       left: { entries: ["projectFiles"], active: "projectFiles", size: 260 },
       bottom: { entries: ["git"], active: "git", size: 280 },
-      right: { entries: ["comments"], active: "comments", size: 330 },
     });
   });
 

@@ -32,20 +32,22 @@ import { findAdjacentCenterGroup } from "@/store/layout-actions";
 import type { MoveDirection } from "@/store/layout-actions";
 import {
   type PanelId,
+  type SidebarZone,
+  type Toolbar,
+  getSidebarPanelDef,
   isSidebarPanel,
   isToolbarAppItem,
   isToolbarItem,
+  itemToolbar,
 } from "@/store/panel-config";
 import { useProjectStore } from "@/store/projects";
-import type { SidebarZone } from "@/store/settings-store";
 import {
   getActiveSidebarPanel,
   getCenterApi,
   getSidebarPanelElement,
-  getSidebarPanelZone,
-  getToolbarItemZone,
   getToolbarItems,
-  movePanelToZone,
+  isSidebarPanelOpen,
+  reorderToolbarItem,
   togglePanel,
   ZONE_PANEL_ATTR,
 } from "@/store/tools-bar";
@@ -54,7 +56,6 @@ import { useWorktreeStore } from "@/store/worktrees";
 import {
   APP_PANEL_ATTR,
   appPanelElement,
-  appPanelSide,
   hideAppPanel,
   openAppItem,
   showAppPanel,
@@ -73,15 +74,18 @@ import { onWebviewFocus } from "./webview-focus";
 const log = frontendLog.child("ui");
 
 type BarSide = "left" | "right";
-/** A zone's toggles: the side bars' and the bottom zone's row in the status bar. */
-type Bar = SidebarZone;
+/**
+ * A tool bar: the left one (the left zone's toggles), the right one (the app-wide buttons), and the
+ * bottom zone's row in the status bar.
+ */
+type Bar = Toolbar;
 type CenterEdge = BarSide | "bottom";
 
 type FocusArea =
   | { kind: "worktrees" }
   /**
-   * A tool bar icon (`inContent: false`), or the content of its side panel or of its app panel in
-   * the column beside the bar (`inContent: true`).
+   * A tool bar icon (`inContent: false`), or the content of its tool panel or of its app panel in
+   * the column beside the right bar (`inContent: true`).
    */
   | {
       kind: "bar";
@@ -119,21 +123,14 @@ function afterLayout(fn: () => void): void {
 function areaOf(element: Element): FocusArea | null {
   const zonePanel = element.closest(`[${ZONE_PANEL_ATTR}]`)?.getAttribute(ZONE_PANEL_ATTR);
   if (zonePanel && isSidebarPanel(zonePanel)) {
-    const zone = getSidebarPanelZone(zonePanel);
-    return { kind: "bar", side: zone ?? "left", panelId: zonePanel, inContent: true, item: null };
+    const side = getSidebarPanelDef(zonePanel).zone;
+    return { kind: "bar", side, panelId: zonePanel, inContent: true, item: null };
   }
-  // An app panel: its button stands for it in the bar beside it.
+  // An app panel: its button stands for it in the right bar.
   const appPanel = element.closest(`[${APP_PANEL_ATTR}]`)?.getAttribute(APP_PANEL_ATTR);
   if (appPanel && isToolbarAppItem(appPanel)) {
     const item = document.querySelector(`[${TOOLBAR_ITEM_ATTR}="${appPanel}"]`);
-    return {
-      kind: "bar",
-      side: appPanelSide(appPanel),
-      panelId: null,
-      appPanel,
-      inContent: true,
-      item,
-    };
+    return { kind: "bar", side: "right", panelId: null, appPanel, inContent: true, item };
   }
   const area = element.closest(`[${FOCUS_AREA_ATTR}]`)?.getAttribute(FOCUS_AREA_ATTR);
   if (area === "worktrees") return { kind: "worktrees" };
@@ -290,7 +287,7 @@ function barItems(zone: Bar): BarItem[] {
     const panelId = isSidebarPanel(id) ? id : null;
     // An app-wide button opens a panel only in its panel mode, and a popover or dialog otherwise
     const appPanel = isToolbarAppItem(id) && opensAsPanel(id) ? id : null;
-    return { element, panelId, zone: panelId ? getToolbarItemZone(panelId) : null, appPanel };
+    return { element, panelId, zone: panelId ? getSidebarPanelDef(panelId).zone : null, appPanel };
   });
 }
 
@@ -333,12 +330,12 @@ function focusBarItem({ element, panelId, zone, appPanel }: BarItem): boolean {
 }
 
 /**
- * Enter a zone's toggles: the first of its items with an open panel (the zone's, or the app panel
- * the column beside the bar shows), otherwise its first toggle.
+ * Enter a bar: the first of its items with an open panel (its zone's, or the app panel the column
+ * beside the right bar shows), otherwise its first item.
  */
-function enterBar(zone: Bar): boolean {
-  const items = barItems(zone);
-  const open = getActiveSidebarPanel(zone);
+function enterBar(bar: Bar): boolean {
+  const items = barItems(bar);
+  const open = bar === "right" ? null : getActiveSidebarPanel(bar);
   const openApp = useAppPanelsStore.getState().open;
   const isOpen = (i: BarItem) =>
     (open !== null && i.panelId === open) || (openApp !== null && i.appPanel === openApp);
@@ -376,8 +373,7 @@ function moveInBar(
 export function toggleSidebarPanel(panelId: PanelId, { fromPointer = false } = {}): void {
   const hadFocus = getSidebarPanelElement(panelId)?.contains(document.activeElement) ?? false;
   togglePanel(panelId);
-  const zone = getToolbarItemZone(panelId);
-  if (zone && getActiveSidebarPanel(zone) === panelId) focusSidebarPanel(panelId, !fromPointer);
+  if (isSidebarPanelOpen(panelId)) focusSidebarPanel(panelId, !fromPointer);
   else if (hadFocus) focusActiveCenterPanel();
 }
 
@@ -525,8 +521,9 @@ export function registerWorktreeMover(mover: WorktreeMover): () => void {
 /**
  * Move what holds focus in `direction` (`panel.move.group*`, ⌃⌘ arrows), if it is a worktree in
  * the sidebar or a side toolbar's item (its toggle, or its panel's content): a worktree is
- * reordered or reparented; an item moves to the left or right toolbar, or up or down in its own.
- * Returns false when focus is in the editor area, whose tabs the action moves instead.
+ * reordered or reparented; an item moves up or down in its toolbar (left and right do nothing:
+ * items stay in their toolbar). Returns false when focus is in the editor area, whose tabs the
+ * action moves instead.
  */
 export function moveFocusedItem(direction: MoveDirection): boolean {
   const area = currentArea();
@@ -544,38 +541,38 @@ export function moveFocusedItem(direction: MoveDirection): boolean {
   return true;
 }
 
-/** Move a side toolbar's item (the focused toggle, or the panel whose content has focus). */
+/**
+ * Move a side toolbar's item (the focused toggle, or the panel whose content has focus) up or down
+ * in its toolbar: a left zone's panel among the worktree's panels, an app-wide button among the
+ * buttons. Focus stays with it: on its toggle in the new place, or in its panel's content.
+ */
 function moveToolbarItem(
   area: Extract<FocusArea, { kind: "bar" }>,
   direction: MoveDirection,
 ): void {
-  const raw = area.item?.getAttribute(TOOLBAR_ITEM_ATTR) ?? area.panelId;
-  if (!raw || !isToolbarItem(raw) || !useWorktreeStore.getState().activeWorktree) return;
-  const zone = getToolbarItemZone(raw);
-  if (!zone || zone === "bottom") return;
+  if (direction === "left" || direction === "right") return;
+  const raw = area.item?.getAttribute(TOOLBAR_ITEM_ATTR) ?? area.panelId ?? area.appPanel;
+  if (!raw || !isToolbarItem(raw)) return;
+  const toolbar = itemToolbar(raw);
+  if (toolbar === "bottom") return;
+  // The left toolbar's panels are a worktree's
+  if (toolbar === "left" && !useWorktreeStore.getState().activeWorktree) return;
 
-  if (direction === "left" || direction === "right") {
-    if (zone === direction) return;
-    movePanelToZone(raw, direction);
-  } else {
-    const items = getToolbarItems(zone);
-    const index = items.indexOf(raw);
-    const target = direction === "up" ? index - 1 : index + 1;
-    if (index === -1 || target < 0 || target >= items.length) return;
-    // Up: before the previous item; down: before the one after the next (or at the end). Panels
-    // stay before the app-wide buttons, so neither crosses into the other's group.
-    const before = direction === "up" ? items[target]! : items[target + 1];
-    movePanelToZone(raw, zone, before ?? null);
-  }
+  const items = getToolbarItems(toolbar);
+  const index = items.indexOf(raw);
+  const target = direction === "up" ? index - 1 : index + 1;
+  if (index === -1 || target < 0 || target >= items.length) return;
+  // Up: before the previous item; down: before the one after the next (or at the end).
+  const before = direction === "up" ? items[target]! : items[target + 1];
+  reorderToolbarItem(raw, before ?? null);
 
-  // The item (and a panel's content) render anew in their new place: focus them there again.
+  // The toggle (and a panel's content) render anew in their new place: focus them there again.
   afterLayout(() => {
     if (area.inContent && area.panelId) {
       const content = getSidebarPanelElement(area.panelId);
       if (content) requestPanelFocus(area.panelId, content, { visible: true });
       return;
     }
-    // An app panel moves to the column on the button's new side
     if (area.inContent && area.appPanel) {
       focusAppPanelContent(area.appPanel);
       return;
@@ -673,9 +670,7 @@ export function toggleFocusedArea(): void {
   }
   if (!id || !isSidebarPanel(id)) return;
 
-  const zone = getToolbarItemZone(id);
-  if (!zone) return;
-  const visible = getActiveSidebarPanel(zone);
+  const visible = getActiveSidebarPanel(getSidebarPanelDef(id).zone);
   if (visible === null) {
     togglePanel(id);
     focusSidebarPanel(id);

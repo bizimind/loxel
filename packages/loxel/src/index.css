@@ -815,10 +815,10 @@ body > :not(#root) {
 }
 
 /* The side panels' notch (SidePanelsNotch.tsx): at rest a small grip cut into the left edge of the
-   first card; once the pointer rests on it (data-open), or while one of its toggles has keyboard
-   focus, it grows into a notch holding the toggles. Painted in the chrome's color (::before) as a
-   rounded trapezoid, wide where it leaves the card's edge and narrower at its end, the card's edge
-   curving into it above and below. Its measures are registered so the whole shape animates between
+   first card; once the pointer rests on it (data-open), while one of its toggles has keyboard
+   focus, or while one is dragged to reorder it (data-reordering), it grows into a notch holding the
+   toggles. Painted in the chrome's color (::before) as a rounded trapezoid, wide where it leaves the
+   card's edge and narrower at its end, the card's edge curving into it above and below. Its measures are registered so the whole shape animates between
    the two: --notch-w how far it reaches into the card, --notch-h its height at the card's edge,
    --notch-slope how fast its top and bottom close in, --notch-foot and --notch-round its curves. It
    grows around its center, so the open notch stays where the grip is, and it moves in two steps
@@ -865,8 +865,9 @@ body > :not(#root) {
   --notch-size: 240ms cubic-bezier(0.2, 0, 0, 1);
   position: absolute;
   left: 0;
-  /* Low enough that the open notch clears the top in a short window */
-  top: max(32%, calc(var(--notch-items, 2) * 17.5px + 34px));
+  /* Of the row holding the left zone and the editor area, above the bottom zone (ZoneLayout); low
+     enough that the open notch clears the top in a short window */
+  top: max(30%, calc(var(--notch-items, 2) * 17.5px + 34px));
   translate: 0 -50%;
   z-index: 30;
   width: calc(var(--gutter) + var(--notch-w));
@@ -962,15 +963,14 @@ body > :not(#root) {
 
 .side-notch[data-open],
 .side-notch:has(:focus-visible),
-:root[data-panel-dragging] .side-notch {
+.side-notch[data-reordering] {
   --notch-w: calc(32px + var(--notch-pad) * 2);
   --notch-slope: 0.22;
   --notch-foot: 12px;
   --notch-round: 12px;
   /* The toggles, the room around them, and what the slope takes at their far edge */
   --notch-h: calc(
-    max(var(--notch-items, 2), 1) * 35px - 3px + var(--notch-pad) * 2 +
-      (32px + var(--notch-pad) * 2) * 0.44
+    var(--notch-items, 2) * 35px - 3px + var(--notch-pad) * 2 + (32px + var(--notch-pad) * 2) * 0.44
   );
   transition:
     --notch-w var(--notch-size),
@@ -982,14 +982,14 @@ body > :not(#root) {
 
 .side-notch[data-open] .side-notch-grip,
 .side-notch:has(:focus-visible) .side-notch-grip,
-:root[data-panel-dragging] .side-notch .side-notch-grip {
+.side-notch[data-reordering] .side-notch-grip {
   opacity: 0;
   transition: opacity 80ms ease;
 }
 
 .side-notch[data-open] .side-notch-tools,
 .side-notch:has(:focus-visible) .side-notch-tools,
-:root[data-panel-dragging] .side-notch .side-notch-tools {
+.side-notch[data-reordering] .side-notch-tools {
   opacity: 1;
   pointer-events: auto;
   transition: opacity 140ms ease 100ms;
@@ -998,12 +998,6 @@ body > :not(#root) {
 /* A closed panel's badge, while the toggles (and their dots) are hidden */
 .side-notch-grip[data-badge] {
   background: var(--destructive);
-}
-
-/* With no panels in the zone, the notch is only an empty slot to drop one in, shown while a panel
-   is dragged. */
-:root:not([data-panel-dragging]) .side-notch[data-empty] {
-  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1042,12 +1036,12 @@ body > :not(#root) {
   }
 }
 
-/* A toolbar's active backgrounds (ToolbarActivePill): per toolbar one pill for its zone's open
-   panel and one for the app panel the column beside it shows, each anchored to its pressed button,
-   so it slides to the newly pressed one when the open panel changes, as the center tabs' underline
-   does. A pill appears in place (and grows in) when none of its buttons was pressed, and leaves
-   with the last one. Behind the buttons: the toolbar is their stacking context. A button pressed
-   for its dialog (Settings, the Resource Monitor) paints its own. */
+/* A toolbar's active background (ToolbarActivePill): a pill for its zone's open panel, or for the
+   app panel the column shows, anchored to its pressed button, so it slides to the newly pressed one
+   when the open panel changes, as the center tabs' underline does. A pill appears in place (and
+   grows in) when none of its buttons was pressed, and leaves with the last one. Behind the buttons:
+   the toolbar is their stacking context. A button pressed for its dialog (Settings, the Resource
+   Monitor) paints its own. */
 .toolbar-active-scope {
   position: relative;
   isolation: isolate;
@@ -1111,12 +1105,12 @@ body > :not(#root) {
 
 /* While an item is dragged its toolbar's items wiggle and the dragged one leaves its place: the
    pressed buttons carry their own background meanwhile. */
-:root[data-panel-dragging] .toolbar-active-pill {
+[data-reordering] .toolbar-active-pill {
   display: none;
 }
 
-:root[data-panel-dragging] .toolbar-active-scope [data-toolbar-panel][aria-pressed="true"],
-:root[data-panel-dragging] .toolbar-active-scope [data-app-panel-toggle][aria-pressed="true"] {
+[data-reordering] [data-toolbar-panel][aria-pressed="true"],
+[data-reordering] [data-app-panel-toggle][aria-pressed="true"] {
   background-color: var(--primary);
 }
 
@@ -1126,15 +1120,16 @@ body > :not(#root) {
   }
 }
 
-/* While a toolbar icon (or a side panel's header) is dragged, the toolbars it can be dropped on show
-   it (ToolbarZone.tsx): their panel icons get a dashed squircle around them, firmer under the
-   pointer, and wiggle, as icons do in a phone's rearranging mode. A drop on an icon puts the panel
-   before it, marked by a short line there. */
+/* While a toolbar icon is dragged, its own toolbar (data-reordering) shows it is the drop area
+   (ToolbarZone.tsx): its icons get a dashed squircle around them, firmer under the pointer, and
+   wiggle, as icons do in a phone's rearranging mode. Other toolbars don't take the item and show
+   nothing. */
 .toolbar-drop-area {
   position: relative;
 }
 
-:root[data-panel-dragging] .toolbar-drop-area::after {
+[data-reordering] .toolbar-drop-area::after,
+.toolbar-drop-area[data-reordering]::after {
   content: "";
   position: absolute;
   inset: -3px;
@@ -1145,24 +1140,21 @@ body > :not(#root) {
   transition: border-color 120ms;
 }
 
-:root[data-panel-dragging] [data-drag-over] .toolbar-drop-area::after,
-:root[data-panel-dragging] .toolbar-drop-area[data-drag-over]::after {
+[data-drag-over] .toolbar-drop-area::after,
+.toolbar-drop-area[data-drag-over]::after {
   border-color: color-mix(in srgb, var(--ring) 85%, transparent);
 }
 
 /* The placeholder where a dragged item would land: an icon-sized dashed squircle, opened before the
-   slot it would go before (room made above it) or at the toolbar's end (ToolbarDropSlot), which also
-   offers itself in a toolbar holding nothing else. The dragged item leaves its place meanwhile. */
+   slot it would go before (room made above it) or at the toolbar's end (ToolbarDropSlot). The
+   dragged item leaves its place meanwhile. */
 .toolbar-drop-slot {
   display: none;
   width: 32px;
   height: 32px;
 }
 
-:root[data-panel-dragging] [data-drop-end] .toolbar-drop-slot,
-:root[data-panel-dragging]
-  [data-drop-zone]:not(:has([data-toolbar-slot]:not([data-drag-source])))
-  .toolbar-drop-slot {
+[data-drop-end] .toolbar-drop-slot {
   display: block;
 }
 
@@ -1193,7 +1185,7 @@ body > :not(#root) {
   pointer-events: none;
 }
 
-:root[data-panel-dragging] [data-drag-source] {
+[data-drag-source] {
   display: none;
 }
 
@@ -1216,11 +1208,11 @@ body > :not(#root) {
 }
 
 /* The items wiggle, each a little out of step with its neighbor; the placeholder holds still */
-:root[data-panel-dragging] [data-drop-zone] [data-toolbar-slot] > * {
+[data-reordering] [data-toolbar-slot] > * {
   animation: toolbar-wiggle 150ms ease-in-out infinite alternate;
 }
 
-:root[data-panel-dragging] [data-drop-zone] [data-toolbar-slot]:nth-child(even) > * {
+[data-reordering] [data-toolbar-slot]:nth-child(even) > * {
   animation-delay: -75ms;
   animation-duration: 140ms;
 }
@@ -1235,7 +1227,7 @@ body > :not(#root) {
 }
 
 /* The notch makes room for the placeholder too */
-:root[data-panel-dragging] .side-notch {
+.side-notch[data-reordering] {
   --notch-h: calc(
     (var(--notch-items, 2) + 1) * 35px - 3px + var(--notch-pad) * 2 +
       (32px + var(--notch-pad) * 2) * 0.44
@@ -1243,7 +1235,7 @@ body > :not(#root) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root[data-panel-dragging] [data-drop-zone] [data-toolbar-slot] > * {
+  [data-reordering] [data-toolbar-slot] > * {
     animation: none;
   }
 
@@ -1304,10 +1296,11 @@ body > :not(#root) {
   }
 }
 
-/* The app-wide sides (AppScope): a slab apart from the worktree's layout, on the right the tools bar
-   and the app panel column, flush with the window's edge, on the left the app panel column while
-   it shows a panel. A step lighter than the chrome, a wider gap off the worktree's cards (which
-   stays the chrome's: the slab is drawn by ::before), square, with a hairline and a faint shadow. The app panel lies on it with no card, painting in its color (--card). */
+/* The app-wide right side (AppScope): a slab apart from the worktree's layout, the app panel column
+   and the tools bar, flush with the window's edge. A step lighter than the chrome, a wider gap off
+   the worktree's cards (which stays the chrome's: the slab is drawn by ::before), square, with a
+   hairline and a faint shadow. The app panel lies on it with no card, painting in its color
+   (--card). */
 .app-scope {
   --scope-surface: #ffffff;
   --scope-rim: rgb(0 0 0 / 0.1);
@@ -1315,6 +1308,7 @@ body > :not(#root) {
   --scope-gap: calc(var(--gutter) * 1.5);
   position: relative;
   isolation: isolate;
+  padding-left: var(--scope-gap);
   background: var(--card);
 }
 
@@ -1328,36 +1322,12 @@ body > :not(#root) {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: 0;
+  inset: 0 0 0 var(--scope-gap);
   background: var(--scope-surface);
   pointer-events: none;
-}
-
-.app-scope[data-side="right"] {
-  padding-left: var(--scope-gap);
-}
-
-.app-scope[data-side="right"]::before {
-  left: var(--scope-gap);
   box-shadow:
     -1px 0 0 var(--scope-rim),
     -3px 0 10px -6px var(--scope-shadow-color);
-}
-
-/* The left one is there only while its column shows a panel (or slides shut). */
-.app-scope[data-side="left"]:has(> [data-app-column][data-open]) {
-  padding-right: var(--scope-gap);
-}
-
-.app-scope[data-side="left"]::before {
-  right: var(--scope-gap);
-  box-shadow:
-    1px 0 0 var(--scope-rim),
-    3px 0 10px -6px var(--scope-shadow-color);
-}
-
-.app-scope[data-side="left"]:not(:has(> [data-app-column][data-open]))::before {
-  display: none;
 }
 
 .app-scope [data-app-column] {

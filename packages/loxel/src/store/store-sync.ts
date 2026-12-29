@@ -137,11 +137,11 @@ const syncTargets: Record<string, SyncTarget> = {
     },
   },
 
-  // Modes, button placement and widths; which panel a window's column shows stays its own.
+  // Modes, button order and widths; which panel a window's column shows stays its own.
   "app-panels": {
     getState: () => {
-      const { modes, sides, resized } = useAppPanelsStore.getState();
-      return { modes, sides, resized };
+      const { modes, order, resized } = useAppPanelsStore.getState();
+      return { modes, order, resized };
     },
     setState: applySharedAppPanels,
   },

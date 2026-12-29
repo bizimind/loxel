@@ -37,8 +37,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 /**
  * The window's areas, left to right: the worktree sidebar with the active worktree's entry, the
- * left tool bar (Project Files and Changes), the center with one panel, the right tool bar
- * (Comments), and the left zone's content for Changes.
+ * left tool bar (Project Files, Changes and Comments), the center with one panel, the right tool
+ * bar (the app-wide buttons), and the left zone's content for Changes.
  */
 function renderWindow({ bars = true } = {}) {
   const worktrees = el("div", { "data-focus-area": "worktrees" }, document.body);
@@ -57,6 +57,9 @@ function renderWindow({ bars = true } = {}) {
     : null;
   if (leftBar)
     el("button", { "data-toolbar-panel": "changes", "data-toolbar-item": "changes" }, leftBar);
+  const commentsIcon = leftBar
+    ? el("button", { "data-toolbar-panel": "comments", "data-toolbar-item": "comments" }, leftBar)
+    : null;
   const changesContent = el("div", { "data-zone-panel": "changes" }, document.body);
   const changesTree = el("button", {}, changesContent);
   // Nothing focusable: a press here leaves focus on the page.
@@ -65,10 +68,10 @@ function renderWindow({ bars = true } = {}) {
   const panelContent = el("div", {}, center);
   const editor = el("textarea", {}, panelContent);
   const rightBar = bars ? el("div", { "data-focus-area": "right-bar" }, document.body) : null;
-  const commentsIcon = rightBar
-    ? el("button", { "data-toolbar-panel": "comments", "data-toolbar-item": "comments" }, rightBar)
+  // The app-wide buttons, in the app panels store's order
+  const monitorButton = rightBar
+    ? el("button", { "data-toolbar-item": "resourceMonitor" }, rightBar)
     : null;
-  // The app-wide buttons after the panel icons, as the bell and Settings are
   const bellButton = rightBar
     ? el("button", { "data-toolbar-item": "notifications" }, rightBar)
     : null;
@@ -109,6 +112,7 @@ function renderWindow({ bars = true } = {}) {
     changesHeader,
     editor,
     commentsIcon,
+    monitorButton,
     bellButton,
     settingsButton,
     notificationsList,
@@ -123,17 +127,12 @@ beforeEach(() => {
   purgeWorktreeStores(WT);
   useWorktreeStore.setState(activeWorktreeFields(WT));
   getCurrentWorktreeToolsBar().setState({
-    leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }],
+    leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }, { panelId: "comments" }],
     bottomEntries: [],
-    rightEntries: [{ panelId: "comments" }],
     activeLeftPanel: null,
     activeBottomPanel: null,
-    activeRightPanel: null,
   });
-  // The app-wide buttons, after the right zone's panels
-  useAppPanelsStore.setState({
-    sides: { left: [], right: ["notifications", "settings", "resourceMonitor"] },
-  });
+  useAppPanelsStore.setState({ order: ["resourceMonitor", "notifications", "settings"] });
   // Run deferred focus (after React lays out a shown zone) at once.
   spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => {
     callback(0);
@@ -167,7 +166,7 @@ describe("moveFocus between areas", () => {
     moveFocus("right");
     expect(document.activeElement).toBe(w.editor);
     moveFocus("right");
-    expect(document.activeElement).toBe(w.commentsIcon);
+    expect(document.activeElement).toBe(w.monitorButton);
   });
 
   test("a tool bar with no icons rendered is skipped, as on Home", () => {
@@ -183,8 +182,8 @@ describe("moveFocus between areas", () => {
   test("focus on the page itself moves from the area it was last in", () => {
     const w = renderWindow();
     api = w.api;
-    w.commentsIcon!.focus();
-    w.commentsIcon!.blur();
+    w.monitorButton!.focus();
+    w.monitorButton!.blur();
     expect(document.activeElement).toBe(document.body);
 
     moveFocus("left");
@@ -195,9 +194,9 @@ describe("moveFocus between areas", () => {
   test("a press on nothing focusable moves from the area it landed in, not where focus was", () => {
     const w = renderWindow();
     api = w.api;
-    w.commentsIcon!.focus();
+    w.monitorButton!.focus();
     w.changesHeader.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    w.commentsIcon!.blur();
+    w.monitorButton!.blur();
     expect(document.activeElement).toBe(document.body);
 
     // From the left zone's Changes panel, left is the worktree sidebar (from the right bar it
@@ -226,10 +225,10 @@ describe("moveFocus between areas", () => {
     expect(document.documentElement.hasAttribute("data-page-focused")).toBe(false);
   });
 
-  test("up and down in a tool bar walk its other buttons too", () => {
+  test("up and down in the right tool bar walk its buttons", () => {
     const w = renderWindow();
     api = w.api;
-    w.commentsIcon!.focus();
+    w.monitorButton!.focus();
 
     moveFocus("down");
     expect(document.activeElement).toBe(w.bellButton);
@@ -245,9 +244,15 @@ describe("moveFocus between areas", () => {
     w.settingsButton!.focus();
 
     moveFocus("down");
-    expect(document.activeElement).toBe(w.commentsIcon);
+    expect(document.activeElement).toBe(w.monitorButton);
     moveFocus("up");
     expect(document.activeElement).toBe(w.settingsButton);
+
+    w.projectFilesIcon!.focus();
+    moveFocus("up");
+    expect(document.activeElement).toBe(w.commentsIcon);
+    moveFocus("down");
+    expect(document.activeElement).toBe(w.projectFilesIcon);
   });
 
   test("focus in a menu portalled to the page's end moves from the area that opened it", () => {
@@ -297,49 +302,44 @@ describe("moveFocus between areas", () => {
 });
 
 describe("moveFocusedItem (⌃⌘ arrows)", () => {
-  test("moves a focused toolbar item to the other side, and up or down in its own", () => {
+  const leftIds = () =>
+    getCurrentWorktreeToolsBar()
+      .getState()
+      .leftEntries.map((e) => e.panelId);
+  const appOrder = () => useAppPanelsStore.getState().order;
+
+  test("moves a focused panel toggle up or down in the left toolbar, never to the right", () => {
     const w = renderWindow();
     api = w.api;
-    const ids = (zone: "leftEntries" | "rightEntries") => {
-      const entries = getCurrentWorktreeToolsBar().getState()[zone];
-      return entries.map((e) => e.panelId);
-    };
     document.querySelector<HTMLElement>('[data-toolbar-item="changes"]')!.focus();
 
     expect(moveFocusedItem("up")).toBe(true);
-    expect(ids("leftEntries")).toEqual(["changes", "projectFiles"]);
+    expect(leftIds()).toEqual(["changes", "projectFiles", "comments"]);
+    expect(moveFocusedItem("down")).toBe(true);
+    expect(leftIds()).toEqual(["projectFiles", "changes", "comments"]);
 
     expect(moveFocusedItem("right")).toBe(true);
-    expect(ids("leftEntries")).toEqual(["projectFiles"]);
-    // After the right zone's panels, before the app-wide buttons
-    expect(ids("rightEntries")).toEqual(["comments", "changes"]);
+    expect(moveFocusedItem("left")).toBe(true);
+    expect(leftIds()).toEqual(["projectFiles", "changes", "comments"]);
+    expect(appOrder()).toEqual(["resourceMonitor", "notifications", "settings"]);
   });
 
-  test("moves an app-wide button for every worktree, not among the zone's panels", () => {
+  test("moves an app-wide button up or down among the buttons, for every worktree", () => {
     const w = renderWindow();
     api = w.api;
     w.settingsButton!.focus();
 
     expect(moveFocusedItem("up")).toBe(true);
-    expect(useAppPanelsStore.getState().sides.right).toEqual([
-      "settings",
-      "notifications",
-      "resourceMonitor",
-    ]);
-    // Up again would cross into the zone's panels: it stays first among the buttons
+    expect(appOrder()).toEqual(["resourceMonitor", "settings", "notifications"]);
     expect(moveFocusedItem("up")).toBe(true);
-    expect(useAppPanelsStore.getState().sides.right[0]).toBe("settings");
+    expect(appOrder()).toEqual(["settings", "resourceMonitor", "notifications"]);
+    // Already first: it stays
+    expect(moveFocusedItem("up")).toBe(true);
+    expect(appOrder()).toEqual(["settings", "resourceMonitor", "notifications"]);
 
     expect(moveFocusedItem("left")).toBe(true);
-    expect(useAppPanelsStore.getState().sides).toEqual({
-      left: ["settings"],
-      right: ["notifications", "resourceMonitor"],
-    });
-    expect(
-      getCurrentWorktreeToolsBar()
-        .getState()
-        .leftEntries.map((e) => e.panelId),
-    ).toEqual(["projectFiles", "changes"]);
+    expect(appOrder()).toEqual(["settings", "resourceMonitor", "notifications"]);
+    expect(leftIds()).toEqual(["projectFiles", "changes", "comments"]);
   });
 
   test("hands a focused worktree to the movers, and leaves the editor area's tabs to the action", () => {
@@ -396,20 +396,6 @@ describe("the notification center (an app panel)", () => {
     expect(document.activeElement).toBe(w.notificationsList);
   });
 
-  test("entering the right side goes to the first item with an open panel, the zone's first", () => {
-    panelMode("notifications");
-    getCurrentWorktreeToolsBar().setState({ activeRightPanel: "comments" });
-    const commentsContent = el("div", { "data-zone-panel": "comments" }, document.body);
-    const commentsList = el("button", {}, commentsContent);
-    const w = renderWindow();
-    api = w.api;
-    w.editor.focus();
-
-    moveFocus("right");
-
-    expect(document.activeElement).toBe(commentsList);
-  });
-
   test("up and down from its panel's content step to the bar's other buttons", () => {
     panelMode("notifications");
     const w = renderWindow();
@@ -420,7 +406,7 @@ describe("the notification center (an app panel)", () => {
     expect(document.activeElement).toBe(w.settingsButton);
     w.notificationsList.focus();
     moveFocus("up");
-    expect(document.activeElement).toBe(w.commentsIcon);
+    expect(document.activeElement).toBe(w.monitorButton);
   });
 
   test("⌃⇧Space opens and closes its panel in panel mode, like a side panel", () => {

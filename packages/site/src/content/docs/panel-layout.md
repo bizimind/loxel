@@ -7,6 +7,7 @@ order: 3
 movedAnchors:
   browser-panels: /docs/browser
   per-context-persistence: /docs/panel-layout#per-task-layouts
+  right-sidebar: /docs/panel-layout#app-panels
 ---
 
 Loxel's workspace is divided into five fixed zones. Within those zones, panels are free-form: you can move them between groups, split areas horizontally or vertically, and resize everything. Each task keeps its own layout, saved as you go and restored when you switch back to it.
@@ -17,13 +18,13 @@ Loxel's workspace is divided into five fixed zones. Within those zones, panels a
 
 ### Left sidebar
 
-The left sidebar holds dockable tool panels. By default it has:
+The left sidebar holds the worktree's tool panels:
 
 - **Project Files** — the file tree for the active worktree
 - **Changes** — your uncommitted changes; shows a commit's or range's files when commits are selected in the commit graph
 - **Comments** — code review sessions and comment threads
 
-Every tool panel has a button that shows or hides it. Point at the small grip on the left edge of the first card to reveal the side panels' buttons (Project Files, Changes, Comments); Git and Logs are in the status bar after the branch; the Resource Monitor, notifications and settings, which are the app's rather than a worktree's, are in the bar at the window's right edge. Drag a side panel's button to the other side's buttons to move the panel there (Project Files and Changes can each sit on the left or the right; Comments stays on the left), or onto another button to put it before that one; while you drag, the places you can drop it are outlined and their buttons wiggle. Git and Logs always stay at the bottom. Toggle panels without touching the mouse:
+Every tool panel has a button that shows or hides it. Point at the small grip on the left edge of the first card to reveal the side panels' buttons (Project Files, Changes, Comments); Git and Logs are in the status bar after the branch; the Resource Monitor, notifications and settings, which are the app's rather than a worktree's, are in the bar at the window's right edge. Drag a side panel's button onto another one to put it before that one, and reorder the side panels the way you like them in each worktree; while you drag, the buttons outline and wiggle. Side panels always stay on the left, and Git and Logs always stay at the bottom. Toggle panels without touching the mouse:
 
 | Panel            | Shortcut       |
 | ---------------- | -------------- |
@@ -38,11 +39,11 @@ The **worktree sidebar** to the far left lists your projects and their worktrees
 
 If the window loses its connection to the Loxel server, for example while the server restarts for an update, the status bar says **Reconnecting…** (on Home, an unplugged icon pulses at the top right of the window). Loxel reconnects by itself, and everything on screen catches up with what changed meanwhile. Click it to try again right away. If it says **Server restarted, reload** instead (on Home, a reload icon there), the server no longer accepts the window and it stops retrying: click it to reload the window. Edits you had not saved yet are kept and saved after the reload.
 
-**Settings > Layout** sets which side panels the left and right sides hold and open by default, and their widths, for new worktree layouts.
+**Settings > Layout** sets the order of the side panels, which one opens by default, and the left side's width, for new worktree layouts.
 
 ### App panels
 
-The Resource Monitor, notifications and Settings open as a dialog or popover by default. Click the panel icon at the top right of one to keep it open as a panel at the edge of the window instead, next to the bar holding its button; the same icon in the panel turns it back. A panel like this belongs to the whole app rather than to a worktree: it stays open, at the width you gave it, as you switch worktrees and on Home, so you can watch what a setting changes, such as the theme or a font, while you work. One of them shows at a time, beside the worktree's own side panel; drag its button to the left bar to have it open on the left. Where you put these buttons applies to every worktree. In the Settings panel, changes apply as you make them, without Save or Cancel. Its button, its shortcut (`Cmd+,` for Settings, `Cmd+Alt+U` for the Resource Monitor) and `Ctrl+Shift+Space` open and close it.
+The Resource Monitor, notifications and Settings have their buttons in the bar at the window's right edge, and open as a dialog or popover by default. Click the panel icon at the top right of one to keep it open as a panel at the right edge of the window instead, next to that bar; the same icon in the panel turns it back. A panel like this belongs to the whole app rather than to a worktree: it stays open, at the width you gave it, as you switch worktrees and on Home, so you can watch what a setting changes, such as the theme or a font, while you work, with the worktree's side panels open on the left. One of them shows at a time. Drag a button onto another one in the bar to reorder them; the order applies to every worktree. In the Settings panel, changes apply as you make them, without Save or Cancel. Its button, its shortcut (`Cmd+,` for Settings, `Cmd+Alt+U` for the Resource Monitor) and `Ctrl+Shift+Space` open and close it.
 
 ### Center
 
@@ -63,10 +64,6 @@ Double-click a terminal or file tab's title, right-click the tab and choose **Re
 Press `Cmd+Shift+T` (**Reopen Closed Tab** in the command palette) to bring back the tab you last closed in this worktree; keep pressing to go further back. It returns to its place among its group's tabs, or to the active group if its group is gone. Editors and browsers come back on the same file or page, a code editor with its cursor where you left it. A browser's back and forward history doesn't come back, and a terminal's session ended when you closed it, so you get a new terminal with the same title. Closed tabs are remembered until you close the window.
 
 Press `Ctrl+Shift+Enter` while focus is in a center panel (**Maximize Group** in the command palette), or right-click a tab and choose **Maximize Group**, to let a group fill the center area. Tool panels can't be maximized: there `Ctrl+Shift+Enter` works like `Enter`, so modifiers still held from `Ctrl+Shift+Arrow` don't get in the way. The other groups stay open behind it, and terminals in them keep running at their size. The tool panels and sidebars stay where they are. Next and previous tab stay inside the group, and `Ctrl+Shift+Arrow` skips the hidden groups. To get them back, press the shortcut again, choose **Restore Group Size**, or click the icon at the right of the group's tabs. Going to a tab in another group, opening a new split, or reloading the window also restores them, and switching to another worktree and back does too.
-
-### Right sidebar
-
-The right sidebar is empty by default, and takes Project Files or Changes moved there.
 
 ### Bottom
 
@@ -99,8 +96,6 @@ Grab any panel tab and drag it to:
 - A different group to move it there
 - The edge of an existing group to split that group horizontally or vertically
 
-To move a side panel to the other side, drag its header or its button there.
-
 Drag the empty space after a group's tabs to move the whole group. Loxel has no title bar: the tab rows along the top of the window stand in for it, so there that space moves the window instead, and double-clicking it zooms the window like a title bar.
 
 You can also split the current panel from the keyboard:
@@ -128,7 +123,7 @@ Move focus between panels without the mouse.
 
 **Move a panel to an adjacent group:**
 
-`Ctrl+Cmd+Arrow` moves what has focus. In the editor area, it moves the active panel into the neighboring group in the arrow direction. In a side panel, or on a toolbar button, `Ctrl+Cmd+Left` and `Ctrl+Cmd+Right` move it to the left or right side, and `Ctrl+Cmd+Up` and `Ctrl+Cmd+Down` move its button up or down among the others. In the worktree sidebar, see [Worktrees and Tasks](/docs/worktrees-and-tasks).
+`Ctrl+Cmd+Arrow` moves what has focus. In the editor area, it moves the active panel into the neighboring group in the arrow direction. In a side panel, or on a button in the side panels' toggles or the right bar, `Ctrl+Cmd+Up` and `Ctrl+Cmd+Down` move its button up or down among the others in its bar. In the worktree sidebar, see [Worktrees and Tasks](/docs/worktrees-and-tasks).
 
 **Move a panel into a new split:**
 

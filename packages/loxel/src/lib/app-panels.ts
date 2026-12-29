@@ -3,11 +3,10 @@
  * its shortcut and the header toggle between its popover or dialog and its panel mode all come
  * here, and move keyboard focus with the panel as the tool panels' toggles do.
  */
-import { type AppPanelId, appItemSide, opensAsPanel, useAppPanelsStore } from "@/store/app-panels";
+import { type AppPanelId, opensAsPanel, useAppPanelsStore } from "@/store/app-panels";
 import { useResourceMonitorStore } from "@/store/resource-monitor";
 import { useSettingsStore } from "@/store/settings-store";
 import { useUIStore } from "@/store/ui";
-import { useWorktreeStore } from "@/store/worktrees";
 
 import { requestPanelFocus } from "./panel-focus";
 
@@ -30,15 +29,6 @@ export function appPanelToggleProps(pressed: boolean) {
 /** The element holding `id`'s content, while the column shows it. */
 export function appPanelElement(id: AppPanelId): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[${APP_PANEL_ATTR}="${id}"]`);
-}
-
-/**
- * The side of the window the column shows `id` on: the side of the toolbar holding its button, or
- * the right where the window has no toolbars of its own (Home).
- */
-export function appPanelSide(id: AppPanelId): "left" | "right" {
-  if (useWorktreeStore.getState().activeWorktree === null) return "right";
-  return appItemSide(useAppPanelsStore.getState(), id);
 }
 
 /** Run after React commits and lays out the change that preceded this call. */

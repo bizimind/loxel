@@ -10,7 +10,9 @@ import {
   DEFAULT_BACKGROUND_TABS,
   DEFAULT_EDITOR_SETTINGS,
   type EditorSettings,
+  getEffectiveLayoutConfig,
   type IndentationInputs,
+  leftPanelOrder,
   type ResolvedIndentation,
   resolveIndentation,
   type SettingsState,
@@ -707,5 +709,51 @@ describe("browser camera and microphone sites", () => {
     };
     const merged = merge({ browser: stored }, useSettingsStore.getState());
     expect(merged.browser.mediaSites).toEqual({ [site]: { camera: "allow" } });
+  });
+});
+
+describe("layout settings: the left side's panels", () => {
+  const initial = structuredClone(useSettingsStore.getState().layout);
+  /** Settings as stored, maybe from before the sides were fixed (a right side). */
+  const withLayout = (layout: unknown) =>
+    useSettingsStore.setState({ layout: layout as SettingsState["layout"] });
+  const reset = () => useSettingsStore.setState({ layout: structuredClone(initial) });
+
+  test("a panel saved on the right, or missing, follows the saved order in its default place", () => {
+    withLayout({
+      zoneDefaults: { left: false, right: { size: 320, activePanel: "comments" } },
+      zonePanelOrder: { left: ["changes", "git", "nope"], right: ["comments"] },
+    });
+    expect(leftPanelOrder(useSettingsStore.getState().layout)).toEqual([
+      "changes",
+      "projectFiles",
+      "comments",
+    ]);
+    reset();
+  });
+
+  test("a new worktree's left side opens with its saved panel, or the top one", () => {
+    withLayout({
+      zoneDefaults: { left: { size: 300, activePanel: "git" } },
+      zonePanelOrder: { left: ["comments"] },
+    });
+    expect(getEffectiveLayoutConfig()).toEqual({
+      leftPanels: ["comments", "projectFiles", "changes"],
+      leftDefault: { size: 300, activePanel: "comments" },
+    });
+    reset();
+  });
+
+  test("moving a panel reorders the left side, its top panel the one opening by default", () => {
+    withLayout({
+      zoneDefaults: { left: { size: 300, activePanel: "projectFiles" } },
+      zonePanelOrder: { left: ["projectFiles", "changes"], right: ["comments"] },
+    });
+    useSettingsStore.getState().movePanel("comments", 0);
+    expect(useSettingsStore.getState().layout).toEqual({
+      zoneDefaults: { left: { size: 300, activePanel: "comments" } },
+      zonePanelOrder: { left: ["comments", "projectFiles", "changes"] },
+    });
+    reset();
   });
 });

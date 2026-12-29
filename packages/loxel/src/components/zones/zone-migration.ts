@@ -4,8 +4,7 @@
  * zones were never stored on their own. Reads untrusted stored JSON, so every node is narrowed.
  */
 import { isRecord } from "@/lib/is-record";
-import { ZONE_INITIAL_SIZES } from "@/store/panel-config";
-import type { SidebarZone } from "@/store/settings-store";
+import { type SidebarZone, ZONE_INITIAL_SIZES } from "@/store/panel-config";
 
 /** The editor area's panel in the outer dockview: the zones are laid out around it. */
 const CENTER_HOST_ID = "centerHost";
@@ -68,12 +67,13 @@ function holdsCenter(node: GridNode): boolean {
 const flip = (o: Orientation): Orientation => (o === "HORIZONTAL" ? "VERTICAL" : "HORIZONTAL");
 
 /**
- * The zone of a subtree beside the one holding the center: in a row, before it is the left zone
- * and after it the right; in a column, after it is the bottom zone (above the center there is no
- * zone, so a subtree there is taken for the left one).
+ * The zone of a subtree beside the one holding the center: in a row, before it is the left zone;
+ * in a column, after it is the bottom zone (above the center there is no zone, so a subtree there
+ * is taken for the left one). After it in a row was the right zone, which is no more: null, and its
+ * panels go back to their own zone (`parseZoneState`).
  */
-function zoneBeside(orientation: Orientation, before: boolean): SidebarZone {
-  if (orientation === "HORIZONTAL") return before ? "left" : "right";
+function zoneBeside(orientation: Orientation, before: boolean): SidebarZone | null {
+  if (orientation === "HORIZONTAL") return before ? "left" : null;
   return before ? "left" : "bottom";
 }
 
@@ -93,7 +93,6 @@ export function zoneStateFromOuterLayout(layout: unknown): LegacyZoneState | nul
   const state: LegacyZoneState = {
     left: { entries: [], active: null, size: ZONE_INITIAL_SIZES.left },
     bottom: { entries: [], active: null, size: ZONE_INITIAL_SIZES.bottom },
-    right: { entries: [], active: null, size: ZONE_INITIAL_SIZES.right },
   };
   const sized = new Set<SidebarZone>();
 
@@ -124,7 +123,8 @@ export function zoneStateFromOuterLayout(layout: unknown): LegacyZoneState | nul
     const centerIndex = kids.findIndex(holdsCenter);
     if (centerIndex === -1) break;
     kids.forEach((kid, i) => {
-      if (i !== centerIndex) take(zoneBeside(orientation, i < centerIndex), kid);
+      const zone = i === centerIndex ? null : zoneBeside(orientation, i < centerIndex);
+      if (zone) take(zone, kid);
     });
     node = kids[centerIndex]!;
     orientation = flip(orientation);

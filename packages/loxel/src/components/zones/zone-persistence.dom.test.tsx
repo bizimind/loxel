@@ -70,11 +70,16 @@ describe("useZonePersistence", () => {
     await waitFor(() => expect(result.current).toBe(true));
 
     const store = getWorktreeToolsBar(worktree).getState();
-    // Zones stored while they held the app-wide buttons: those are placed app-wide now
-    expect(store.rightEntries.map((e) => e.panelId)).toEqual(["projectFiles", "changes"]);
+    // Zones stored with the right zone and the app-wide buttons: the right zone's panels go left
+    // (closed) and the buttons are the app's
+    expect(store.leftEntries.map((e) => e.panelId)).toEqual([
+      "comments",
+      "projectFiles",
+      "changes",
+    ]);
     expect(store.activeLeftPanel).toBe("comments");
     expect(store.activeBottomPanel).toBeNull();
-    expect(store.sidebarSizes).toEqual({ left: 333, bottom: 222, right: 444 });
+    expect(store.sidebarSizes).toEqual({ left: 333, bottom: 222 });
   });
 
   test("migrates the zones of the outer dockview layout stored before, and stores them", async () => {
@@ -142,17 +147,14 @@ describe("useZonePersistence", () => {
     const store = getWorktreeToolsBar(worktree);
 
     stored.clear();
-    store.setState({
-      activeRightPanel: null,
-      sidebarSizes: { left: 301, bottom: 202, right: 303 },
-    });
+    store.setState({ activeLeftPanel: "changes", sidebarSizes: { left: 301, bottom: 202 } });
     // Unmounting flushes the debounced write.
     unmount();
 
     const written = storedZones(key);
-    expect(written?.data).toMatchObject({
-      right: { active: null, size: 303 },
-      left: { size: 301 },
+    expect(written?.data).toEqual({
+      left: { entries: ["projectFiles", "changes", "comments"], active: "changes", size: 301 },
+      bottom: { entries: ["git", "logs"], active: null, size: 202 },
     });
   });
 

@@ -18,19 +18,12 @@ import { useUIStore } from "@/store/ui";
 import { NotificationList } from "./NotificationList";
 
 /**
- * The notification center's button, in a side toolbar, styled by `className`. By default it opens
- * the notifications as a popover; switched to panel mode (the toggle in their header), it opens and
- * closes them as an app panel instead, in the column beside its toolbar, and shows pressed while
- * that is open.
+ * The notification center's button, in the right toolbar, styled by `className`. By default it
+ * opens the notifications as a popover; switched to panel mode (the toggle in their header), it
+ * opens and closes them as an app panel instead, in the column beside the toolbar, and shows
+ * pressed while that is open.
  */
-export function NotificationBell({
-  className,
-  side = "left",
-}: {
-  className?: string;
-  /** Where the popover opens: toward the window's middle from the toolbar holding the button. */
-  side?: "left" | "right";
-}) {
+export function NotificationBell({ className }: { className?: string }) {
   const hasNotifications = usePanelNotificationStore((s) => s.notifications.length > 0);
   const asPanel = useAppPanelsStore((s) => s.modes.notifications === "panel");
   const panelOpen = useAppPanelsStore((s) => s.open === "notifications");
@@ -92,8 +85,8 @@ export function NotificationBell({
         {icon}
       </DropdownMenuTrigger>
 
-      {/* Opens beside the bar, its top on the button's */}
-      <DropdownMenuContent side={side} align="start" sideOffset={6} className="w-80">
+      {/* Opens beside the bar, toward the window's middle, its top on the button's */}
+      <DropdownMenuContent side="left" align="start" sideOffset={6} className="w-80">
         <NotificationList mode="popover" onNavigate={closeMenu} />
       </DropdownMenuContent>
     </DropdownMenu>

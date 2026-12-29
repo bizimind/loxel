@@ -747,7 +747,7 @@
 }
 
 /* The tool zones (ZoneLayout.tsx): each holds one card on the chrome, like the editor area's, with
-   no tab row (the tools bars switch its panels). A side zone's card starts below the title row,
+   no tab row (the tools bars switch its panels). The left zone's card starts below the title row,
    lined up with the editor cards, the strip above it dragging the window; the bottom zone's a
    gutter down. */
 [data-zone-card] {

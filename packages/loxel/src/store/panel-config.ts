@@ -16,7 +16,8 @@ import {
 
 import type { ActionId } from "./keybindings/action-registry";
 
-export type PanelZone = "left" | "bottom" | "right" | "center";
+/** A tool zone: the left one beside the editor area, or the bottom one under it. */
+export type SidebarZone = "left" | "bottom";
 
 /** The sidebar panels' IDs; SIDEBAR_PANELS below describes them. */
 export type PanelId = "changes" | "projectFiles" | "git" | "comments" | "logs";
@@ -25,13 +26,11 @@ export interface SidebarPanelDef {
   id: PanelId;
   label: string;
   icon: LucideIcon;
-  /** The zone this panel starts in by default. */
-  defaultZone: "left" | "bottom" | "right";
   /**
-   * All zones this panel is allowed in. The side panels move between the left and right zones; the
-   * bottom zone's panels (the project's, rather than the worktree's) stay in it.
+   * The zone this panel is in: the worktree's panels on the left, the project's (Git, Logs) at the
+   * bottom. Panels reorder within their zone and never leave it.
    */
-  allowedZones: readonly PanelZone[];
+  zone: SidebarZone;
   /** Whether this panel is the default-active panel for its zone on fresh load. */
   defaultActive: boolean;
 }
@@ -50,43 +49,19 @@ export const SIDEBAR_PANELS: readonly SidebarPanelDef[] = [
     id: "projectFiles",
     label: "Project Files",
     icon: FolderTreeIcon,
-    defaultZone: "left",
-    allowedZones: ["left", "right"],
+    zone: "left",
     defaultActive: false,
   },
-  {
-    id: "changes",
-    label: "Changes",
-    icon: FileDiffIcon,
-    defaultZone: "left",
-    allowedZones: ["left", "right"],
-    defaultActive: false,
-  },
-  {
-    id: "git",
-    label: "Git",
-    icon: GitBranchIcon,
-    defaultZone: "bottom",
-    allowedZones: ["bottom"],
-    defaultActive: false,
-  },
+  { id: "changes", label: "Changes", icon: FileDiffIcon, zone: "left", defaultActive: false },
+  { id: "git", label: "Git", icon: GitBranchIcon, zone: "bottom", defaultActive: false },
   {
     id: "comments",
     label: "Comments",
     icon: MessageSquareIcon,
-    // The worktree's, so never on the right, the app-wide side (app panels)
-    defaultZone: "left",
-    allowedZones: ["left"],
+    zone: "left",
     defaultActive: false,
   },
-  {
-    id: "logs",
-    label: "Logs",
-    icon: ScrollTextIcon,
-    defaultZone: "bottom",
-    allowedZones: ["bottom"],
-    defaultActive: false,
-  },
+  { id: "logs", label: "Logs", icon: ScrollTextIcon, zone: "bottom", defaultActive: false },
 ];
 
 // ---------------------------------------------------------------------------
@@ -338,40 +313,37 @@ export function getCreateEventForAction(actionId: string): string | undefined {
 // Sidebar derived lookups
 // ---------------------------------------------------------------------------
 
-function panelsInZone(zone: "left" | "bottom" | "right"): SidebarPanelDef[] {
-  return SIDEBAR_PANELS.filter((def) => def.defaultZone === zone);
+/** The panels of a zone, in their default order. */
+export function panelsInZone(zone: SidebarZone): PanelId[] {
+  return SIDEBAR_PANELS.filter((def) => def.zone === zone).map((def) => def.id);
 }
 
 const panelDefMap = new Map<PanelId, SidebarPanelDef>(SIDEBAR_PANELS.map((def) => [def.id, def]));
 
-/** Which zones each PanelId is allowed in. */
-function buildAllowedZones(): Record<PanelId, readonly PanelZone[]> {
-  const zones: Partial<Record<PanelId, readonly PanelZone[]>> = {};
-  for (const def of SIDEBAR_PANELS) {
-    zones[def.id] = def.allowedZones;
-  }
-  return zones as Record<PanelId, readonly PanelZone[]>;
-}
-
-export const ALLOWED_ZONES: Record<PanelId, readonly PanelZone[]> = buildAllowedZones();
-
 /**
- * The side toolbars' app-wide buttons: the Resource Monitor, the notification center and Settings.
- * They follow a toolbar's panel toggles, and move and reorder like them between the left and right
- * toolbars, but where they are is the app's (app-panels.ts), the same in every worktree. Each opens
- * as a popover or dialog, or, in its panel mode, as an app panel: a column at the window's edge
- * beside its toolbar.
+ * The right toolbar's app-wide buttons: the Resource Monitor, the notification center and Settings.
+ * They reorder among themselves, and their order is the app's (app-panels.ts), the same in every
+ * worktree. Each opens as a popover or dialog, or, in its panel mode, as an app panel: a column at
+ * the window's right edge beside the toolbar.
  */
 export type ToolbarAppItemId = "resourceMonitor" | "notifications" | "settings";
-/** Where they start: after the right zone's panels, in this order. */
+/** Their default order. */
 export const TOOLBAR_APP_ITEMS: readonly ToolbarAppItemId[] = [
   "resourceMonitor",
   "notifications",
   "settings",
 ];
 
-/** A side toolbar's item: a tool panel's toggle, or one of the app-wide buttons. */
+/** A toolbar's item: a tool panel's toggle, or one of the app-wide buttons. */
 export type ToolbarItemId = PanelId | ToolbarAppItemId;
+
+/**
+ * The toolbars: the left one (the notch) holds the left zone's toggles, the right one the app-wide
+ * buttons, and the bottom one (the status bar's chips) the bottom zone's toggles.
+ */
+export type Toolbar = "left" | "right" | "bottom";
+/** A side toolbar: one whose items reorder. */
+export type SideToolbar = Exclude<Toolbar, "bottom">;
 
 export function isToolbarAppItem(id: string): id is ToolbarAppItemId {
   return (TOOLBAR_APP_ITEMS as readonly string[]).includes(id);
@@ -382,48 +354,36 @@ export function isToolbarItem(id: string): id is ToolbarItemId {
   return isToolbarAppItem(id) || isSidebarPanel(id);
 }
 
-/** The zones a toolbar item can be in: a panel's allowed zones; the app buttons, either side. */
-export function toolbarItemZones(id: ToolbarItemId): readonly PanelZone[] {
-  return isToolbarAppItem(id) ? ["left", "right"] : ALLOWED_ZONES[id];
+/** The toolbar holding an item: its panel's zone's, or the right one for an app-wide button. */
+export function itemToolbar(id: ToolbarItemId): Toolbar {
+  return isToolbarAppItem(id) ? "right" : getSidebarPanelDef(id).zone;
 }
 
-/** Default toolbar entries per zone, derived from SIDEBAR_PANELS defaultZone. */
+/** Default toolbar entries per zone, derived from SIDEBAR_PANELS. */
 export const DEFAULT_TOOLBAR_ENTRIES: Record<
-  "leftEntries" | "bottomEntries" | "rightEntries",
+  "leftEntries" | "bottomEntries",
   { panelId: PanelId }[]
 > = {
-  leftEntries: panelsInZone("left").map((def) => ({ panelId: def.id })),
-  bottomEntries: panelsInZone("bottom").map((def) => ({ panelId: def.id })),
-  rightEntries: panelsInZone("right").map((def) => ({ panelId: def.id })),
+  leftEntries: panelsInZone("left").map((panelId) => ({ panelId })),
+  bottomEntries: panelsInZone("bottom").map((panelId) => ({ panelId })),
 };
 
+function defaultActive(zone: SidebarZone): PanelId | null {
+  return SIDEBAR_PANELS.find((def) => def.zone === zone && def.defaultActive)?.id ?? null;
+}
+
 /** Default active panel per zone (first `defaultActive: true` panel, or null). */
-export const DEFAULT_ACTIVE_LEFT: PanelId | null =
-  panelsInZone("left").find((def) => def.defaultActive)?.id ?? null;
+export const DEFAULT_ACTIVE_LEFT: PanelId | null = defaultActive("left");
 
-export const DEFAULT_ACTIVE_BOTTOM: PanelId | null =
-  panelsInZone("bottom").find((def) => def.defaultActive)?.id ?? null;
+export const DEFAULT_ACTIVE_BOTTOM: PanelId | null = defaultActive("bottom");
 
-export const DEFAULT_ACTIVE_RIGHT: PanelId | null =
-  panelsInZone("right").find((def) => def.defaultActive)?.id ?? null;
+/** All sidebar zones. Use this instead of inline `["left", "bottom"] as const`. */
+export const SIDEBAR_ZONES: readonly SidebarZone[] = ["left", "bottom"];
 
-/** All sidebar zones. Use this instead of inline `["left", "bottom", "right"] as const`. */
-export const SIDEBAR_ZONES: readonly ("left" | "bottom" | "right")[] = ["left", "bottom", "right"];
-
-/** Initial size for each zone (width for left/right, height for bottom). */
-export const ZONE_INITIAL_SIZES = { left: 250, bottom: 300, right: 320 } as const;
-/** The smallest an open zone can be dragged: a side zone's width, the bottom zone's height. */
-export const ZONE_MIN_SIZES = { left: 220, bottom: 120, right: 220 } as const;
-
-/** Whether a toolbar item can be moved to another zone (dragged by its icon, or a panel's header). */
-export function isMovablePanel(panelId: ToolbarItemId): boolean {
-  return toolbarItemZones(panelId).length > 1;
-}
-
-/** Whether panels can be moved into a zone: one a movable panel is allowed in (not the bottom). */
-export function isDropZone(zone: PanelZone): boolean {
-  return SIDEBAR_PANELS.some((def) => isMovablePanel(def.id) && def.allowedZones.includes(zone));
-}
+/** Initial size for each zone (width for the left one, height for the bottom one). */
+export const ZONE_INITIAL_SIZES = { left: 250, bottom: 300 } as const;
+/** The smallest an open zone can be dragged: the left zone's width, the bottom zone's height. */
+export const ZONE_MIN_SIZES = { left: 220, bottom: 120 } as const;
 
 /** Whether `id` names a tool panel (one of SIDEBAR_PANELS). */
 export function isSidebarPanel(id: string): id is PanelId {

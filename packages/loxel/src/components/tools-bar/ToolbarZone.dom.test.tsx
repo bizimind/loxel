@@ -8,89 +8,84 @@ import { purgeWorktreeStores } from "@/store/worktree-store";
 import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
 import { activeWorktreeFields, useWorktreeStore } from "@/store/worktrees";
 
+import { BottomPanelChips } from "./BottomPanelChips";
 import { ToolbarItem } from "./ToolbarItem";
 import { ToolbarDropSlot, ToolbarZone } from "./ToolbarZone";
-import { ToolsBarIcon } from "./ToolsBarIcon";
 
 const WT = localRef("/repo/wt");
 
+/** The drag data type of an item dragged in a side toolbar. */
+const dragType = (toolbar: "left" | "right") => `application/x-loxel-toolbar-${toolbar}`;
+
 /**
- * Fire a drag event carrying the toolbar item `id` at height `y` (the test DOM's drag events carry
- * no pointer position, so it is a mouse event with the drag's data).
+ * Fire a drag event carrying the item `id` dragged in `from`'s toolbar, at height `y` (the test
+ * DOM's drag events carry no pointer position, so it is a mouse event with the drag's data).
  */
-function drag(type: "dragover" | "drop", target: HTMLElement, id: string, y: number) {
+function drag(
+  type: "dragover" | "drop",
+  target: HTMLElement,
+  from: "left" | "right",
+  id: string,
+  y: number,
+): MouseEvent {
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientY: y });
   Object.defineProperty(event, "dataTransfer", {
     value: {
-      types: ["application/x-loxel-panel"],
-      getData: (format: string) => (format === "application/x-loxel-panel" ? id : ""),
+      types: [dragType(from)],
+      getData: (format: string) => (format === dragType(from) ? id : ""),
       dropEffect: "none",
     },
   });
   fireEvent(target, event);
+  return event;
 }
 
 const state = () => getCurrentWorktreeToolsBar().getState();
-const sides = () => useAppPanelsStore.getState().sides;
+const order = () => useAppPanelsStore.getState().order;
 const ids = (entries: { panelId: string }[]) => entries.map((e) => e.panelId);
 const slot = (id: string) => document.querySelector<HTMLElement>(`[data-toolbar-slot="${id}"]`)!;
-const zone = (name: "left" | "right" | "bottom") =>
-  document.querySelector<HTMLElement>(`[data-testid="${name}"]`)!;
+const toolbar = (name: "left" | "right") =>
+  document.querySelector<HTMLElement>(`[data-toolbar="${name}"]`)!;
 
 /** Lay a toolbar's slots out in a column, 36px apart from the top (happy-dom has no layout). */
-function layOut(toolbar: HTMLElement) {
-  toolbar.querySelectorAll<HTMLElement>("[data-toolbar-slot]").forEach((el, i) => {
-    el.getBoundingClientRect = () => ({ top: i * 36, height: 32 }) as DOMRect;
+function layOut(el: HTMLElement) {
+  el.querySelectorAll<HTMLElement>("[data-toolbar-slot]").forEach((item, i) => {
+    item.getBoundingClientRect = () => ({ top: i * 36, height: 32 }) as DOMRect;
   });
 }
 
-/** The side toolbars as the window renders them: a zone's panels, then the app buttons on its side. */
+/** The toolbars as the window renders them: the left zone's panels, the app-wide buttons. */
 function renderBars() {
-  const { leftEntries, rightEntries } = state();
-  const { left, right } = sides();
   render(
     <>
-      <ToolbarZone zone="left" data-testid="left">
-        {leftEntries.map((e) => (
-          <ToolbarItem key={e.panelId} id={e.panelId} zone="left" />
-        ))}
-        {left.map((id) => (
-          <ToolbarItem key={id} id={id} zone="left" />
+      <ToolbarZone toolbar="left">
+        {state().leftEntries.map((e) => (
+          <ToolbarItem key={e.panelId} id={e.panelId} />
         ))}
         <ToolbarDropSlot />
       </ToolbarZone>
-      <ToolbarZone zone="right" data-testid="right">
-        {rightEntries.map((e) => (
-          <ToolbarItem key={e.panelId} id={e.panelId} zone="right" />
-        ))}
-        {right.map((id) => (
-          <ToolbarItem key={id} id={id} zone="right" />
+      <ToolbarZone toolbar="right">
+        {order().map((id) => (
+          <ToolbarItem key={id} id={id} />
         ))}
         <ToolbarDropSlot />
       </ToolbarZone>
-      <ToolbarZone zone="bottom" data-testid="bottom">
-        <ToolsBarIcon panelId="git" labeled />
-        <ToolsBarIcon panelId="logs" labeled />
-      </ToolbarZone>
+      <BottomPanelChips />
     </>,
   );
-  for (const name of ["left", "right"] as const) layOut(zone(name));
+  for (const name of ["left", "right"] as const) layOut(toolbar(name));
 }
 
 beforeEach(() => {
   purgeWorktreeStores(WT);
   useWorktreeStore.setState(activeWorktreeFields(WT));
   getCurrentWorktreeToolsBar().setState({
-    leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }],
+    leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }, { panelId: "comments" }],
     bottomEntries: [{ panelId: "git" }, { panelId: "logs" }],
-    rightEntries: [{ panelId: "comments" }],
     activeLeftPanel: null,
     activeBottomPanel: null,
-    activeRightPanel: null,
   });
-  useAppPanelsStore.setState({
-    sides: { left: [], right: ["notifications", "settings", "resourceMonitor"] },
-  });
+  useAppPanelsStore.setState({ order: ["notifications", "settings", "resourceMonitor"] });
 });
 
 afterEach(() => {
@@ -98,65 +93,91 @@ afterEach(() => {
 });
 
 describe("ToolbarZone", () => {
-  test("a dragged item over a toolbar marks the slot it would land before", () => {
+  test("a dragged item over its toolbar marks the slot it would land before", () => {
     renderBars();
-    // Above the middle of the second slot (notifications, 36–68)
-    drag("dragover", zone("right"), "changes", 40);
+    // Above the middle of the second slot (changes, 36–68)
+    const event = drag("dragover", toolbar("left"), "left", "comments", 40);
 
-    expect(zone("right").hasAttribute("data-drag-over")).toBe(true);
-    expect(slot("notifications").hasAttribute("data-drop-before")).toBe(true);
+    expect(event.defaultPrevented).toBe(true);
+    expect(toolbar("left").hasAttribute("data-drag-over")).toBe(true);
+    expect(slot("changes").hasAttribute("data-drop-before")).toBe(true);
   });
 
   test("past the last slot, it would land at the end", () => {
     renderBars();
-    drag("dragover", zone("right"), "changes", 200);
+    drag("dragover", toolbar("right"), "right", "notifications", 200);
 
-    expect(zone("right").hasAttribute("data-drop-end")).toBe(true);
+    expect(toolbar("right").hasAttribute("data-drop-end")).toBe(true);
   });
 
-  test("a panel dropped on the other side lands where the pointer is", () => {
+  test("a panel reorders within the left toolbar, in the shown worktree", () => {
     renderBars();
-    drag("drop", zone("right"), "changes", 40);
+    drag("drop", toolbar("left"), "left", "comments", 5);
 
-    // Above the notifications button: last among the panels, which come before the app's buttons
-    expect(ids(state().leftEntries)).toEqual(["projectFiles"]);
-    expect(ids(state().rightEntries)).toEqual(["comments", "changes"]);
+    expect(ids(state().leftEntries)).toEqual(["comments", "projectFiles", "changes"]);
   });
 
-  test("an item reorders within its own side", () => {
-    renderBars();
-    drag("drop", zone("left"), "changes", 5);
-
-    expect(ids(state().leftEntries)).toEqual(["changes", "projectFiles"]);
-  });
-
-  test("the app-wide buttons are items too: settings moves to the left, for every worktree", () => {
+  test("an app-wide button reorders within the right toolbar, for every worktree", () => {
     renderBars();
     expect(slot("settings").getAttribute("draggable")).toBe("true");
-    drag("drop", zone("left"), "settings", 200);
+    drag("drop", toolbar("right"), "right", "resourceMonitor", 5);
 
-    expect(sides()).toEqual({ left: ["settings"], right: ["notifications", "resourceMonitor"] });
-    expect(ids(state().leftEntries)).toEqual(["projectFiles", "changes"]);
-    expect(ids(state().rightEntries)).toEqual(["comments"]);
+    expect(order()).toEqual(["resourceMonitor", "notifications", "settings"]);
   });
 
-  test("a button dropped above a panel goes first among the buttons", () => {
+  test("a panel dragged over the right toolbar is not taken, and doesn't mark it", () => {
     renderBars();
-    drag("drop", zone("right"), "resourceMonitor", 5);
+    const over = drag("dragover", toolbar("right"), "left", "changes", 40);
+    expect(over.defaultPrevented).toBe(false);
+    expect(toolbar("right").hasAttribute("data-drag-over")).toBe(false);
+    expect(document.querySelector("[data-drop-before]")).toBeNull();
 
-    expect(sides().right).toEqual(["resourceMonitor", "notifications", "settings"]);
-    expect(ids(state().rightEntries)).toEqual(["comments"]);
+    drag("drop", toolbar("right"), "left", "changes", 40);
+    expect(ids(state().leftEntries)).toEqual(["projectFiles", "changes", "comments"]);
+    expect(order()).toEqual(["notifications", "settings", "resourceMonitor"]);
   });
 
-  test("the bottom panels can't be dragged, and the bottom zone takes no drop", () => {
+  test("an app-wide button dragged over the left toolbar is not taken", () => {
+    renderBars();
+    const over = drag("dragover", toolbar("left"), "right", "settings", 5);
+    expect(over.defaultPrevented).toBe(false);
+
+    drag("drop", toolbar("left"), "right", "settings", 5);
+    expect(ids(state().leftEntries)).toEqual(["projectFiles", "changes", "comments"]);
+    expect(order()).toEqual(["notifications", "settings", "resourceMonitor"]);
+  });
+
+  describe("a drag marks only the dragged item's own toolbar as the drop area", () => {
+    const dataTransfer = { setData: () => {}, setDragImage: () => {}, effectAllowed: "" };
+
+    test("an app-wide button's drag marks the right toolbar, not the notch", () => {
+      renderBars();
+      fireEvent.dragStart(slot("settings"), { dataTransfer });
+
+      expect(toolbar("right").hasAttribute("data-reordering")).toBe(true);
+      expect(toolbar("left").hasAttribute("data-reordering")).toBe(false);
+
+      fireEvent(window, new Event("dragend"));
+      expect(toolbar("right").hasAttribute("data-reordering")).toBe(false);
+    });
+
+    test("a notch panel's drag marks the notch, not the right toolbar", () => {
+      renderBars();
+      const toggle = document.querySelector<HTMLElement>('[data-toolbar-panel="changes"]')!;
+      fireEvent.dragStart(toggle, { dataTransfer });
+
+      expect(toolbar("left").hasAttribute("data-reordering")).toBe(true);
+      expect(toolbar("right").hasAttribute("data-reordering")).toBe(false);
+
+      fireEvent(window, new Event("dragend"));
+      expect(toolbar("left").hasAttribute("data-reordering")).toBe(false);
+    });
+  });
+
+  test("the bottom panels' chips can't be dragged", () => {
     renderBars();
     expect(document.querySelector('[data-toolbar-panel="git"]')?.getAttribute("draggable")).toBe(
       "false",
     );
-
-    drag("drop", zone("bottom"), "changes", 0);
-
-    expect(ids(state().bottomEntries)).toEqual(["git", "logs"]);
-    expect(ids(state().leftEntries)).toEqual(["projectFiles", "changes"]);
   });
 });

@@ -1,6 +1,6 @@
 /**
- * The tool zones' state per worktree, kept across restarts: which panels each zone (left, bottom,
- * right) holds, in order, which one is open, and the zone's size. It lives in the worktree's
+ * The tool zones' state per worktree, kept across restarts: each zone's (left, bottom) panels in
+ * order, which one is open, and the zone's size. It lives in the worktree's
  * tools-bar store (worktree-tools-bar.ts) and is stored like a layout (layout-storage.ts), under
  * its own scope, so a window's reloads, multi-window rules and promote-on-close apply as they do
  * to the editor area's layout. A worktree whose zones were never stored on their own takes them
@@ -21,14 +21,16 @@ import {
 import { isRecord } from "@/lib/is-record";
 import { type LayoutKey, layoutWorktree } from "@/store/active-worktree";
 import {
-  ALLOWED_ZONES,
+  getSidebarPanelDef,
   isSidebarPanel,
   type PanelId,
+  panelsInZone,
   SIDEBAR_PANELS,
+  type SidebarZone,
   ZONE_INITIAL_SIZES,
   ZONE_MIN_SIZES,
 } from "@/store/panel-config";
-import { type SidebarZone, getEffectiveLayoutConfig } from "@/store/settings-store";
+import { getEffectiveLayoutConfig } from "@/store/settings-store";
 import { ACTIVE_PANEL_KEY, ENTRIES_KEY } from "@/store/tools-bar";
 import { type WorktreeToolsBarState, getWorktreeToolsBar } from "@/store/worktree-tools-bar";
 
@@ -46,7 +48,7 @@ export interface ZoneSlot {
   /** The panels it holds, in its toolbar's order. */
   entries: PanelId[];
   active: PanelId | null;
-  /** Width of a side zone, height of the bottom zone, in CSS px: its size while open. */
+  /** Width of the left zone, height of the bottom zone, in CSS px: its size while open. */
   size: number;
 }
 
@@ -55,52 +57,43 @@ export type ZoneState = Record<SidebarZone, ZoneSlot>;
 /** The fields of the tools-bar store the zones' state is kept in. */
 type ZoneStoreFields = Pick<
   WorktreeToolsBarState,
-  | "leftEntries"
-  | "bottomEntries"
-  | "rightEntries"
-  | "activeLeftPanel"
-  | "activeBottomPanel"
-  | "activeRightPanel"
-  | "sidebarSizes"
+  "leftEntries" | "bottomEntries" | "activeLeftPanel" | "activeBottomPanel" | "sidebarSizes"
 >;
 
-/** The zones a new worktree starts with: the Settings > Layout defaults. */
+/** The zones a new worktree starts with: the Settings > Layout defaults; the bottom one closed. */
 export function createDefaultZoneState(): ZoneState {
-  const { zoneDefaults, zonePanelOrder } = getEffectiveLayoutConfig();
-  const slot = (zone: SidebarZone): ZoneSlot => {
-    const defaults = zoneDefaults[zone];
-    return {
-      entries: [...zonePanelOrder[zone]],
-      active: defaults ? defaults.activePanel : null,
-      size: defaults ? defaults.size : ZONE_INITIAL_SIZES[zone],
-    };
+  const { leftPanels, leftDefault } = getEffectiveLayoutConfig();
+  const state: ZoneState = {
+    left: {
+      entries: leftPanels,
+      active: leftDefault ? leftDefault.activePanel : null,
+      size: leftDefault ? leftDefault.size : ZONE_INITIAL_SIZES.left,
+    },
+    bottom: { entries: panelsInZone("bottom"), active: null, size: ZONE_INITIAL_SIZES.bottom },
   };
-  const state = { left: slot("left"), bottom: slot("bottom"), right: slot("right") };
-  // Settings saved before a panel existed don't list it; it goes to its default zone.
+  // A size set below the zone's minimum grows to it.
   return parseZoneState(state) ?? state;
 }
 
 /**
  * A usable zones' state from stored or migrated data, or null when it isn't one at all. Unknown
- * items (and app-wide buttons, which zones held for a while and are now placed app-wide) and panels
- * in a zone they aren't allowed in are dropped, a panel listed twice keeps its first place, and
- * every panel missing from all zones is added to its default zone, so each panel is in exactly one
- * zone. An open panel must be in its zone; a size below the zone's minimum grows to it, and a
- * missing one takes the zone's initial size.
+ * items (and app-wide buttons, which zones held for a while) and panels in a zone other than their
+ * own are dropped, a panel listed twice keeps its first place, and every panel missing from its
+ * zone is added at the zone's end, so each panel is in its zone exactly once. A right zone, stored
+ * before the sides were fixed, is ignored: its panels go to their own zone, closed. An open panel
+ * must be in its zone; a size below the zone's minimum grows to it, and a missing one takes the
+ * zone's initial size.
  */
 export function parseZoneState(value: unknown): ZoneState | null {
   if (!isRecord(value)) return null;
-  const { left, bottom, right } = value;
-  if (!isRecord(left) || !isRecord(bottom) || !isRecord(right)) return null;
+  const { left, bottom } = value;
+  if (!isRecord(left) || !isRecord(bottom)) return null;
 
-  const placed = new Set<PanelId>();
   const slot = (zone: SidebarZone, raw: Record<string, unknown>): ZoneSlot => {
     const entries: PanelId[] = [];
     for (const id of Array.isArray(raw.entries) ? raw.entries : []) {
-      if (typeof id !== "string" || !isSidebarPanel(id) || placed.has(id)) continue;
-      if (!ALLOWED_ZONES[id].includes(zone)) continue;
-      placed.add(id);
-      entries.push(id);
+      if (typeof id !== "string" || !isSidebarPanel(id) || entries.includes(id)) continue;
+      if (getSidebarPanelDef(id).zone === zone) entries.push(id);
     }
     const size =
       typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size > 0
@@ -112,14 +105,10 @@ export function parseZoneState(value: unknown): ZoneState | null {
         : null;
     return { entries, active, size };
   };
-  // Left, bottom, right: the order decides where a panel listed twice stays
-  const state: ZoneState = {
-    left: slot("left", left),
-    bottom: slot("bottom", bottom),
-    right: slot("right", right),
-  };
+  const state: ZoneState = { left: slot("left", left), bottom: slot("bottom", bottom) };
   for (const def of SIDEBAR_PANELS) {
-    if (!placed.has(def.id)) state[def.defaultZone].entries.push(def.id);
+    const { entries } = state[def.zone];
+    if (!entries.includes(def.id)) entries.push(def.id);
   }
   return state;
 }
@@ -131,7 +120,7 @@ export function zoneStateOf(store: ZoneStoreFields): ZoneState {
     active: store[ACTIVE_PANEL_KEY[zone]],
     size: store.sidebarSizes[zone],
   });
-  return { left: slot("left"), bottom: slot("bottom"), right: slot("right") };
+  return { left: slot("left"), bottom: slot("bottom") };
 }
 
 /** The tools-bar store fields that hold `state`. */
@@ -139,11 +128,9 @@ export function zoneStoreFields(state: ZoneState): ZoneStoreFields {
   return {
     leftEntries: state.left.entries.map((panelId) => ({ panelId })),
     bottomEntries: state.bottom.entries.map((panelId) => ({ panelId })),
-    rightEntries: state.right.entries.map((panelId) => ({ panelId })),
     activeLeftPanel: state.left.active,
     activeBottomPanel: state.bottom.active,
-    activeRightPanel: state.right.active,
-    sidebarSizes: { left: state.left.size, bottom: state.bottom.size, right: state.right.size },
+    sidebarSizes: { left: state.left.size, bottom: state.bottom.size },
   };
 }
 

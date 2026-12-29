@@ -23,7 +23,6 @@ import { SymbolSearchModal } from "./components/symbol-search/SymbolSearchModal"
 import { AgentTerminalPrompt } from "./components/terminal/AgentTerminalPrompt";
 import { QuitQuestionHost } from "./components/terminal/QuitQuestionHost";
 import { RightToolsBar } from "./components/tools-bar/RightToolsBar";
-import { SidePanelsNotch } from "./components/tools-bar/SidePanelsNotch";
 import { ConfirmDialogHost } from "./components/ui/confirm-dialog-host";
 import { ToastContainer } from "./components/ui/toast";
 import { ZoneLayout } from "./components/zones/ZoneLayout";
@@ -88,12 +87,7 @@ export default function App() {
             <>
               <div className="flex flex-1 overflow-hidden">
                 <Sidebar />
-                {/* The app panels (Settings, notifications, Resource Monitor) are the app's, outside
-                  the worktree's zones, so a worktree switch keeps them */}
-                <AppScope side="left">
-                  <AppPanelColumn side="left" />
-                </AppScope>
-                <div className="relative flex-1 overflow-hidden">
+                <div className="flex-1 overflow-hidden">
                   {/* One set of zones and editor area per worktree: a switch mounts the next one's */}
                   <ZoneLayout
                     key={layoutKeyOf(shownWorktree)}
@@ -101,7 +95,6 @@ export default function App() {
                   >
                     <WorktreeCenter />
                   </ZoneLayout>
-                  <SidePanelsNotch />
                 </div>
               </div>
               <StatusBar />
@@ -122,9 +115,10 @@ export default function App() {
           )}
         </div>
         {/* The app-wide right side, over the window's full height, the status bar ending at it; the
-          same one in Home and every worktree */}
-        <AppScope side="right">
-          {shownWorktree !== undefined && <AppPanelColumn side="right" />}
+          same one in Home and every worktree. The app panels (Settings, notifications, Resource
+          Monitor) are the app's, outside the worktree's zones, so a worktree switch keeps them. */}
+        <AppScope>
+          {shownWorktree !== undefined && <AppPanelColumn />}
           <RightToolsBar />
         </AppScope>
       </div>

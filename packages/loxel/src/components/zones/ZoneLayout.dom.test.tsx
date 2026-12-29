@@ -43,25 +43,14 @@ function renderZones() {
   );
 }
 
-/** A drag event's data carrying `types`, with `data` for each type. */
-function dataTransfer(data: Record<string, string>) {
-  return {
-    types: Object.keys(data),
-    getData: (type: string) => data[type] ?? "",
-    dropEffect: "none",
-  };
-}
-
 beforeEach(() => {
   purgeWorktreeStores(WT);
   useWorktreeStore.setState(activeWorktreeFields(WT));
   getCurrentWorktreeToolsBar().setState({
-    leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }],
+    leftEntries: [{ panelId: "projectFiles" }, { panelId: "changes" }, { panelId: "comments" }],
     bottomEntries: [{ panelId: "git" }, { panelId: "logs" }],
-    rightEntries: [{ panelId: "comments" }],
     activeLeftPanel: "changes",
     activeBottomPanel: null,
-    activeRightPanel: null,
     sidebarSizes: { ...ZONE_INITIAL_SIZES },
   });
 });
@@ -83,26 +72,22 @@ describe("ZoneLayout", () => {
   });
 
   test("a zone with no open panel is collapsed to nothing", () => {
+    getCurrentWorktreeToolsBar().setState({ activeLeftPanel: null });
     renderZones();
 
-    expect(zone("right").hasAttribute("data-open")).toBe(false);
-    expect(zone("right").style.width).toBe("0px");
+    expect(zone("left").hasAttribute("data-open")).toBe(false);
+    expect(zone("left").style.width).toBe("0px");
     expect(zone("bottom").hasAttribute("data-open")).toBe(false);
     expect(zone("bottom").style.height).toBe("0px");
   });
 
-  test("the bottom zone takes no dropped panel", () => {
-    getCurrentWorktreeToolsBar().setState({ activeBottomPanel: "git" });
+  test("there are only the left and bottom zones", () => {
     renderZones();
-    const data = new DataTransfer();
-    data.setData("application/x-loxel-panel", "changes");
-    fireEvent.drop(zone("bottom"), { dataTransfer: data });
 
-    expect(
-      getCurrentWorktreeToolsBar()
-        .getState()
-        .bottomEntries.map((e) => e.panelId),
-    ).not.toContain("changes");
+    const zones = [...document.querySelectorAll("[data-zone]")].map((el) =>
+      el.getAttribute("data-zone"),
+    );
+    expect(zones).toEqual(["left", "bottom"]);
   });
 
   test("Logs is mounted only while shown", () => {
@@ -116,29 +101,6 @@ describe("ZoneLayout", () => {
 
     act(() => getCurrentWorktreeToolsBar().setState({ activeBottomPanel: "git" }));
     expect(screen.queryByText("logs content")).toBeNull();
-  });
-
-  test("dropping a dragged panel on a zone moves it there", () => {
-    renderZones();
-
-    fireEvent.drop(zone("left"), {
-      dataTransfer: dataTransfer({ "application/x-loxel-panel": "comments" }),
-    });
-
-    expect(state().leftEntries.map((e) => e.panelId)).toEqual([
-      "projectFiles",
-      "changes",
-      "comments",
-    ]);
-    expect(state().rightEntries).toEqual([]);
-  });
-
-  test("a drop that carries no panel (a file from the tree) is left alone", () => {
-    renderZones();
-
-    fireEvent.drop(zone("left"), { dataTransfer: dataTransfer({ "text/plain": "comments" }) });
-
-    expect(state().rightEntries.map((e) => e.panelId)).toEqual(["comments"]);
   });
 
   test("the resize handle commits the dragged size", () => {

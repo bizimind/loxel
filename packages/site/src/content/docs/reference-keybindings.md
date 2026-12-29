@@ -49,11 +49,11 @@ Splits are chords: press `Cmd+\`, release, then press the next key. The status b
 
 ## Focus and panel movement
 
-| Action                                                                                                                                                                                   | Shortcut           |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| Move focus between groups, tool panels and the worktree sidebar                                                                                                                          | `Ctrl+Shift+Arrow` |
-| Move what has focus: the active tab to the adjacent group, a side panel or toolbar button to the other side or along its toolbar, a worktree among its siblings or in and out of nesting | `Ctrl+Cmd+Arrow`   |
-| Collapse / expand the focused sidebar or panel                                                                                                                                           | `Ctrl+Shift+Space` |
+| Action                                                                                                                                                                  | Shortcut           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Move focus between groups, tool panels and the worktree sidebar                                                                                                         | `Ctrl+Shift+Arrow` |
+| Move what has focus: the active tab to the adjacent group, a side panel or toolbar button up or down in its bar, a worktree among its siblings or in and out of nesting | `Ctrl+Cmd+Arrow`   |
+| Collapse / expand the focused sidebar or panel                                                                                                                          | `Ctrl+Shift+Space` |
 
 ---
 

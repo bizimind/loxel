@@ -1,12 +1,12 @@
 /**
  * The app panels: the Resource Monitor, the notification center and Settings, shown as a column at
- * the window's edge beside the toolbar holding their button, rather than as their popover or
- * dialog (each one's panel mode). They are the app's, not a worktree's: the column stays open, with
- * the same panel, across worktree switches and on Home, and its width is kept per panel. Where
- * their buttons sit (which side toolbar, in what order) is the app's too, the same in every
- * worktree. The column shows one of them at a time. Modes, placement and widths are shared by every
- * window (synced through store-sync.ts); which panel the column shows is the window's own, kept for
- * a reload in its session storage. See docs/PANELS_AND_LAYOUT.md#app-panels.
+ * the window's right edge beside the right toolbar holding their buttons, rather than as their
+ * popover or dialog (each one's panel mode). They are the app's, not a worktree's: the column stays
+ * open, with the same panel, across worktree switches and on Home, and its width is kept per panel.
+ * The order of their buttons is the app's too, the same in every worktree. The column shows one of
+ * them at a time. Modes, order and widths are shared by every window (synced through
+ * store-sync.ts); which panel the column shows is the window's own, kept for a reload in its
+ * session storage. See docs/PANELS_AND_LAYOUT.md#app-panels.
  */
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -31,18 +31,10 @@ export const APP_PANEL_WIDTHS: Record<AppPanelId, { min: number; initial: number
   resourceMonitor: { min: 600, initial: 760 },
 };
 
-/** A side toolbar that app buttons can sit in. */
-export type AppItemSide = "left" | "right";
-
-/** Which side toolbar each app button is in, in order there; each button is in exactly one. */
-export type AppItemSides = Record<AppItemSide, AppPanelId[]>;
-
-/** Where they start: all in the right toolbar, after its panels. */
-const INITIAL_SIDES: AppItemSides = { left: [], right: [...TOOLBAR_APP_ITEMS] };
-
 interface AppPanelsState {
   modes: Record<AppPanelId, AppPanelMode>;
-  sides: AppItemSides;
+  /** The buttons in the right toolbar, in order; each one exactly once. */
+  order: AppPanelId[];
   /** The panel the column shows, or null when it is closed. */
   open: AppPanelId | null;
   /** The widths the user gave the panels; the others have their initial width. */
@@ -50,8 +42,8 @@ interface AppPanelsState {
   setMode: (id: AppPanelId, mode: AppPanelMode) => void;
   setOpen: (id: AppPanelId | null) => void;
   setWidth: (id: AppPanelId, width: number) => void;
-  /** Put `id` in `side`'s toolbar, before `before` there, or last. Within its side this reorders it. */
-  placeItem: (id: AppPanelId, side: AppItemSide, before: AppPanelId | null) => void;
+  /** Move `id`'s button before `before`'s, or last. */
+  moveItem: (id: AppPanelId, before: AppPanelId | null) => void;
 }
 
 const INITIAL_MODES: Record<AppPanelId, AppPanelMode> = {
@@ -79,52 +71,32 @@ function savedRecord<T, R extends Partial<Record<AppPanelId, T>>>(
   return result;
 }
 
-/** Persisted sides: each known button once, in its saved place; the ones missing end the right. */
-function savedSides(saved: unknown): AppItemSides {
-  if (typeof saved !== "object" || saved === null) return INITIAL_SIDES;
-  const placed = new Set<AppPanelId>();
-  const side = (name: AppItemSide): AppPanelId[] => {
-    const raw: unknown = (saved as Record<string, unknown>)[name];
-    if (!Array.isArray(raw)) return [];
-    return raw.filter((id): id is AppPanelId => {
-      if (!isAppPanel(id) || placed.has(id)) return false;
-      placed.add(id);
-      return true;
-    });
-  };
-  const sides = { left: side("left"), right: side("right") };
-  sides.right.push(...TOOLBAR_APP_ITEMS.filter((id) => !placed.has(id)));
-  return sides;
+/** A persisted order: each known button once, in its saved place; the missing ones go last. */
+function savedOrder(saved: unknown): AppPanelId[] {
+  const placed = new Set<AppPanelId>(Array.isArray(saved) ? saved.filter(isAppPanel) : []);
+  return [...placed, ...TOOLBAR_APP_ITEMS.filter((id) => !placed.has(id))];
 }
 
-/** `sides` with `id` moved to `side`, before `before` there or last. */
-function placedItem(
-  sides: AppItemSides,
-  id: AppPanelId,
-  side: AppItemSide,
-  before: AppPanelId | null,
-): AppItemSides {
-  const without = (name: AppItemSide) => sides[name].filter((other) => other !== id);
-  const target = without(side);
+/** `order` with `id` moved before `before`, or last. */
+function movedItem(order: AppPanelId[], id: AppPanelId, before: AppPanelId | null): AppPanelId[] {
+  const target = order.filter((other) => other !== id);
   const at = before ? target.indexOf(before) : -1;
   target.splice(at === -1 ? target.length : at, 0, id);
-  return side === "left"
-    ? { left: target, right: without("right") }
-    : { left: without("left"), right: target };
+  return target;
 }
 
 const isMode = (value: unknown): value is AppPanelMode => value === "popover" || value === "panel";
 const isWidth = (value: unknown): value is number => typeof value === "number" && value > 0;
 
-/** What every window shares: each panel's mode, where the buttons sit, and the widths. */
-type SharedAppPanels = Pick<AppPanelsState, "modes" | "sides" | "resized">;
+/** What every window shares: each panel's mode, the buttons' order, and the widths. */
+type SharedAppPanels = Pick<AppPanelsState, "modes" | "order" | "resized">;
 
 /** The shared state from stored or synced data, each part checked and filled in. */
 export function validSharedAppPanels(saved: unknown): SharedAppPanels {
   const raw = typeof saved === "object" && saved !== null ? (saved as Record<string, unknown>) : {};
   return {
     modes: savedRecord(raw.modes, INITIAL_MODES, isMode),
-    sides: savedSides(raw.sides),
+    order: savedOrder(raw.order),
     resized: savedRecord<number, Partial<Record<AppPanelId, number>>>(raw.resized, {}, isWidth),
   };
 }
@@ -142,20 +114,20 @@ export const useAppPanelsStore = create<AppPanelsState>()(
   persist(
     (set) => ({
       modes: INITIAL_MODES,
-      sides: INITIAL_SIDES,
+      order: [...TOOLBAR_APP_ITEMS],
       open: null,
       resized: {},
       setMode: (id, mode) => set((s) => ({ modes: { ...s.modes, [id]: mode } })),
       setOpen: (open) => set({ open }),
       setWidth: (id, width) => set((s) => ({ resized: { ...s.resized, [id]: width } })),
-      placeItem: (id, side, before) =>
-        set((s) => (id === before ? s : { sides: placedItem(s.sides, id, side, before) })),
+      moveItem: (id, before) =>
+        set((s) => (id === before ? s : { order: movedItem(s.order, id, before) })),
     }),
     {
       name: `${STORAGE_PREFIX}-app-panels`,
       storage: createJSONStorage(() => serverAppPanelsStorage),
       // The open panel is the window's own (session storage, below)
-      partialize: ({ modes, sides, resized }) => ({ modes, sides, resized }),
+      partialize: ({ modes, order, resized }) => ({ modes, order, resized }),
       merge: (persisted, current) => {
         const shared = validSharedAppPanels(persisted);
         // Only a panel still in its panel mode reopens in the column.
@@ -182,11 +154,6 @@ export function applySharedAppPanels(saved: unknown): void {
     ...shared,
     ...(open !== null && shared.modes[open] !== "panel" && { open: null }),
   });
-}
-
-/** The side toolbar holding `id`'s button. */
-export function appItemSide(state: Pick<AppPanelsState, "sides">, id: AppPanelId): AppItemSide {
-  return state.sides.left.includes(id) ? "left" : "right";
 }
 
 /** Whether `id` opens in the app panel column rather than as its popover or dialog. */

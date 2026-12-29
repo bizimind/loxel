@@ -10,34 +10,23 @@ import { useAppPanelsStore } from "@/store/app-panels";
 import type { ToolbarAppItemId, ToolbarItemId } from "@/store/panel-config";
 import { isToolbarAppItem } from "@/store/panel-config";
 import { useResourceMonitorStore } from "@/store/resource-monitor";
-import type { SidebarZone } from "@/store/settings-store";
 import { useSettingsStore } from "@/store/settings-store";
 
-import { startPanelDrag, toolbarSlotProps } from "./ToolbarZone";
+import { startToolbarItemDrag, toolbarSlotProps } from "./ToolbarZone";
 import { TOOLS_BAR_BUTTON_IDLE, TOOLS_BAR_BUTTON_SHAPE, ToolsBarIcon } from "./ToolsBarIcon";
 
 const IDLE_BUTTON = cn(TOOLS_BAR_BUTTON_SHAPE, TOOLS_BAR_BUTTON_IDLE);
 
 /**
- * One item of a side toolbar: a tool panel's toggle, or an app-wide button (notifications,
- * settings), which moves among them the same way. `movable`: whether it can be dragged (not on Home,
- * which has no toolbars of its own to arrange).
+ * One item of a side toolbar: a tool panel's toggle in the left one, or an app-wide button
+ * (notifications, settings) in the right one, which reorders among the others the same way.
  */
-export function ToolbarItem({
-  id,
-  zone,
-  movable = true,
-}: {
-  id: ToolbarItemId;
-  zone: SidebarZone;
-  movable?: boolean;
-}) {
+export function ToolbarItem({ id }: { id: ToolbarItemId }) {
   if (!isToolbarAppItem(id)) return <ToolsBarIcon panelId={id} />;
   return (
-    <AppItemSlot id={id} movable={movable}>
+    <AppItemSlot id={id}>
       {id === "notifications" ? (
-        // Opens toward the window's middle from whichever side it is on
-        <NotificationBell className={IDLE_BUTTON} side={zone === "left" ? "right" : "left"} />
+        <NotificationBell className={IDLE_BUTTON} />
       ) : id === "settings" ? (
         <AppItemButton id="settings" Icon={SettingsIcon} label="Settings" />
       ) : (
@@ -47,24 +36,16 @@ export function ToolbarItem({
   );
 }
 
-/** An app-wide button's slot in a toolbar: dragged by it like a panel's toggle. */
-function AppItemSlot({
-  id,
-  movable,
-  children,
-}: {
-  id: ToolbarAppItemId;
-  movable: boolean;
-  children: ReactNode;
-}) {
+/** An app-wide button's slot in the right toolbar: dragged by it like a panel's toggle. */
+function AppItemSlot({ id, children }: { id: ToolbarAppItemId; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
     <div
       ref={ref}
       className="relative"
       {...toolbarSlotProps(id)}
-      draggable={movable}
-      onDragStart={movable ? (e) => startPanelDrag(e, id, ref.current) : undefined}
+      draggable
+      onDragStart={(e) => startToolbarItemDrag(e, id, ref.current)}
     >
       {children}
     </div>

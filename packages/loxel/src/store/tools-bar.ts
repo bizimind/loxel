@@ -1,76 +1,43 @@
 import type { DockviewApi } from "dockview-react";
 
 import type { LayoutKey } from "./active-worktree";
-import { appItemSide, useAppPanelsStore } from "./app-panels";
+import { useAppPanelsStore } from "./app-panels";
 import { usePanelBadgeStore } from "./panel-badges";
-import type { PanelId, ToolbarItemId } from "./panel-config";
-import { ALLOWED_ZONES, isToolbarAppItem } from "./panel-config";
-import type { SidebarZone } from "./settings-store";
-import type { ToolsBarEntry } from "./worktree-tools-bar";
+import type { PanelId, SideToolbar, SidebarZone, ToolbarItemId } from "./panel-config";
+import { getSidebarPanelDef, isToolbarAppItem, itemToolbar } from "./panel-config";
 import { getCurrentWorktreeToolsBar, useWorktreeToolsBar } from "./worktree-tools-bar";
 
 /** Maps zone -> the state key for its active panel. */
-export const ACTIVE_PANEL_KEY = {
-  left: "activeLeftPanel",
-  bottom: "activeBottomPanel",
-  right: "activeRightPanel",
-} as const;
+export const ACTIVE_PANEL_KEY = { left: "activeLeftPanel", bottom: "activeBottomPanel" } as const;
 
 /** Maps zone -> the state key for its entries array. */
-export const ENTRIES_KEY = {
-  left: "leftEntries",
-  bottom: "bottomEntries",
-  right: "rightEntries",
-} as const;
-
-/** Find which zone a panel is in, or null if not present. */
-function findPanelZone(
-  panelId: PanelId,
-  leftEntries: ToolsBarEntry[],
-  bottomEntries: ToolsBarEntry[],
-  rightEntries: ToolsBarEntry[],
-): SidebarZone | null {
-  if (leftEntries.some((e) => e.panelId === panelId)) return "left";
-  if (bottomEntries.some((e) => e.panelId === panelId)) return "bottom";
-  if (rightEntries.some((e) => e.panelId === panelId)) return "right";
-  return null;
-}
-
-/** The zone a sidebar panel's tool bar icon is in, or null if it has none. */
-export function getSidebarPanelZone(panelId: PanelId): SidebarZone | null {
-  const { leftEntries, bottomEntries, rightEntries } = getCurrentWorktreeToolsBar().getState();
-  return findPanelZone(panelId, leftEntries, bottomEntries, rightEntries);
-}
+export const ENTRIES_KEY = { left: "leftEntries", bottom: "bottomEntries" } as const;
 
 /** Whether a tool panel is shown: the open panel of its zone. */
 export function useSidebarPanelShown(panelId: PanelId): boolean {
-  return useWorktreeToolsBar(
-    (s) =>
-      s.activeLeftPanel === panelId ||
-      s.activeBottomPanel === panelId ||
-      s.activeRightPanel === panelId,
-  );
+  const key = ACTIVE_PANEL_KEY[getSidebarPanelDef(panelId).zone];
+  return useWorktreeToolsBar((s) => s[key] === panelId);
 }
 
 /**
- * The zone whose toolbar holds an item, or null if none does: a panel's in the shown worktree, an
- * app-wide button's in every worktree.
+ * A side toolbar's items in order: the left one's panels in the shown worktree, the right one's
+ * app-wide buttons (the same in every worktree).
  */
-export function getToolbarItemZone(id: ToolbarItemId): SidebarZone | null {
-  if (isToolbarAppItem(id)) return appItemSide(useAppPanelsStore.getState(), id);
-  const { leftEntries, bottomEntries, rightEntries } = getCurrentWorktreeToolsBar().getState();
-  return findPanelZone(id, leftEntries, bottomEntries, rightEntries);
-}
-
-/** A side toolbar's items in order: its zone's panels, then the app-wide buttons on that side. */
-export function getToolbarItems(zone: "left" | "right"): ToolbarItemId[] {
-  const panels = getCurrentWorktreeToolsBar().getState()[ENTRIES_KEY[zone]];
-  return [...panels.map((e) => e.panelId), ...useAppPanelsStore.getState().sides[zone]];
+export function getToolbarItems(toolbar: SideToolbar): ToolbarItemId[] {
+  if (toolbar === "right") return [...useAppPanelsStore.getState().order];
+  return getCurrentWorktreeToolsBar()
+    .getState()
+    .leftEntries.map((e) => e.panelId);
 }
 
 /** The visible panel of a sidebar zone, or null when the zone is collapsed. */
 export function getActiveSidebarPanel(zone: SidebarZone): PanelId | null {
   return getCurrentWorktreeToolsBar().getState()[ACTIVE_PANEL_KEY[zone]];
+}
+
+/** Whether a tool panel is the open panel of its zone. */
+export function isSidebarPanelOpen(panelId: PanelId): boolean {
+  return getActiveSidebarPanel(getSidebarPanelDef(panelId).zone) === panelId;
 }
 
 /** Module-level reference to the center (editor/terminal) dockview API. */
@@ -134,13 +101,8 @@ export function subscribeCenterApi(listener: (api: DockviewApi | null) => void):
  */
 export function togglePanel(panelId: PanelId): void {
   const scoped = getCurrentWorktreeToolsBar();
-  const state = scoped.getState();
-  const { leftEntries, bottomEntries, rightEntries } = state;
-  const zone = findPanelZone(panelId, leftEntries, bottomEntries, rightEntries);
-  if (!zone) return;
-
-  const key = ACTIVE_PANEL_KEY[zone];
-  const current = state[key];
+  const key = ACTIVE_PANEL_KEY[getSidebarPanelDef(panelId).zone];
+  const current = scoped.getState()[key];
   const nowActive = current !== panelId;
   scoped.setState({ [key]: nowActive ? panelId : null });
 
@@ -174,58 +136,28 @@ export function showPanelsQueuedForRestore(): void {
 
 /** Open a sidebar panel if it is not already the active panel of its zone. */
 export function showPanel(panelId: PanelId): void {
-  const state = getCurrentWorktreeToolsBar().getState();
-  const zone = findPanelZone(panelId, state.leftEntries, state.bottomEntries, state.rightEntries);
-  if (!zone || state[ACTIVE_PANEL_KEY[zone]] === panelId) return;
-  togglePanel(panelId);
+  if (!isSidebarPanelOpen(panelId)) togglePanel(panelId);
 }
 
 /**
- * Move a toolbar item to a zone (a toolbar icon or a panel header dropped on it), before the item
- * `beforePanel` in it, or at the end. Within its own zone this reorders it. An open panel stays open
- * in its new zone, which then shows it. A zone's panels come before the app-wide buttons, so a panel
- * put before a button goes last among the panels, and a button put before a panel first among the
- * buttons.
+ * Reorder a side toolbar's item (a toolbar icon dropped, or ⌃⌘↑/↓), before the item `before` in
+ * its toolbar, or last: a left zone's panel among the panels of the shown worktree, an app-wide
+ * button among the buttons, for every worktree. Items never leave their toolbar, so `before` in
+ * another one changes nothing; the bottom zone's toggles don't move.
  */
-export function movePanelToZone(
-  panelId: ToolbarItemId,
-  toZone: SidebarZone,
-  beforePanel: ToolbarItemId | null = null,
-): void {
-  if (isToolbarAppItem(panelId)) {
-    if (toZone === "bottom" || panelId === beforePanel) return;
-    const { sides, placeItem } = useAppPanelsStore.getState();
-    const before =
-      beforePanel === null || isToolbarAppItem(beforePanel)
-        ? beforePanel
-        : (sides[toZone].find((id) => id !== panelId) ?? null);
-    placeItem(panelId, toZone, before);
+export function reorderToolbarItem(id: ToolbarItemId, before: ToolbarItemId | null = null): void {
+  if (id === before) return;
+  const toolbar = itemToolbar(id);
+  if (toolbar === "bottom" || (before !== null && itemToolbar(before) !== toolbar)) return;
+  if (isToolbarAppItem(id)) {
+    useAppPanelsStore
+      .getState()
+      .moveItem(id, before !== null && isToolbarAppItem(before) ? before : null);
     return;
   }
   const scoped = getCurrentWorktreeToolsBar();
-  const state = scoped.getState();
-  const fromZone = findPanelZone(
-    panelId,
-    state.leftEntries,
-    state.bottomEntries,
-    state.rightEntries,
-  );
-  if (!fromZone || panelId === beforePanel) return;
-  if (!ALLOWED_ZONES[panelId].includes(toZone)) return;
-
-  const fromKey = ENTRIES_KEY[fromZone];
-  const toKey = ENTRIES_KEY[toZone];
-  const without = (key: (typeof ENTRIES_KEY)[SidebarZone]) =>
-    state[key].filter((e) => e.panelId !== panelId);
-  const target = fromZone === toZone ? without(toKey) : [...state[toKey]];
-  const at = beforePanel ? target.findIndex((e) => e.panelId === beforePanel) : -1;
-  target.splice(at === -1 ? target.length : at, 0, { panelId });
-
-  const wasActive = state[ACTIVE_PANEL_KEY[fromZone]] === panelId;
-  scoped.setState({
-    ...(fromZone !== toZone && { [fromKey]: without(fromKey) }),
-    [toKey]: target,
-    ...(fromZone !== toZone &&
-      wasActive && { [ACTIVE_PANEL_KEY[fromZone]]: null, [ACTIVE_PANEL_KEY[toZone]]: panelId }),
-  });
+  const entries = scoped.getState().leftEntries.filter((e) => e.panelId !== id);
+  const at = before ? entries.findIndex((e) => e.panelId === before) : -1;
+  entries.splice(at === -1 ? entries.length : at, 0, { panelId: id });
+  scoped.setState({ leftEntries: entries });
 }

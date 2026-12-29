@@ -29,11 +29,11 @@ Loxel's interface is divided into five areas:
 
 - **Left sidebar** — the Project Files, Changes and Comments panels (`Cmd+Shift+E`, `Cmd+Shift+C`, `Ctrl+Shift+R`). The worktree sidebar with your projects and worktrees sits to its left (`Ctrl+Alt+B`).
 - **Center** — editors, diff views, terminals, and browsers. This is your main workspace.
-- **Right sidebar** — empty at first; drag Project Files or Changes here to move them to the right. The bar at the window's right edge holds what is the app's rather than a worktree's: the Resource Monitor, notifications and settings.
+- **Right edge** — the bar holding what is the app's rather than a worktree's: the Resource Monitor, notifications and settings, which can also stay open as a panel beside it.
 - **Bottom** — the Git panel with the commit graph (`Ctrl+Shift+G`) and the Logs panel.
 - **Status bar** — active branch, upstream tracking (`↑ X ↓ Y`), working tree counts, and the Git and Logs buttons.
 
-Editor panels are fully rearrangeable by drag and drop, and the side panels can move between the left and right. Use `Cmd+1`–`9` to focus a specific panel, `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through open panels. See [Panel Layout](/docs/panel-layout) for rearranging panels and keyboard navigation.
+Editor panels are fully rearrangeable by drag and drop, and the side panels' buttons reorder by dragging. Use `Cmd+1`–`9` to focus a specific panel, `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through open panels. See [Panel Layout](/docs/panel-layout) for rearranging panels and keyboard navigation.
 
 ---
 

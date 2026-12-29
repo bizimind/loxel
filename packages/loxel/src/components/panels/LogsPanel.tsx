@@ -22,7 +22,6 @@ import { stringify as yamlStringify } from "yaml";
 
 import type { LogEntry, LogLevel } from "@/api/log-entry-model";
 import { LOG_CATEGORIES } from "@/api/log-entry-model";
-import { DraggablePanelHeader } from "@/components/panels/DraggablePanelHeader";
 import { downloadTextFile } from "@/lib/download-file";
 import { highlightCode } from "@/lib/highlighter";
 import { lazyLspClients } from "@/lib/lsp-clients";
@@ -397,9 +396,9 @@ export function LogsPanel() {
   if (!initialized) {
     return (
       <div className="flex h-full flex-col">
-        <DraggablePanelHeader panelId="logs" className="px-3 py-2">
+        <div className="shrink-0 px-3 py-2">
           <span className="text-[13px] font-semibold">Logs</span>
-        </DraggablePanelHeader>
+        </div>
         <div className="text-muted-foreground flex flex-1 items-center justify-center text-sm">
           Loading...
         </div>
@@ -409,10 +408,7 @@ export function LogsPanel() {
 
   return (
     <div className="flex h-full flex-col">
-      <DraggablePanelHeader
-        panelId="logs"
-        className="bg-card flex items-center gap-2 px-3 py-2 dark:bg-transparent"
-      >
+      <div className="bg-card flex shrink-0 items-center gap-2 px-3 py-2 dark:bg-transparent">
         <span className="text-[13px] font-semibold">Logs</span>
         <span className="text-muted-foreground text-xs">{filteredEntries.length}</span>
 
@@ -475,7 +471,7 @@ export function LogsPanel() {
         >
           <EraserIcon className="size-3.5" />
         </button>
-      </DraggablePanelHeader>
+      </div>
 
       <div className="flex min-h-0 flex-1">
         {sidebarOpen && <FilterSidebar />}

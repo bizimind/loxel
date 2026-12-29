@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, jest, mock, test } from "bun:test";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
 
 import { localRef, localServerId } from "@/api/local-server";
 import type { WorktreeRef } from "@/api/worktree-ref";
@@ -25,10 +24,6 @@ mock.module("@/api/client", () => ({
 
 mock.module("@/components/panels/BranchCommitDropdown", () => ({
   BranchCommitDropdown: () => null,
-}));
-
-mock.module("@/components/panels/DraggablePanelHeader", () => ({
-  DraggablePanelHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
 mock.module("@/lib/open-file", () => ({
