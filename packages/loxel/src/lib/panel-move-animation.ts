@@ -212,7 +212,8 @@ export function movePanelAnimated(api: DockviewApi, panel: IDockviewPanel, move:
     );
   }
   for (const [host, from, to, id] of hostMoves) {
-    if (sameBox(from, to)) continue;
+    // A host the move hid has no slot to anchor it: the animation holds its box even when still
+    if (sameBox(from, to) && !lingering.includes(host)) continue;
     // The moved panel's content slides above the others
     const lift = id === panel.id ? { zIndex: 1 } : {};
     animations.push(
