@@ -11,6 +11,7 @@ import { localServerId } from "@/api/local-server";
 import type { LogLevel } from "@/api/log-entry-model";
 import { reconcile } from "@/lib/reconcile";
 
+import { applySharedAppPanels, useAppPanelsStore } from "./app-panels";
 import { parseBookmarks, useBrowserBookmarksStore } from "./browser-bookmarks";
 import { TEMPLATES } from "./keybindings/keybinding-schema";
 import {
@@ -134,6 +135,15 @@ const syncTargets: Record<string, SyncTarget> = {
       const others = otherServerProjectIds(s.expandedProjectIds, s.projects);
       useProjectStore.setState({ ...partial, expandedProjectIds: [...ids, ...others] });
     },
+  },
+
+  // Modes, button placement and widths; which panel a window's column shows stays its own.
+  "app-panels": {
+    getState: () => {
+      const { modes, sides, resized } = useAppPanelsStore.getState();
+      return { modes, sides, resized };
+    },
+    setState: applySharedAppPanels,
   },
 
   "browser-bookmarks": {

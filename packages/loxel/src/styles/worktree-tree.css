@@ -21,31 +21,32 @@
 }
 
 /* ── Keyboard focus ──
-   While an entry of the sidebar (a project, a worktree, Home) holds focus, the others step back a
-   little and it grows a little, so the cursor is easy to follow: from its left edge in the expanded
+   While an entry of the sidebar (a project, a worktree, Home) holds keyboard focus (not after a
+   click), the others step back a little and it grows a little, so the cursor is easy to follow: from its left edge in the expanded
    list, about its icon on the rail. Entries other than worktree rows carry their own color
    transitions, so this adds to them. */
 [data-focus-area="worktrees"] {
   --wt-focus-ease: 150ms ease-out;
 }
-[data-focus-area="worktrees"]:has([data-sidebar-entry]:focus) [data-sidebar-entry]:not(:focus) {
+[data-focus-area="worktrees"]:has([data-sidebar-entry]:focus-visible)
+  [data-sidebar-entry]:not(:focus-visible) {
   opacity: 0.55;
 }
-[data-focus-area="worktrees"] [data-sidebar-entry]:focus {
+[data-focus-area="worktrees"] [data-sidebar-entry]:focus-visible {
   scale: 1.08;
   transform-origin: center;
 }
-[data-focus-area="worktrees"][data-expanded] [data-sidebar-entry]:focus {
+[data-focus-area="worktrees"][data-expanded] [data-sidebar-entry]:focus-visible {
   --wt-focus-scale: 1.03;
   scale: var(--wt-focus-scale);
   transform-origin: left center;
 }
 /* Narrowed by as much as it grows, so its highlight still ends where the others' do. A worktree row
    spans the list; the other entries are inset by 0.25rem on each side. */
-[data-focus-area="worktrees"][data-expanded] .wt-row:focus {
+[data-focus-area="worktrees"][data-expanded] .wt-row:focus-visible {
   width: calc(100% / var(--wt-focus-scale));
 }
-[data-focus-area="worktrees"][data-expanded] [data-sidebar-entry]:not(.wt-row):focus {
+[data-focus-area="worktrees"][data-expanded] [data-sidebar-entry]:not(.wt-row):focus-visible {
   width: calc((100% - 0.5rem) / var(--wt-focus-scale));
 }
 [data-focus-area="worktrees"] [data-sidebar-entry]:not(.wt-row) {

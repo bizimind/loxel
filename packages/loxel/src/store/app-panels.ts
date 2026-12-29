@@ -4,7 +4,9 @@
  * dialog (each one's panel mode). They are the app's, not a worktree's: the column stays open, with
  * the same panel, across worktree switches and on Home, and its width is kept per panel. Where
  * their buttons sit (which side toolbar, in what order) is the app's too, the same in every
- * worktree. The column shows one of them at a time. See docs/PANELS_AND_LAYOUT.md#app-panels.
+ * worktree. The column shows one of them at a time. Modes, placement and widths are shared by every
+ * window (synced through store-sync.ts); which panel the column shows is the window's own, kept for
+ * a reload in its session storage. See docs/PANELS_AND_LAYOUT.md#app-panels.
  */
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -114,6 +116,28 @@ function placedItem(
 const isMode = (value: unknown): value is AppPanelMode => value === "popover" || value === "panel";
 const isWidth = (value: unknown): value is number => typeof value === "number" && value > 0;
 
+/** What every window shares: each panel's mode, where the buttons sit, and the widths. */
+type SharedAppPanels = Pick<AppPanelsState, "modes" | "sides" | "resized">;
+
+/** The shared state from stored or synced data, each part checked and filled in. */
+export function validSharedAppPanels(saved: unknown): SharedAppPanels {
+  const raw = typeof saved === "object" && saved !== null ? (saved as Record<string, unknown>) : {};
+  return {
+    modes: savedRecord(raw.modes, INITIAL_MODES, isMode),
+    sides: savedSides(raw.sides),
+    resized: savedRecord<number, Partial<Record<AppPanelId, number>>>(raw.resized, {}, isWidth),
+  };
+}
+
+/** Where the window keeps the panel its column shows, so a reload of the window shows it again. */
+const OPEN_SESSION_KEY = `${STORAGE_PREFIX}-appPanelOpen`;
+
+/** The panel the window's column showed before a reload, if it still opens as a panel. */
+function sessionOpen(modes: Record<AppPanelId, AppPanelMode>): AppPanelId | null {
+  const saved = sessionStorage.getItem(OPEN_SESSION_KEY);
+  return isAppPanel(saved) && modes[saved] === "panel" ? saved : null;
+}
+
 export const useAppPanelsStore = create<AppPanelsState>()(
   persist(
     (set) => ({
@@ -130,27 +154,35 @@ export const useAppPanelsStore = create<AppPanelsState>()(
     {
       name: `${STORAGE_PREFIX}-app-panels`,
       storage: createJSONStorage(() => serverAppPanelsStorage),
-      partialize: ({ modes, sides, open, resized }) => ({ modes, sides, open, resized }),
+      // The open panel is the window's own (session storage, below)
+      partialize: ({ modes, sides, resized }) => ({ modes, sides, resized }),
       merge: (persisted, current) => {
-        const saved = (persisted ?? {}) as Partial<Record<keyof AppPanelsState, unknown>>;
-        const modes = savedRecord(saved.modes, INITIAL_MODES, isMode);
+        const shared = validSharedAppPanels(persisted);
         // Only a panel still in its panel mode reopens in the column.
-        const open = isAppPanel(saved.open) && modes[saved.open] === "panel" ? saved.open : null;
-        return {
-          ...current,
-          modes,
-          sides: savedSides(saved.sides),
-          open,
-          resized: savedRecord<number, Partial<Record<AppPanelId, number>>>(
-            saved.resized,
-            {},
-            isWidth,
-          ),
-        };
+        return { ...current, ...shared, open: sessionOpen(shared.modes) };
       },
     },
   ),
 );
+
+useAppPanelsStore.subscribe((state, prev) => {
+  if (state.open === prev.open) return;
+  if (state.open === null) sessionStorage.removeItem(OPEN_SESSION_KEY);
+  else sessionStorage.setItem(OPEN_SESSION_KEY, state.open);
+});
+
+/**
+ * Take another window's change to the shared state. A panel this window's column shows closes if
+ * it no longer opens as a panel.
+ */
+export function applySharedAppPanels(saved: unknown): void {
+  const shared = validSharedAppPanels(saved);
+  const { open } = useAppPanelsStore.getState();
+  useAppPanelsStore.setState({
+    ...shared,
+    ...(open !== null && shared.modes[open] !== "panel" && { open: null }),
+  });
+}
 
 /** The side toolbar holding `id`'s button. */
 export function appItemSide(state: Pick<AppPanelsState, "sides">, id: AppPanelId): AppItemSide {
