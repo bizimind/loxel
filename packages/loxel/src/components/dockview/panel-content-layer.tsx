@@ -1,17 +1,26 @@
 /**
- * Center panels' content, rendered apart from dockview. Each panel renders only an empty slot in its
- * group, and its content goes into a host laid over the slot with `anchor()`, clipped to the card's
- * shape (`.panel-content-host` in dockview-theme.css). When dockview moves a panel, the slot moves
- * and the host follows; a move animates the hosts from where they were (panel-move-animation.ts).
+ * Center panels' content, rendered apart from dockview: each panel's content is in a host laid over
+ * the card of the group showing it, with `anchor()`, and clipped to the card's shape
+ * (`.panel-content-host` in dockview-theme.css). Dockview lays out only the cards; a host follows
+ * its card as it moves and resizes, and its panel from card to card. A move animates the hosts from
+ * where they were (panel-move-animation.ts).
  *
  * Two owners place hosts this way:
  * - `LayeredPanelContent`: a panel's own content, through a portal (so it keeps its React context)
- *   into the layer over the editor area, anchored to the panel's slot. It lives as long as its panel.
+ *   into the layer over the editor area. It lives as long as its panel.
  * - The browser page pool (BrowserPagePool.tsx): pages outlive their layout, so their hosts stay in
- *   the pool and are anchored to their group's card.
+ *   the pool.
  */
 import type { DockviewPanelApi } from "dockview-react";
-import { type ReactNode, createContext, use, useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { isActivatedPanel } from "@/hooks/usePanelFocusHandler";
@@ -20,23 +29,20 @@ import { focusAreaProps, PANEL_OWNER_ATTR } from "@/lib/focus-targets";
 /** On a layered host whose panel dockview doesn't show (a move can keep it shown meanwhile). */
 export const HOST_HIDDEN_ATTR = "data-hidden";
 
-function anchorIdent(id: string): string {
-  return id.replaceAll(/[^\w-]/g, "_");
-}
-
-/** The anchor name of a panel's slot. */
-function slotAnchor(panelId: string): string {
-  return `--panel-slot-${anchorIdent(panelId)}`;
-}
-
-/** The anchor name of a group's card. */
-export function cardAnchor(groupId: string): string {
-  return `--group-card-${anchorIdent(groupId)}`;
-}
-
 /** A group's card: the box its shown panel's content fills. */
 export function cardOf(group: HTMLElement): HTMLElement | null {
   return group.querySelector<HTMLElement>(":scope > .dv-content-container");
+}
+
+/** Name `group`'s card as an anchor, for the hosts of its panels, and return the name. */
+export function anchorCard(group: DockviewPanelApi["group"]): string | null {
+  const card = cardOf(group.element);
+  if (!card) return null;
+  const name = `--group-card-${group.id.replaceAll(/[^\w-]/g, "_")}`;
+  if (card.style.getPropertyValue("anchor-name") !== name) {
+    card.style.setProperty("anchor-name", name);
+  }
+  return name;
 }
 
 /** Props of a host of a panel's content: its shape, and that focus in it is the panel's. */
@@ -78,7 +84,19 @@ function usePanelVisible(api: DockviewPanelApi): boolean {
   return visible;
 }
 
-/** A center panel's content, rendered in the layer over the panel's slot. */
+/** The anchor of the card of the group showing the panel, following it from group to group. */
+function useCardAnchor(api: DockviewPanelApi): string | null {
+  const [anchor, setAnchor] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    const update = () => setAnchor(anchorCard(api.group));
+    update();
+    const subscription = api.onDidGroupChange(update);
+    return () => subscription.dispose();
+  }, [api]);
+  return anchor;
+}
+
+/** A center panel's content, rendered in the layer over its group's card. */
 export function LayeredPanelContent({
   api,
   children,
@@ -88,25 +106,20 @@ export function LayeredPanelContent({
 }) {
   const layer = use(LayerContext);
   const visible = usePanelVisible(api);
-  const anchor = slotAnchor(api.id);
+  const anchor = useCardAnchor(api);
   const activate = useCallback(() => activatePanel(api), [api]);
 
-  return (
-    <>
-      <div className="h-full w-full" style={{ anchorName: anchor } as React.CSSProperties} />
-      {layer &&
-        createPortal(
-          <div
-            {...contentHostProps(api.id)}
-            style={{ positionAnchor: anchor } as React.CSSProperties}
-            // Not `hidden`, so a move can keep it shown until it lands (dockview-theme.css)
-            {...{ [HOST_HIDDEN_ATTR]: visible ? undefined : "" }}
-            onFocusCapture={activate}
-          >
-            {children}
-          </div>,
-          layer,
-        )}
-    </>
+  if (!layer) return null;
+  return createPortal(
+    <div
+      {...contentHostProps(api.id)}
+      style={{ positionAnchor: anchor ?? undefined } as React.CSSProperties}
+      // Not `hidden`, so a move can keep it shown until it lands (dockview-theme.css)
+      {...{ [HOST_HIDDEN_ATTR]: visible ? undefined : "" }}
+      onFocusCapture={activate}
+    >
+      {children}
+    </div>,
+    layer,
   );
 }

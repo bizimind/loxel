@@ -216,7 +216,7 @@ function rememberBatch(placement: PanelPlacement | undefined, group: DockviewGro
 function addPlacedPanel(
   dv: DockviewApi,
   placement: PanelPlacement | undefined,
-  options: PanelOptions & Pick<AddPanelOptions, "renderer">,
+  options: PanelOptions,
   focus = true,
 ): IDockviewPanel {
   const joined = batchGroup(dv, placement);
@@ -453,7 +453,7 @@ function browserPanelOptions(
   url: string,
   incognito: boolean,
   id = newBrowserPanelId(),
-): PanelOptions & Pick<AddPanelOptions, "renderer"> {
+): PanelOptions {
   if (incognito) openIncognitoTab(id, layoutKey, url);
   const params: BrowserPanelParams = incognito ? { url: "", incognito: true } : { url };
   return {
@@ -462,8 +462,6 @@ function browserPanelOptions(
     tabComponent: "browserTab",
     title: incognito ? INCOGNITO_TAB_TITLE : nextPanelTitle(dv, "Browser"),
     params,
-    // Keep the <webview> attached while hidden or moved: re-attaching it reloads the page.
-    renderer: "always",
   };
 }
 

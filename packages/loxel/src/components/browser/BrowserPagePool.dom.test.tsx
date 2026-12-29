@@ -39,7 +39,7 @@ function fakePanelApi(activated: boolean) {
   });
   const api = {
     id: "browser-test",
-    renderer: "always",
+    renderer: "onlyWhenVisible",
     isActive: activated,
     isGroupActive: activated,
     setActive,

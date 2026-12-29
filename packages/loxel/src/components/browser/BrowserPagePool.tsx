@@ -10,8 +10,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   activatePanel,
-  cardAnchor,
-  cardOf,
+  anchorCard,
   contentHostProps,
 } from "@/components/dockview/panel-content-layer";
 import { PanelErrorBoundary } from "@/components/dockview/panel-error-boundary";
@@ -149,10 +148,10 @@ export function BrowserPageSlot({
   // The layout the panel is in, the one shown when it mounts.
   const [layoutKey] = useState(activeLayoutKey);
 
-  // Layouts saved before browser panels used the "always" renderer restore with the default
-  // renderer; upgrade them so a background tab's slot keeps its group's size, and its page with it.
+  // Layouts saved while browser panels were rendered "always" (their pages now keep their group's
+  // size from its card) restore that way: render them as every panel is.
   useEffect(() => {
-    if (panelApi.renderer !== "always") panelApi.setRenderer("always");
+    if (panelApi.renderer === "always") panelApi.setRenderer("onlyWhenVisible");
   }, [panelApi]);
 
   // Only the first URL: the page navigates on its own after that.
@@ -255,18 +254,13 @@ function stackingLevel(slot: HTMLElement): string {
 }
 
 /**
- * Anchor `host` to the card of the group showing its panel (the slot fills it), as hosts are laid
- * (dockview-theme.css): the page then follows the card itself, frame by frame, as the editor area's
- * layout animates, where its slot, in dockview's overlay for "always" rendered panels, is placed a
- * frame late. Returns whether it is anchored; a panel in no group yet isn't.
+ * Anchor `host` to the card of the group showing its panel (the slot fills it), as every center
+ * panel's host is (panel-content-layer.tsx). In a background tab the page keeps its group's size
+ * from the card. Returns whether it is anchored; a panel in no group yet isn't.
  */
 function anchorToCard(slot: PageSlot, host: HTMLElement): boolean {
-  const group = slot.api.group;
-  const card = group && cardOf(group.element);
-  if (!group || !card) return false;
-  const name = cardAnchor(group.id);
-  if (card.style.getPropertyValue("anchor-name") !== name)
-    card.style.setProperty("anchor-name", name);
+  const name = slot.api.group && anchorCard(slot.api.group);
+  if (!name) return false;
   if (host.style.getPropertyValue("position-anchor") !== name) {
     host.style.setProperty("position-anchor", name);
     for (const property of ["left", "top", "width", "height"] as const) host.style[property] = "";
