@@ -1,6 +1,7 @@
 /**
  * The editor area's layout changes, animated: a panel moved (with the keyboard, by dragging its tab
- * or its group, or by `loxel`) and a panel added (a new split). Every panel's content is laid over
+ * or its group, or by `loxel`), a panel added (a new split), a group closed with its last tab, and a
+ * group maximized or restored. Every panel's content is laid over
  * its group's card from a layer apart from dockview (panel-content-layer.tsx; browser pages from
  * the page pool), so dockview changing the layout moves only the cards. Around each change
  * (dockview's `onWillMutateLayout` / `onDidMutateLayout`) every group's card and every shown
@@ -8,7 +9,8 @@
  * size, so it lays out live at each size. A group the change creates opens out of the one the panel
  * left (for a new panel, the active one), and content newly shown in a group starts where that
  * group was. Content the change hides (a group's old active tab) stays under the moved panel until
- * it lands. A moved tab flies, with its underline, from where it was (or where it was dropped) to
+ * it lands. Groups a maximize hides, or a restore shows, go or come in place while the maximized one
+ * shrinks or grows over them. A moved tab flies, with its underline, from where it was (or where it was dropped) to
  * its new tab row as a copy in the top layer, over everything, while the real one waits hidden in
  * its place. Once the animations end the anchors hold each host.
  */
@@ -154,15 +156,25 @@ function measure(api: DockviewApi): Before {
   };
 }
 
-/** The layout changes animated: a panel moved, or added. */
-const ANIMATED_CHANGES: ReadonlySet<string> = new Set(["move", "add"]);
+/** The layout changes animated (dockview's mutation kinds). */
+type AnimatedChange = "move" | "add" | "remove" | "maximize";
+const ANIMATED_CHANGES: ReadonlySet<string> = new Set<AnimatedChange>([
+  "move",
+  "add",
+  "remove",
+  "maximize",
+]);
+
+function isAnimated(kind: string): kind is AnimatedChange {
+  return ANIMATED_CHANGES.has(kind);
+}
 
 /**
  * Animate `api`'s layout changes, unless the user asked for reduced motion. Returns a stop
  * function.
  */
 export function animateLayoutChanges(api: DockviewApi): () => void {
-  let before: Before | null = null;
+  let before: (Before & { kind: AnimatedChange }) | null = null;
   // Where a dragged tab was dropped, for the drop's change
   let dropPoint: { x: number; y: number } | null = null;
   const subscriptions = [
@@ -172,9 +184,9 @@ export function animateLayoutChanges(api: DockviewApi): () => void {
     }),
     api.onWillMutateLayout(({ kind }) => {
       before = null;
-      if (!ANIMATED_CHANGES.has(kind)) return;
+      if (!isAnimated(kind)) return;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      before = measure(api);
+      before = { ...measure(api), kind };
       running?.end();
     }),
     api.onDidMutateLayout(() => {
@@ -193,7 +205,17 @@ export function animateLayoutChanges(api: DockviewApi): () => void {
   };
 }
 
-function animate(api: DockviewApi, from: Before, dropPoint: { x: number; y: number } | null): void {
+/** Whether a box is laid out: a group a maximize hides has none. */
+function hasSize(rect: DOMRect): boolean {
+  return rect.width > 0 && rect.height > 0;
+}
+
+function animate(
+  api: DockviewApi,
+  from: Before & { kind: AnimatedChange },
+  dropPoint: { x: number; y: number } | null,
+): void {
+  const maximizing = from.kind === "maximize";
   // The panel the change is about: the one moved to another group (dragging a whole group onto
   // another moves several: none of them flies), or else the one added
   const moved = api.panels.filter((p) => {
@@ -210,7 +232,9 @@ function animate(api: DockviewApi, from: Before, dropPoint: { x: number; y: numb
   const groupMoves: [HTMLElement, DOMRect, DOMRect][] = [];
   for (const { element } of api.groups) {
     const was = from.groups.get(element) ?? source;
-    if (was) groupMoves.push([element, was, element.getBoundingClientRect()]);
+    const to = element.getBoundingClientRect();
+    // One a maximize hides, or a restore shows, goes or comes in place
+    if (was && hasSize(was) && hasSize(to)) groupMoves.push([element, was, to]);
   }
   const hostMoves: [HTMLElement, DOMRect, DOMRect, string][] = [];
   const lingering: HTMLElement[] = [];
@@ -224,15 +248,26 @@ function animate(api: DockviewApi, from: Before, dropPoint: { x: number; y: numb
       // Newly shown: from where its group was, at the insets it has there
       const groupFrom = group && (from.groups.get(group) ?? source);
       const was =
-        before ?? (group && groupFrom && insetIn(group.getBoundingClientRect(), to, groupFrom));
+        before ??
+        (group && groupFrom && hasSize(groupFrom)
+          ? insetIn(group.getBoundingClientRect(), to, groupFrom)
+          : undefined);
       if (was) hostMoves.push([host, was, to, id]);
       continue;
     }
     // Hidden by the change (its tab is no longer its group's active one): it stays, following its
-    // group. (Pages are hidden by the page pool, which keeps them laid out; they don't stay.)
+    // group
     const oldGroup = from.groupOf.get(id);
     const oldGroupBox = oldGroup && from.groups.get(oldGroup);
-    if (!before || !oldGroup?.isConnected || !oldGroupBox || !host.hasAttribute(HOST_HIDDEN_ATTR)) {
+    // (Pages are hidden by the page pool, which keeps them laid out; they don't stay. Nor do the
+    // groups a maximize hides.)
+    if (
+      maximizing ||
+      !before ||
+      !oldGroup?.isConnected ||
+      !oldGroupBox ||
+      !host.hasAttribute(HOST_HIDDEN_ATTR)
+    ) {
       continue;
     }
     lingering.push(host);
@@ -286,8 +321,8 @@ function animate(api: DockviewApi, from: Before, dropPoint: { x: number; y: numb
   for (const [host, was, to, id] of hostMoves) {
     // A host the change hid has no card to anchor it: the animation holds its box even when still
     if (sameBox(was, to) && !lingering.includes(host)) continue;
-    // The moved panel's content slides above the others
-    const lift = id === panel?.id ? { zIndex: 1 } : {};
+    // The moved panel's content slides above the others, as does a maximized group's
+    const lift = id === panel?.id || maximizing ? { zIndex: 1 } : {};
     animations.push(
       host.animate(
         [
