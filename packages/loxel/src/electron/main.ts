@@ -14,6 +14,7 @@ import {
   type Session,
   session,
   shell,
+  systemPreferences,
   type WebFrameMain,
   webContents,
 } from "electron";
@@ -1085,6 +1086,12 @@ const DEBUGGING_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe"];
 if (app.isPackaged && DEBUGGING_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
   console.error("Loxel does not start with remote debugging. Use `loxel --browser-use` instead.");
   process.exit(1);
+}
+// In a focused text field macOS maps ⌃⌘←/→/↓ to writing direction commands, which beep whatever the
+// page does with the key (the panel moves) unless writing direction shortcuts are turned on, as
+// adding a right-to-left input source does (electron/electron#2617). Set before any key is typed.
+if (process.platform === "darwin") {
+  systemPreferences.registerDefaults({ NSAllowsBaseWritingDirectionKeyBindings: true });
 }
 // A hidden demo is a background app: no Dock icon, no menu bar, never activated.
 if (IS_DEMO_HIDDEN) app.setActivationPolicy("accessory");
