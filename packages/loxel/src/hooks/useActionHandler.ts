@@ -253,7 +253,7 @@ export function useActionHandler(): (actionId: ActionId) => void {
         const position = posMap[direction];
 
         // The panels' content glides to where the move puts it
-        movePanelAnimated(active, () => {
+        movePanelAnimated(api, active, () => {
           // Moving changes the grid, which restores the layout anyway; do it first so the hidden
           // groups are there to move to.
           if (api.hasMaximizedGroup()) api.exitMaximizedGroup();

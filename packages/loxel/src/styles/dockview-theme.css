@@ -860,3 +860,71 @@
 :root[data-dragging] .panel-content-host {
   pointer-events: none;
 }
+
+/* A center panel's move (panel-move-animation.ts). Each group animates from its old box to its new
+   one, so the split containers let it show outside its place; the group the panel lands in is above
+   the others. */
+:root[data-panel-moving] .card-dockview .dv-split-view-container,
+:root[data-panel-moving] .card-dockview .dv-view {
+  overflow: visible;
+}
+
+:root[data-panel-moving] .dv-groupview[data-panel-arriving] {
+  z-index: 1;
+}
+
+/* Content the move hid stays, under the moved panel's, until it lands */
+.panel-content-host[data-hidden]:not([data-lingering]) {
+  display: none;
+}
+
+/* The moved tab waits hidden in its place while a copy of it flies there, and its row's underline,
+   which the copy carries, waits there too. */
+.dv-tab[data-tab-landing] {
+  visibility: hidden;
+}
+
+.dv-groupview:has(.dv-tab[data-tab-landing])
+  > .dv-tabs-and-actions-container
+  .active-tab-indicator {
+  visibility: hidden;
+  transition: none;
+}
+
+/* The flying copy: in the top layer over everything, inside copies of the tab's ancestors that add
+   no boxes, so the tab's own rules style it. */
+.moving-tab-layer {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
+  pointer-events: none;
+  anchor-scope: all;
+}
+
+.moving-tab-layer .moving-tab-frame {
+  display: contents !important;
+}
+
+.moving-tab-layer .moving-tab-frame::before,
+.moving-tab-layer .moving-tab-frame::after {
+  display: none !important;
+}
+
+.moving-tab-layer .moving-tab {
+  position: absolute !important;
+  margin: 0;
+}
+
+/* The copy's underline sticks to it; the strip it is kept inside adds no box here */
+.moving-tab-layer .active-tab-indicator {
+  left: max(anchor(--active-tab left), calc(anchor(--active-tab-box left) + 4px));
+  right: max(anchor(--active-tab right), calc(anchor(--active-tab-box right) + 4px));
+  transition: none !important;
+}

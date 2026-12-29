@@ -61,7 +61,8 @@ export function LayeredPanelContent({
           <div
             className="panel-content-host"
             style={{ positionAnchor: anchor } as React.CSSProperties}
-            hidden={!visible}
+            // Not `hidden`, so a move can keep it shown until it lands (dockview-theme.css)
+            data-hidden={visible ? undefined : ""}
             onFocusCapture={activate}
             {...focusAreaProps("center")}
             {...{ [PANEL_OWNER_ATTR]: api.id }}
