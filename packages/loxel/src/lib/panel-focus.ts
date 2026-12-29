@@ -22,7 +22,7 @@ const handlers = new Map<string, PanelFocusHandler>();
 
 interface FocusRequest {
   panelId: string;
-  /** The panel's content element, where focus waits while its widget can't take it yet. */
+  /** The panel's content element in dockview, where focus waits when the panel has no host. */
   content: HTMLElement | null;
   /** From keyboard navigation: focus shows as such (see `focusVisibly`). */
   visible: boolean;
@@ -71,7 +71,8 @@ export function requestPanelFocus(
   pending = request;
   if (attempt(request)) return;
   // Waiting on the content element itself, which doesn't count as the widget having focus.
-  if (content && !holdsFocus(content)) waitIn(content);
+  const waitingIn = contentOf(request);
+  if (waitingIn && !holdsFocus(waitingIn)) waitIn(waitingIn);
   // A tab switched to can be unhidden a frame later (dockview's "always"-rendered panels), and its
   // hidden elements can't take focus until then.
   retryNextFrame(request);
@@ -82,16 +83,28 @@ export function notifyPanelReady(panelId: string): void {
   if (pending?.panelId === panelId) attempt(pending);
 }
 
+/** The host a panel's content is laid in over the layout (panel-content-layer.tsx), if any. */
+function hostOf(panelId: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[${PANEL_OWNER_ATTR}="${CSS.escape(panelId)}"]`);
+}
+
+/**
+ * Where the panel's content is: its host, or its content element in dockview. Looked up each time,
+ * as a new panel's host mounts after it is asked to take focus.
+ */
+function contentOf({ panelId, content }: FocusRequest): HTMLElement | null {
+  return hostOf(panelId) ?? content;
+}
+
 /**
  * Whether focus is on something of the panel's: inside its content (not just waiting on the content
- * element itself), or inside what it shows elsewhere (a browser page, laid over the layout).
+ * element or the host itself), or inside what it shows elsewhere (its host, laid over the layout).
  */
-function panelHoldsFocus({ panelId, content }: FocusRequest): boolean {
+function panelHoldsFocus(request: FocusRequest): boolean {
   const active = document.activeElement;
-  if (!active || active === content) return false;
-  return (
-    holdsFocus(content) || active.closest(`[${PANEL_OWNER_ATTR}="${CSS.escape(panelId)}"]`) !== null
-  );
+  const host = hostOf(request.panelId);
+  if (!active || active === request.content || active === host) return false;
+  return holdsFocus(request.content) || holdsFocus(host);
 }
 
 /** Whether `node` is the panel's: inside its content or what it shows elsewhere. */
@@ -116,12 +129,10 @@ function attempt(request: FocusRequest): boolean {
   }
   if (!panelHoldsFocus(request)) {
     const handler = handlers.get(request.panelId);
+    const content = contentOf(request);
     if (handler) handler();
-    else if (request.visible && request.content) {
-      focusWithin(request.content, {
-        preferred: PANEL_AUTOFOCUS_ATTR,
-        skip: `[${PANEL_HEADER_ATTR}]`,
-      });
+    else if (request.visible && content) {
+      focusWithin(content, { preferred: PANEL_AUTOFOCUS_ATTR, skip: `[${PANEL_HEADER_ATTR}]` });
     }
   }
   if (!panelHoldsFocus(request)) return false;

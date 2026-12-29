@@ -178,6 +178,45 @@ describe("requestPanelFocus", () => {
     expect(document.activeElement).toBe(widget);
   });
 
+  test("a panel whose content is in a host outside dockview gets the host's first tabbable element", () => {
+    const { elsewhere } = setup();
+    // The panel's element in dockview is empty; its content is in its host
+    const slot = document.createElement("div");
+    const host = document.createElement("div");
+    host.setAttribute("data-panel-owner", "p");
+    const control = document.createElement("button");
+    host.append(control);
+    document.body.append(slot, host);
+    elsewhere.focus();
+
+    requestPanelFocus("p", slot, { visible: true });
+
+    expect(document.activeElement).toBe(control);
+  });
+
+  test("waits in the panel's host, not its empty element in dockview, until its widget is ready", () => {
+    const { elsewhere } = setup();
+    const slot = document.createElement("div");
+    const host = document.createElement("div");
+    host.setAttribute("data-panel-owner", "p");
+    const widget = document.createElement("textarea");
+    widget.disabled = true;
+    host.append(widget);
+    document.body.append(slot, host);
+    elsewhere.focus();
+    unregister = registerPanelFocus("p", () => {
+      widget.focus();
+      return document.activeElement === widget;
+    });
+
+    requestPanelFocus("p", slot);
+    expect(document.activeElement).toBe(host);
+
+    widget.disabled = false;
+    notifyPanelReady("p");
+    expect(document.activeElement).toBe(widget);
+  });
+
   test("tries again a frame later, for a tab that is only shown then", () => {
     const { content, widget } = setup();
     widget.disabled = true;

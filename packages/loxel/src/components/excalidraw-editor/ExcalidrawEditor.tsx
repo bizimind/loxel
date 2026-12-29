@@ -330,34 +330,6 @@ export function ExcalidrawEditor({
     [hookHandleChange, isProgrammaticRef],
   );
 
-  // Fix SVGLayer offset
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const updateViewBox = () => {
-      const svg = container.querySelector<SVGSVGElement>(".SVGLayer svg");
-      if (!svg) return;
-      const rect = svg.getBoundingClientRect();
-      svg.setAttribute("viewBox", `${rect.left} ${rect.top} ${rect.width} ${rect.height}`);
-    };
-
-    updateViewBox();
-    const ro = new ResizeObserver(updateViewBox);
-    ro.observe(container);
-    window.addEventListener("resize", updateViewBox);
-    const mo = new MutationObserver(updateViewBox);
-    mo.observe(container, { childList: true, subtree: true });
-    const interval = setInterval(updateViewBox, 500);
-
-    return () => {
-      ro.disconnect();
-      mo.disconnect();
-      window.removeEventListener("resize", updateViewBox);
-      clearInterval(interval);
-    };
-  }, []);
-
   // Keyboard shortcuts
   useEffect(() => {
     const container = containerRef.current;

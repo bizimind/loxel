@@ -46,6 +46,8 @@ function fakePanelApi(activated: boolean) {
     onDidActiveChange: () => disposable,
     onDidActiveGroupChange: () => disposable,
     onDidGroupChange: () => disposable,
+    onDidLocationChange: () => disposable,
+    onDidVisibilityChange: () => disposable,
     updateParameters: () => {},
     setTitle: () => {},
   } as unknown as DockviewPanelApi;

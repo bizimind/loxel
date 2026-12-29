@@ -10,6 +10,7 @@
  *   into the layer over the editor area. It lives as long as its panel.
  * - The browser page pool (BrowserPagePool.tsx): pages outlive their layout, so their hosts stay in
  *   the pool.
+ * Both place their hosts with `trackHost`. Focus in a host is its panel's (`lib/panel-focus.ts`).
  */
 import type { DockviewPanelApi } from "dockview-react";
 import {
@@ -19,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
@@ -45,12 +47,66 @@ export function anchorCard(group: DockviewPanelApi["group"]): string | null {
   return name;
 }
 
+/**
+ * The element a group's stacking level comes from: a floating group's overlay, which dockview
+ * stacks above the grid and brings to the front when used. None for a group in the grid.
+ */
+function stackingLayerOf(group: HTMLElement): HTMLElement | null {
+  for (let el = group.parentElement; el; el = el.parentElement) {
+    const { zIndex, position } = getComputedStyle(el);
+    if (zIndex !== "auto" && position !== "static") return el;
+  }
+  return null;
+}
+
+/**
+ * Keep `host` over the card of the group showing `api`'s panel, as the panel moves from group to
+ * group, and at that group's stacking level: a floating group's content above the grid's, and above
+ * the floating groups behind it, as its card is. Calls `onPlace` after each placement, with whether
+ * the host is anchored (a panel in no group yet isn't). Returns a stop function.
+ */
+export function trackHost(
+  api: DockviewPanelApi,
+  host: HTMLElement,
+  onPlace?: (anchored: boolean) => void,
+): () => void {
+  let layerObserver: MutationObserver | null = null;
+  const stack = (layer: HTMLElement | null) => {
+    const zIndex = layer ? getComputedStyle(layer).zIndex : "";
+    if (host.style.zIndex !== zIndex) host.style.zIndex = zIndex;
+  };
+  const place = () => {
+    // `group` is unset until dockview has placed the panel
+    const group = api.group as DockviewPanelApi["group"] | undefined;
+    const name = group ? anchorCard(group) : null;
+    if (name && host.style.getPropertyValue("position-anchor") !== name) {
+      host.style.setProperty("position-anchor", name);
+    }
+    const layer = group ? stackingLayerOf(group.element) : null;
+    layerObserver?.disconnect();
+    layerObserver = null;
+    if (layer) {
+      // Brought to the front: dockview restacks the overlays' z-index
+      layerObserver = new MutationObserver(() => stack(layer));
+      layerObserver.observe(layer, { attributes: true, attributeFilter: ["style"] });
+    }
+    stack(layer);
+    onPlace?.(name !== null);
+  };
+  place();
+  const subscriptions = [api.onDidGroupChange(place), api.onDidLocationChange(place)];
+  return () => {
+    for (const subscription of subscriptions) subscription.dispose();
+    layerObserver?.disconnect();
+  };
+}
+
 /** Props of a host of a panel's content: its shape, and that focus in it is the panel's. */
 export function contentHostProps(panelId: string) {
   return {
     className: "panel-content-host",
     ...focusAreaProps("center"),
-    // Laid over its panel's slot, so focus in it is the panel's though outside its content
+    // Outside its panel's content in dockview, so focus in it is the panel's
     [PANEL_OWNER_ATTR]: panelId,
   };
 }
@@ -84,18 +140,6 @@ function usePanelVisible(api: DockviewPanelApi): boolean {
   return visible;
 }
 
-/** The anchor of the card of the group showing the panel, following it from group to group. */
-function useCardAnchor(api: DockviewPanelApi): string | null {
-  const [anchor, setAnchor] = useState<string | null>(null);
-  useLayoutEffect(() => {
-    const update = () => setAnchor(anchorCard(api.group));
-    update();
-    const subscription = api.onDidGroupChange(update);
-    return () => subscription.dispose();
-  }, [api]);
-  return anchor;
-}
-
 /** A center panel's content, rendered in the layer over its group's card. */
 export function LayeredPanelContent({
   api,
@@ -106,14 +150,19 @@ export function LayeredPanelContent({
 }) {
   const layer = use(LayerContext);
   const visible = usePanelVisible(api);
-  const anchor = useCardAnchor(api);
+  const hostRef = useRef<HTMLDivElement>(null);
   const activate = useCallback(() => activatePanel(api), [api]);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (host) return trackHost(api, host);
+  }, [api, layer]);
 
   if (!layer) return null;
   return createPortal(
     <div
+      ref={hostRef}
       {...contentHostProps(api.id)}
-      style={{ positionAnchor: anchor ?? undefined } as React.CSSProperties}
       // Not `hidden`, so a move can keep it shown until it lands (dockview-theme.css)
       {...{ [HOST_HIDDEN_ATTR]: visible ? undefined : "" }}
       onFocusCapture={activate}

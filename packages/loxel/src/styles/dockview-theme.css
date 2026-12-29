@@ -178,20 +178,14 @@
 }
 
 /* Neutralize CSS properties that create new containing blocks for position:fixed.
-   Without this, Monaco's fixedOverflowWidgets (hover tooltips, peek definition)
-   render offset because position:fixed anchors to these ancestors instead of
-   the viewport. Properties that create containing blocks: transform, will-change
-   (with transform), contain (layout/paint), perspective, filter.
-   See also excalidraw-theme.css for the same class of fix. */
+   Without this, Monaco's fixedOverflowWidgets (hover tooltips, peek definition) in a panel inside
+   dockview (a tool panel's inner dockview; the editor area's content is laid outside dockview,
+   panel-content-layer.tsx) render offset because position:fixed anchors to these ancestors instead
+   of the viewport. Properties that create containing blocks: transform, will-change (with
+   transform), contain (layout/paint), perspective, filter. */
 .dockview-theme-abyss.dv-dockview,
 .dockview-theme-abyss .dv-dockview {
   contain: none;
-}
-
-.dockview-theme-abyss .dv-render-overlay {
-  contain: none;
-  transform: none;
-  will-change: auto;
 }
 
 .dockview-theme-abyss .dv-pane-container .dv-view,

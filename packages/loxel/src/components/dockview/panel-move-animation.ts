@@ -161,8 +161,7 @@ export function movePanelAnimated(api: DockviewApi, panel: IDockviewPanel, move:
     const before = hostsBefore.get(id);
     const group = groupOf.get(id);
     const card = group && cardOf(group);
-    // Where it lands is its group's card: a page's host is anchored to it only once the page pool
-    // catches up, a frame later, and until then to a card that may be gone (top left)
+    // Where it lands: its group's card, which every host is laid over
     if (card && api.getPanel(id)?.api.isVisible) {
       const to = card.getBoundingClientRect();
       // Newly shown: from where its group was, at the insets it has there
@@ -218,8 +217,9 @@ export function movePanelAnimated(api: DockviewApi, panel: IDockviewPanel, move:
   for (const [host, from, to, id] of hostMoves) {
     // A host the move hid has no slot to anchor it: the animation holds its box even when still
     if (sameBox(from, to) && !lingering.includes(host)) continue;
-    // The moved panel's content slides above the others
-    const lift = id === panel.id ? { zIndex: 1 } : {};
+    // The moved panel's content slides above the others of its layer (a floating group's are higher)
+    const lift =
+      id === panel.id ? { zIndex: `${(Number.parseInt(host.style.zIndex, 10) || 0) + 1}` } : {};
     animations.push(
       host.animate(
         [

@@ -10,8 +10,9 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   activatePanel,
-  anchorCard,
+  cardOf,
   contentHostProps,
+  trackHost,
 } from "@/components/dockview/panel-content-layer";
 import { PanelErrorBoundary } from "@/components/dockview/panel-error-boundary";
 import { frontendLog } from "@/lib/frontend-logger";
@@ -181,42 +182,7 @@ export function BrowserPageSlot({
 // Positioning
 // ---------------------------------------------------------------------------
 
-/** Placement functions of the shown pages. */
-const placements = new Set<() => void>();
-let mutationObserver: MutationObserver | null = null;
-
-/**
- * Place every shown page. Runs from observer callbacks, which come before the next paint, so a page
- * moves in the same frame as its slot (dockview moves panel content in its own animation frame).
- */
-function placeAll(): void {
-  for (const place of placements) place();
-}
-
-/**
- * Re-place pages whenever anything in the window may have moved a slot without resizing it: an
- * inline style, class or `hidden` change (dockview positions, splits and hides panel content that
- * way; the sidebars resize that way) or a window resize. Only while a page is shown.
- */
-function watchLayout(): () => void {
-  if (!mutationObserver) {
-    mutationObserver = new MutationObserver(placeAll);
-    mutationObserver.observe(document.body, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style", "class", "hidden"],
-    });
-    window.addEventListener("resize", placeAll);
-  }
-  return () => {
-    if (placements.size > 0 || !mutationObserver) return;
-    mutationObserver.disconnect();
-    mutationObserver = null;
-    window.removeEventListener("resize", placeAll);
-  };
-}
-
-/** Set a style property only when it changes, so placing a page doesn't trigger another placement. */
+/** Set a style property only when it changes. */
 function setStyle(host: HTMLElement, property: "left" | "top" | "width" | "height", px: number) {
   const value = `${px}px`;
   if (host.style[property] !== value) host.style[property] = value;
@@ -242,71 +208,59 @@ function setVisible(host: HTMLElement, visible: boolean): void {
 }
 
 /**
- * The stacking level of the layer `slot` is in (its nearest positioned ancestor with a z-index),
- * so a page in a floating group stays above the docked ones as its slot does.
+ * Keep `host` over its group's card, as every center panel's host is (`trackHost`), and shown only
+ * while `slot` is: a background tab's slot is out of the layout, and a hidden group's (another one
+ * maximized) has no size. Hidden, the page keeps its group's size from the card. Returns a stop
+ * function.
  */
-function stackingLevel(slot: HTMLElement): string {
-  for (let el = slot.parentElement; el; el = el.parentElement) {
-    const { zIndex, position } = getComputedStyle(el);
-    if (zIndex !== "auto" && position !== "static") return zIndex;
-  }
-  return "auto";
-}
-
-/**
- * Anchor `host` to the card of the group showing its panel (the slot fills it), as every center
- * panel's host is (panel-content-layer.tsx). In a background tab the page keeps its group's size
- * from the card. Returns whether it is anchored; a panel in no group yet isn't.
- */
-function anchorToCard(slot: PageSlot, host: HTMLElement): boolean {
-  const name = slot.api.group && anchorCard(slot.api.group);
-  if (!name) return false;
-  if (host.style.getPropertyValue("position-anchor") !== name) {
-    host.style.setProperty("position-anchor", name);
-    for (const property of ["left", "top", "width", "height"] as const) host.style[property] = "";
-  }
-  return true;
-}
-
-/** Keep `host` laid over `slot`, and shown only while `slot` is. Returns a stop function. */
 function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
-  const place = () => {
-    const rect = slot.element.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      if (!anchorToCard(slot, host)) {
-        host.style.removeProperty("position-anchor");
-        setStyle(host, "left", rect.left);
-        setStyle(host, "top", rect.top);
-        setStyle(host, "width", rect.width);
-        setStyle(host, "height", rect.height);
-      }
-      const zIndex = stackingLevel(slot.element);
-      if (host.style.zIndex !== zIndex) host.style.zIndex = zIndex;
-    }
-    setVisible(
-      host,
-      rect.width > 0 &&
-        rect.height > 0 &&
-        slot.element.checkVisibility({ visibilityProperty: true }),
-    );
+  let anchored = false;
+  // The page's box while laid out, kept when it leaves its card
+  let lastBox: DOMRect | null = null;
+  const keepBox = () => {
+    // Only while its card is in the layout: a layout unmounting removes the card before the slot
+    const card = anchored && slot.api.group ? cardOf(slot.api.group.element) : null;
+    if (card?.isConnected) lastBox = host.getBoundingClientRect();
   };
-  placements.add(place);
-  const unwatch = watchLayout();
-  const resizeObserver = new ResizeObserver(place);
-  resizeObserver.observe(slot.element);
-  place();
-  return () => {
-    resizeObserver.disconnect();
-    placements.delete(place);
-    // Off its card, the page keeps the box it had, so it doesn't lay out again in the background
-    if (host.style.getPropertyValue("position-anchor")) {
-      const rect = host.getBoundingClientRect();
-      host.style.removeProperty("position-anchor");
-      host.style.left = `${rect.left}px`;
-      host.style.top = `${rect.top}px`;
-      host.style.width = `${rect.width}px`;
-      host.style.height = `${rect.height}px`;
+  const show = () => {
+    const rect = slot.element.getBoundingClientRect();
+    const laidOut = rect.width > 0 && rect.height > 0;
+    keepBox();
+    // A panel in no group yet: laid over its slot where it is now
+    if (laidOut && !anchored) {
+      setStyle(host, "left", rect.left);
+      setStyle(host, "top", rect.top);
+      setStyle(host, "width", rect.width);
+      setStyle(host, "height", rect.height);
     }
-    unwatch();
+    setVisible(host, laidOut && slot.element.checkVisibility({ visibilityProperty: true }));
+  };
+  const stopTracking = trackHost(slot.api, host, (isAnchored) => {
+    // Anchored now: the box from before (unplaced, or kept off its card) gives way to the card's
+    if (isAnchored && !anchored) {
+      for (const property of ["left", "top", "width", "height"] as const) host.style[property] = "";
+    }
+    if (!isAnchored) host.style.removeProperty("position-anchor");
+    anchored = isAnchored;
+    show();
+  });
+  // The slot shows and hides with its tab; the host resizes with its card, shown or not
+  const resizeObserver = new ResizeObserver(show);
+  resizeObserver.observe(slot.element);
+  resizeObserver.observe(host);
+  const visibility = slot.api.onDidVisibilityChange(show);
+  return () => {
+    stopTracking();
+    resizeObserver.disconnect();
+    visibility.dispose();
+    // Off its card, the page keeps the box it had, so it doesn't lay out again in the background.
+    // The box from before: the card can be gone already (its layout unmounting).
+    host.style.removeProperty("position-anchor");
+    if (lastBox) {
+      setStyle(host, "left", lastBox.left);
+      setStyle(host, "top", lastBox.top);
+      setStyle(host, "width", lastBox.width);
+      setStyle(host, "height", lastBox.height);
+    }
   };
 }
