@@ -837,3 +837,26 @@
 [data-zone-card] .dockview-inner .dv-tabs-and-actions-container {
   border-bottom: 0;
 }
+
+/* A center panel's content, in the layer over its slot (panel-content-layer.tsx): laid over the
+   slot, which fills its group's card, with the card's surface and shape; out of the way of a drag,
+   so dockview's drop targets under it take the drop. A panel's move animates its box from where it
+   was (panel-move-animation.ts). */
+.panel-content-host {
+  --card: var(--editor-surface);
+  position: fixed;
+  left: anchor(left);
+  top: anchor(top);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+  corner-shape: superellipse(1.75);
+  background-color: var(--editor-surface);
+}
+
+:root[data-dragging] .panel-content-host {
+  pointer-events: none;
+}

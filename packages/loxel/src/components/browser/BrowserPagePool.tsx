@@ -18,6 +18,7 @@ import { useBrowserControl } from "@/store/browser-control";
 import { REVIEW_INTERVAL_MS, reviewBackgroundPages } from "@/store/browser-page-budget";
 import {
   type BrowserPage,
+  type PageSlot,
   attachBrowserPage,
   detachBrowserPage,
   getIncognitoTab,
@@ -76,7 +77,7 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
     const host = hostRef.current;
     if (!host) return;
     // In the background the page keeps its size, so it doesn't lay out again.
-    if (slot) return trackSlot(slot.element, host);
+    if (slot) return trackSlot(slot, host);
     setVisible(host, false);
     // A page loaded before its panel was ever shown (one browser control waits on) has no size of
     // its own yet: lay it out as if it filled the window, as a page opened in a tab would roughly.
@@ -257,31 +258,68 @@ function stackingLevel(slot: HTMLElement): string {
   return "auto";
 }
 
+/**
+ * Anchor `host` to the card of the group showing its panel (the slot fills it): the page then
+ * follows the card itself, frame by frame, as the editor area's layout animates (a panel moving to
+ * another group), where placing it from script would only catch where the card ends up. Returns
+ * whether it is anchored; a panel in no group yet isn't.
+ */
+function anchorToCard(slot: PageSlot, host: HTMLElement): boolean {
+  const group = slot.api.group;
+  const card = group?.element.querySelector<HTMLElement>(":scope > .dv-content-container");
+  if (!group || !card) return false;
+  const name = `--page-card-${group.id.replaceAll(/[^\w-]/g, "_")}`;
+  if (card.style.getPropertyValue("anchor-name") !== name)
+    card.style.setProperty("anchor-name", name);
+  if (host.style.getPropertyValue("position-anchor") !== name) {
+    host.style.setProperty("position-anchor", name);
+    host.style.left = "anchor(left)";
+    host.style.top = "anchor(top)";
+    host.style.width = "anchor-size(width)";
+    host.style.height = "anchor-size(height)";
+  }
+  return true;
+}
+
 /** Keep `host` laid over `slot`, and shown only while `slot` is. Returns a stop function. */
-function trackSlot(slot: HTMLElement, host: HTMLElement): () => void {
+function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
   const place = () => {
-    const rect = slot.getBoundingClientRect();
+    const rect = slot.element.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      setStyle(host, "left", rect.left);
-      setStyle(host, "top", rect.top);
-      setStyle(host, "width", rect.width);
-      setStyle(host, "height", rect.height);
-      const zIndex = stackingLevel(slot);
+      if (!anchorToCard(slot, host)) {
+        host.style.removeProperty("position-anchor");
+        setStyle(host, "left", rect.left);
+        setStyle(host, "top", rect.top);
+        setStyle(host, "width", rect.width);
+        setStyle(host, "height", rect.height);
+      }
+      const zIndex = stackingLevel(slot.element);
       if (host.style.zIndex !== zIndex) host.style.zIndex = zIndex;
     }
     setVisible(
       host,
-      rect.width > 0 && rect.height > 0 && slot.checkVisibility({ visibilityProperty: true }),
+      rect.width > 0 &&
+        rect.height > 0 &&
+        slot.element.checkVisibility({ visibilityProperty: true }),
     );
   };
   placements.add(place);
   const unwatch = watchLayout();
   const resizeObserver = new ResizeObserver(place);
-  resizeObserver.observe(slot);
+  resizeObserver.observe(slot.element);
   place();
   return () => {
     resizeObserver.disconnect();
     placements.delete(place);
+    // Off its card, the page keeps the box it had, so it doesn't lay out again in the background
+    if (host.style.getPropertyValue("position-anchor")) {
+      const rect = host.getBoundingClientRect();
+      host.style.removeProperty("position-anchor");
+      host.style.left = `${rect.left}px`;
+      host.style.top = `${rect.top}px`;
+      host.style.width = `${rect.width}px`;
+      host.style.height = `${rect.height}px`;
+    }
     unwatch();
   };
 }

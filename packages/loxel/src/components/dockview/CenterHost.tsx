@@ -20,6 +20,7 @@ import { releaseClosedPanels } from "./closed-panels";
 import { newGroupId } from "./group-ids";
 import { MaximizedGroupActions } from "./maximized-group-actions";
 import { NewTabMenu } from "./new-tab-menu";
+import { PanelContentLayer } from "./panel-content-layer";
 import { centerComponents, centerTabComponents, homeComponents, homeTabComponents } from "./panels";
 import { PersistedLayoutComponent, type PersistedLayoutProps } from "./PersistedLayout";
 import { useWindowDragHeaders } from "./window-drag-headers";
@@ -106,21 +107,23 @@ function CenterLayout({
 
   return (
     <div ref={containerRef} className="h-full" {...focusAreaProps("center")}>
-      <PersistedLayoutComponent
-        className="dockview-theme-abyss card-dockview h-full"
-        storagePrefix={CENTER_LAYOUT_SCOPE}
-        layoutKey={layoutKey}
-        layoutVersion={CENTER_LAYOUT_VERSION}
-        groupIdGenerator={newGroupId}
-        createDefaultLayout={() => {}}
-        onApiReady={handleApiReady}
-        components={components}
-        tabComponents={tabComponents}
-        watermarkComponent={CenterWatermark}
-        leftHeaderActionsComponent={GroupLeftActions}
-        rightHeaderActionsComponent={MaximizedGroupActions}
-        scrollbars="native"
-      />
+      <PanelContentLayer>
+        <PersistedLayoutComponent
+          className="dockview-theme-abyss card-dockview h-full"
+          storagePrefix={CENTER_LAYOUT_SCOPE}
+          layoutKey={layoutKey}
+          layoutVersion={CENTER_LAYOUT_VERSION}
+          groupIdGenerator={newGroupId}
+          createDefaultLayout={() => {}}
+          onApiReady={handleApiReady}
+          components={components}
+          tabComponents={tabComponents}
+          watermarkComponent={CenterWatermark}
+          leftHeaderActionsComponent={GroupLeftActions}
+          rightHeaderActionsComponent={MaximizedGroupActions}
+          scrollbars="native"
+        />
+      </PanelContentLayer>
     </div>
   );
 }

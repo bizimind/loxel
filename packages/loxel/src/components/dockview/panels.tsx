@@ -41,6 +41,7 @@ import { ExcalidrawEditorTab } from "./excalidraw-editor-tab";
 import { LocalDbTab } from "./localdb-tab";
 import { MarkdownEditorTab } from "./markdown-editor-tab";
 import { MediaTab } from "./media-tab";
+import { LayeredPanelContent } from "./panel-content-layer";
 import { PanelWorktreeProvider } from "./panel-context";
 import { PanelErrorBoundary } from "./panel-error-boundary";
 import { TerminalTab } from "./terminal-tab";
@@ -72,13 +73,21 @@ function wrapPanelComponents(
   const wrapped: Record<string, React.FunctionComponent<IDockviewPanelProps>> = {};
   for (const [name, Component] of Object.entries(raw)) {
     const Icon = getPanelIcon(name);
-    wrapped[name] = (props: IDockviewPanelProps) => (
+    const content = (props: IDockviewPanelProps) => (
       <PanelErrorBoundary panelName={name} Icon={Icon} center={center}>
         <div className="flex h-full w-full flex-col overflow-hidden">
           <Component {...props} />
         </div>
       </PanelErrorBoundary>
     );
+    // An editor-area panel's content lives in the layer over its slot (panel-content-layer.tsx);
+    // a browser page already does, in the page pool.
+    wrapped[name] =
+      center && name !== "browser"
+        ? (props: IDockviewPanelProps) => (
+            <LayeredPanelContent api={props.api}>{content(props)}</LayeredPanelContent>
+          )
+        : content;
   }
   return wrapped;
 }
