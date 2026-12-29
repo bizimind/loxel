@@ -14,7 +14,6 @@ import type { KeyCombo } from "@/store/keybindings/key-combo";
 import { eventToKeyCombo, getBindingSteps, isModifierKey } from "@/store/keybindings/key-combo";
 import { useKeybindingStore } from "@/store/keybindings/keybinding-store";
 import { isMacWindowTilingKeystroke } from "@/store/keybindings/mac-window-tiling";
-import { isMacWritingDirectionKeystroke } from "@/store/keybindings/mac-writing-direction";
 import {
   cancelPendingChord,
   enabledActionOf,
@@ -49,33 +48,15 @@ function firstKeystrokes(): string[] {
 
 let lastInterception = "";
 
-/** Whether keys typed in the window must reach its document as they are, to be recorded. */
-function isRecordingKeys(): boolean {
-  return (
-    useSettingsStore.getState().isOpen ||
-    Boolean(document.activeElement?.closest("[data-key-recorder]"))
-  );
-}
-
 /**
- * Tell the main process which keystrokes to forward: from webviews, the first keystroke of each
- * binding, or every keystroke while a chord is in progress (its next key may be any key); from
- * the window itself, the bound ones macOS's text system would beep at
- * (mac-writing-direction.ts). Re-sent when bindings, chord state, focus or the Settings dialog
- * change; unchanged payloads are skipped.
+ * Tell the main process which webview keystrokes to forward: the first keystroke of each
+ * binding, or every keystroke while a chord is in progress (its next key may be any key).
+ * Re-sent when bindings, chord state or focus change; unchanged payloads are skipped.
  */
-function syncKeystrokeInterception(): void {
+function syncWebviewInterception(): void {
   const setInterception = window.electronAPI?.setKeystrokeInterception;
   if (!setInterception) return;
-  const combos = firstKeystrokes();
-  const macOSVersion = window.electronAPI?.macOSVersion;
-  const interception = {
-    combos,
-    captureAll: hasPendingChord(),
-    window: isRecordingKeys()
-      ? []
-      : combos.filter((combo) => isMacWritingDirectionKeystroke(combo, macOSVersion)),
-  };
+  const interception = { combos: firstKeystrokes(), captureAll: hasPendingChord() };
   const serialized = JSON.stringify(interception);
   if (serialized === lastInterception) return;
   lastInterception = serialized;
@@ -157,30 +138,27 @@ export function useKeybindings(): void {
 
     const offWebviewKeystroke = window.electronAPI?.onWebviewKeystroke(handleWebviewKeystroke);
     const offLookup = useKeybindingStore.subscribe((state, prev) => {
-      if (state.lookup !== prev.lookup) syncKeystrokeInterception();
+      if (state.lookup !== prev.lookup) syncWebviewInterception();
     });
     const offChord = usePendingChordStore.subscribe((state, prev) => {
-      if (state.steps.length > 0 !== prev.steps.length > 0) syncKeystrokeInterception();
-    });
-    const offSettings = useSettingsStore.subscribe((state, prev) => {
-      if (state.isOpen !== prev.isOpen) syncKeystrokeInterception();
+      if (state.steps.length > 0 !== prev.steps.length > 0) syncWebviewInterception();
     });
     // Focus moving into a <webview> fires no focusin here. Focus leaving re-syncs one tick after
     // its focusout, once activeElement has moved on.
-    const offWebviewFocus = onWebviewFocus(syncKeystrokeInterception);
-    const syncAfterFocusLeaves = () => setTimeout(syncKeystrokeInterception, 0);
-    const offFocusTargets = onFocusTargetsChange(syncKeystrokeInterception);
-    syncKeystrokeInterception();
+    const offWebviewFocus = onWebviewFocus(syncWebviewInterception);
+    const syncAfterFocusLeaves = () => setTimeout(syncWebviewInterception, 0);
+    const offFocusTargets = onFocusTargetsChange(syncWebviewInterception);
+    syncWebviewInterception();
 
     // Capture phase ensures this fires before component-level handlers
     document.addEventListener("keydown", handleKeyDown, true);
     // Context-dependent actions change which keys a focused webview should give up.
-    document.addEventListener("focusin", syncKeystrokeInterception);
+    document.addEventListener("focusin", syncWebviewInterception);
     document.addEventListener("focusout", syncAfterFocusLeaves);
     window.addEventListener("blur", cancelPendingChord);
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
-      document.removeEventListener("focusin", syncKeystrokeInterception);
+      document.removeEventListener("focusin", syncWebviewInterception);
       document.removeEventListener("focusout", syncAfterFocusLeaves);
       window.removeEventListener("blur", cancelPendingChord);
       offWebviewKeystroke?.();
@@ -188,7 +166,6 @@ export function useKeybindings(): void {
       offFocusTargets();
       offLookup();
       offChord();
-      offSettings();
     };
   }, [dispatch]);
 }

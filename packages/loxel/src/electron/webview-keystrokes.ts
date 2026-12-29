@@ -6,10 +6,6 @@
  * its bindings — or that every keystroke should be captured while a chord is in progress. Those
  * keystrokes typed in a webview it hosts are withheld from the page and forwarded to the
  * renderer, which resolves them like a document keydown.
- *
- * The window itself gives up the few bound keystrokes the renderer lists as `window`: in a focused
- * text field macOS's text system beeps at them before the page can handle them
- * (mac-writing-direction.ts), and keys taken before the page never beep.
  */
 import type { WebContents } from "electron";
 
@@ -21,23 +17,17 @@ import { SET_KEYSTROKE_INTERCEPTION, WEBVIEW_FOCUSED, WEBVIEW_KEYSTROKE } from "
 interface Interception {
   combos: ReadonlySet<string>;
   captureAll: boolean;
-  /** Keystrokes taken from the window itself rather than from its webviews. */
-  window: ReadonlySet<string>;
 }
 
 /** Keystroke interception per host renderer (webContents id). */
 const interceptionByHost = new Map<number, Interception>();
 
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
 function parseInterception(value: unknown): Interception | null {
   if (typeof value !== "object" || value === null) return null;
-  const { combos, captureAll, window } = value as Record<string, unknown>;
-  if (!isStringArray(combos) || !isStringArray(window)) return null;
+  const { combos, captureAll } = value as Record<string, unknown>;
+  if (!Array.isArray(combos) || !combos.every((c) => typeof c === "string")) return null;
   if (typeof captureAll !== "boolean") return null;
-  return { combos: new Set(combos), captureAll, window: new Set(window) };
+  return { combos: new Set(combos), captureAll };
 }
 
 export function installWebviewKeystrokeForwarding(): void {
@@ -52,12 +42,8 @@ export function installWebviewKeystrokeForwarding(): void {
   });
 }
 
-/** Attach to every webContents (from `web-contents-created`): webviews, and the app's windows. */
+/** Attach to every webview's webContents (from `web-contents-created`). */
 export function forwardWebviewKeystrokes(contents: WebContents): void {
-  if (contents.getType() === "window") {
-    forwardWindowKeystrokes(contents);
-    return;
-  }
   if (contents.getType() !== "webview") return;
   // Focus entering a webview fires no focusin in the host document; tell the host so it can
   // recompute the keystrokes to intercept for the new focus (e.g. ⌘F for find in page).
@@ -77,16 +63,5 @@ export function forwardWebviewKeystrokes(contents: WebContents): void {
     if (!interception.captureAll && !interception.combos.has(combo)) return;
     event.preventDefault();
     host.send(WEBVIEW_KEYSTROKE, combo, input.isAutoRepeat);
-  });
-}
-
-/** Take the keystrokes a window's renderer listed as `window` before its page gets them. */
-function forwardWindowKeystrokes(contents: WebContents): void {
-  contents.on("before-input-event", (event, input) => {
-    if (input.type !== "keyDown" || input.isComposing || isModifierKey(input.key)) return;
-    const combo = inputToKeyCombo(input);
-    if (!interceptionByHost.get(contents.id)?.window.has(combo)) return;
-    event.preventDefault();
-    contents.send(WEBVIEW_KEYSTROKE, combo, input.isAutoRepeat);
   });
 }
