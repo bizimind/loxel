@@ -100,6 +100,19 @@ describe("WebGL context budget", () => {
     expect(addons.get("t13")?.disposed).toBe(false);
   });
 
+  test("terminals closed before the window is idle leave the rest within the budget alone", () => {
+    const terminals = make(13);
+    for (const t of terminals) t.show();
+    for (const t of terminals.slice(0, 5)) t.hide();
+    // Two shown terminals close before the idle pass: 11 left
+    terminals[11]!.detach();
+    terminals[12]!.detach();
+
+    runIdle();
+
+    for (const id of ["t0", "t1", "t2", "t3", "t4"]) expect(addons.get(id)?.disposed).toBe(false);
+  });
+
   test("a terminal shown again before the window is idle keeps its renderer", () => {
     const terminals = make(13);
     for (const t of terminals) t.show();

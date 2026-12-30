@@ -53,6 +53,8 @@ function scheduleEviction(): void {
   evictLater = requestIdleCallback(
     () => {
       evictLater = 0;
+      // Holders may have left since it was scheduled (closed, or lost their context)
+      if (holders.size <= CONTEXT_BUDGET) return;
       const hidden = [...holders].filter(([, hiddenAt]) => hiddenAt !== undefined);
       hidden.sort(([, a], [, b]) => (a ?? 0) - (b ?? 0));
       for (const [release] of hidden.slice(0, holders.size - CONTEXT_BUDGET)) release();
