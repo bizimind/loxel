@@ -257,6 +257,11 @@ function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
     }
     setVisible(host, laidOut && slot.element.checkVisibility({ visibilityProperty: true }));
   };
+  // The slot shows and hides with its tab; the card collapses and comes back with a maximize, and
+  // resizes, while its tab is in the background too (its slot is then out of the layout)
+  const resizeObserver = new ResizeObserver(show);
+  resizeObserver.observe(slot.element);
+  let observedCard: HTMLElement | null = null;
   const stopTracking = trackHost(slot.api, host, (isAnchored) => {
     // Anchored (again): the box from before (unplaced, or kept off its card) gives way to the card's
     if (isAnchored) {
@@ -264,12 +269,15 @@ function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
       clearBox();
     } else host.style.removeProperty("position-anchor");
     anchored = isAnchored;
+    const group = slot.api.group as PageSlot["api"]["group"] | undefined;
+    const card = group ? cardOf(group.element) : null;
+    if (card !== observedCard) {
+      if (observedCard) resizeObserver.unobserve(observedCard);
+      if (card) resizeObserver.observe(card);
+      observedCard = card;
+    }
     show();
   });
-  // The slot shows and hides with its tab; the host resizes with its card, shown or not
-  const resizeObserver = new ResizeObserver(show);
-  resizeObserver.observe(slot.element);
-  resizeObserver.observe(host);
   const visibility = slot.api.onDidVisibilityChange(show);
   return () => {
     stopTracking();
