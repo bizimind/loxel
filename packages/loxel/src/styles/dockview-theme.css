@@ -873,6 +873,12 @@
   display: none;
 }
 
+/* A group a restore shows gets its content once the restored group has shrunk back off it (its
+   page too, which the page pool shows by its inline style) */
+.panel-content-host[data-held] {
+  visibility: hidden !important;
+}
+
 /* The moved tab waits hidden in its place while a copy of it flies there, and its row's underline,
    which the copy carries, waits there too. */
 .dv-tab[data-tab-landing] {

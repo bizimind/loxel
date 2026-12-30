@@ -9,8 +9,8 @@
  * size, so it lays out live at each size. A group the change creates opens out of the one the panel
  * left (for a new panel, the active one), and content newly shown in a group starts where that
  * group was. Content the change hides (a group's old active tab) stays under the moved panel until
- * it lands. Groups a maximize hides, or a restore shows, go or come in place while the maximized one
- * shrinks or grows over them. A moved tab flies, with its underline, from where it was (or where it was dropped) to
+ * it lands. Groups a maximize hides go at once, and a maximized group grows over where they were;
+ * a restored one shrinks back over the groups it shows, whose content comes once it is off them. A moved tab flies, with its underline, from where it was (or where it was dropped) to
  * its new tab row as a copy in the top layer, over everything, while the real one waits hidden in
  * its place. Once the animations end the anchors hold each host.
  */
@@ -31,6 +31,8 @@ const ARRIVING_ATTR = "data-panel-arriving";
 const LANDING_ATTR = "data-tab-landing";
 /** On a host the change hid, shown until the animation ends. */
 const LINGER_ATTR = "data-lingering";
+/** On a host a restore shows, hidden until the restored group has shrunk back over its card. */
+const HELD_ATTR = "data-held";
 
 /** The animation running: the panel whose tab flies, its copy, and a function that ends it now. */
 let running:
@@ -244,6 +246,7 @@ function animate(
   }
   const hostMoves: [HTMLElement, DOMRect, DOMRect, string][] = [];
   const lingering: HTMLElement[] = [];
+  const held: HTMLElement[] = [];
   for (const [id, host] of hosts()) {
     const before = from.hosts.get(id);
     const group = groupOf.get(id);
@@ -259,6 +262,8 @@ function animate(
           ? insetIn(group.getBoundingClientRect(), to, groupFrom)
           : undefined);
       if (was) hostMoves.push([host, was, to, id]);
+      // Its group a restore shows: its content comes once the restored group is off its card
+      else if (maximizing && !before && groupFrom && !hasSize(groupFrom)) held.push(host);
       continue;
     }
     // Hidden by the change (its tab is no longer its group's active one): it stays, following its
@@ -300,10 +305,14 @@ function animate(
       : tabWas);
 
   const root = document.documentElement;
-  const arriving = panel?.group.element;
+  // Above the other groups: where the panel lands, or the group a maximize grows or a restore shrinks
+  const arriving =
+    panel?.group.element ??
+    (maximizing ? groupMoves.find(([, was, to]) => !sameBox(was, to))?.[0] : undefined);
   root.setAttribute(MOVING_ATTR, "");
   arriving?.setAttribute(ARRIVING_ATTR, "");
   for (const host of lingering) host.setAttribute(LINGER_ATTR, "");
+  for (const host of held) host.setAttribute(HELD_ATTR, "");
 
   const animations: Animation[] = [];
   for (const [group, was, to] of groupMoves) {
@@ -356,6 +365,7 @@ function animate(
     flight?.[0].remove();
     tab?.removeAttribute(LANDING_ATTR);
     for (const host of lingering) host.removeAttribute(LINGER_ATTR);
+    for (const host of held) host.removeAttribute(HELD_ATTR);
     arriving?.removeAttribute(ARRIVING_ATTR);
     root.removeAttribute(MOVING_ATTR);
   };
