@@ -217,7 +217,7 @@ Center (content) panel:
 5. If it opens files, extend `FilePanelType` / `filePanelType` / `dispatchOpenFile` in [open-file.ts](../src/lib/open-file.ts).
 6. For a keybinding or palette entry, add the `ActionId` and `ACTIONS` entry in [action-registry.ts](../src/store/keybindings/action-registry.ts), a default in [keybinding-schema.ts](../src/store/keybindings/keybinding-schema.ts) if any, set `actionId` in the registry entry, and add the id to the `panel.new.*` no-op cases in `useActionHandler`. Add it to `SPLIT_PANEL_TYPES` for split actions.
 7. Add close-side cleanup (server resources, store entries) to `releaseClosedPanels` in [closed-panels.ts](../src/components/dockview/closed-panels.ts), and unsaved state to `editorKeys` in [unsaved-edits.ts](../src/lib/unsaved-edits.ts).
-8. Give it a focus target (`usePanelFocusHandler`, calling `notifyPanelReady` if its widget loads asynchronously, or `panelAutofocusProps`) and, if searchable, `usePanelFind`; see [KEYBINDINGS.md](KEYBINDINGS.md). Use `renderer: "always"` only if re-attaching its DOM is destructive.
+8. Give it a focus target (`usePanelFocusHandler`, calling `notifyPanelReady` if its widget loads asynchronously, or `panelAutofocusProps`) and, if searchable, `usePanelFind`; see [KEYBINDINGS.md](KEYBINDINGS.md).
 
 Sidebar (tool) panel:
 

@@ -10,6 +10,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   activatePanel,
+  anchorCard,
   cardOf,
   contentHostProps,
   trackHost,
@@ -215,17 +216,38 @@ function setVisible(host: HTMLElement, visible: boolean): void {
  */
 function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
   let anchored = false;
-  // The page's box while laid out, kept when it leaves its card
+  // The page's last box on its card, which it keeps off it: while its card is collapsed (another
+  // group maximized) and once its layout unmounts, so it doesn't lay out again in the background
   let lastBox: DOMRect | null = null;
-  const keepBox = () => {
-    // Only while its card is in the layout: a layout unmounting removes the card before the slot
-    const card = anchored && slot.api.group ? cardOf(slot.api.group.element) : null;
-    if (card?.isConnected) lastBox = host.getBoundingClientRect();
+  let held = false;
+  const holdBox = (box: DOMRect) => {
+    host.style.removeProperty("position-anchor");
+    setStyle(host, "left", box.left);
+    setStyle(host, "top", box.top);
+    setStyle(host, "width", box.width);
+    setStyle(host, "height", box.height);
+  };
+  const clearBox = () => {
+    for (const property of ["left", "top", "width", "height"] as const) host.style[property] = "";
   };
   const show = () => {
     const rect = slot.element.getBoundingClientRect();
-    const laidOut = rect.width > 0 && rect.height > 0;
-    keepBox();
+    const laidOut = hasSize(rect);
+    // Its card, while in the layout (a layout unmounting removes the card before the slot)
+    const group = slot.api.group as PageSlot["api"]["group"] | undefined;
+    const card = anchored && group ? cardOf(group.element) : null;
+    if (group && card?.isConnected && hasSize(card.getBoundingClientRect())) {
+      if (held) {
+        held = false;
+        clearBox();
+        const name = anchorCard(group);
+        if (name) host.style.setProperty("position-anchor", name);
+      }
+      lastBox = host.getBoundingClientRect();
+    } else if (card && lastBox && !held) {
+      held = true;
+      holdBox(lastBox);
+    }
     // A panel in no group yet: laid over its slot where it is now
     if (laidOut && !anchored) {
       setStyle(host, "left", rect.left);
@@ -236,11 +258,11 @@ function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
     setVisible(host, laidOut && slot.element.checkVisibility({ visibilityProperty: true }));
   };
   const stopTracking = trackHost(slot.api, host, (isAnchored) => {
-    // Anchored now: the box from before (unplaced, or kept off its card) gives way to the card's
-    if (isAnchored && !anchored) {
-      for (const property of ["left", "top", "width", "height"] as const) host.style[property] = "";
-    }
-    if (!isAnchored) host.style.removeProperty("position-anchor");
+    // Anchored (again): the box from before (unplaced, or kept off its card) gives way to the card's
+    if (isAnchored) {
+      held = false;
+      clearBox();
+    } else host.style.removeProperty("position-anchor");
     anchored = isAnchored;
     show();
   });
@@ -253,14 +275,12 @@ function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
     stopTracking();
     resizeObserver.disconnect();
     visibility.dispose();
-    // Off its card, the page keeps the box it had, so it doesn't lay out again in the background.
-    // The box from before: the card can be gone already (its layout unmounting).
     host.style.removeProperty("position-anchor");
-    if (lastBox) {
-      setStyle(host, "left", lastBox.left);
-      setStyle(host, "top", lastBox.top);
-      setStyle(host, "width", lastBox.width);
-      setStyle(host, "height", lastBox.height);
-    }
+    if (lastBox) holdBox(lastBox);
   };
+}
+
+/** Whether a box is laid out: a collapsed group's card, or a background tab's slot, has none. */
+function hasSize(rect: DOMRect): boolean {
+  return rect.width > 0 && rect.height > 0;
 }

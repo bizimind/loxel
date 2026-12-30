@@ -184,19 +184,20 @@ export function animateLayoutChanges(api: DockviewApi): () => void {
   const subscriptions = [
     api.onWillDrop(({ nativeEvent }) => {
       dropPoint = { x: nativeEvent.clientX, y: nativeEvent.clientY };
-      queueMicrotask(() => (dropPoint = null));
+      // The drop's change starts in the same task: forgotten after it
+      setTimeout(() => (dropPoint = null));
     }),
     api.onWillMutateLayout(({ kind }) => {
       if (!isAnimated(kind) || pending) return;
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       pending = { ...measure(api), kind };
+      const point = dropPoint;
       // Mid-flight, measured above: the next animation carries on from there
       running?.end();
       // Once the changes are done, and React has drawn what they show: a new panel's host, when it
       // was added in `flushSync` (panel-creators.ts)
       queueMicrotask(() => {
         const from = pending;
-        const point = dropPoint;
         pending = null;
         if (from) animate(api, from, point);
       });
