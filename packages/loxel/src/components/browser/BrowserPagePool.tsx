@@ -10,9 +10,8 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   activatePanel,
-  anchorCard,
-  cardOf,
   contentHostProps,
+  hasSize,
   trackHost,
 } from "@/components/dockview/panel-content-layer";
 import { PanelErrorBoundary } from "@/components/dockview/panel-error-boundary";
@@ -41,7 +40,7 @@ export function BrowserPagePool() {
 
   // While something is dragged in the window (a tab, a file from the tree), flag the root: the pages
   // let it pass through to their slots, where dockview's drop targets see it, as over its own panel
-  // content, and the title row's drag regions take drops again (index.css).
+  // content, and the title row's drag regions take drops again (window-chrome.css).
   useEffect(() => {
     const root = document.documentElement;
     const start = () => root.toggleAttribute(DRAG_ATTR, true);
@@ -209,86 +208,25 @@ function setVisible(host: HTMLElement, visible: boolean): void {
 }
 
 /**
- * Keep `host` over its group's card, as every center panel's host is (`trackHost`), and shown only
- * while `slot` is: a background tab's slot is out of the layout, and a hidden group's (another one
- * maximized) has no size. Hidden, the page keeps its group's size from the card. Returns a stop
- * function.
+ * Keep `host` over its group's card (`trackHost`), and shown only while `slot` is: a background
+ * tab's slot is out of the layout, and a hidden group's (another one maximized) has no size.
+ * Returns a stop function.
  */
 function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
-  let anchored = false;
-  // The page's last box on its card, which it keeps off it: while its card is collapsed (another
-  // group maximized) and once its layout unmounts, so it doesn't lay out again in the background
-  let lastBox: DOMRect | null = null;
-  let held = false;
-  const holdBox = (box: DOMRect) => {
-    host.style.removeProperty("position-anchor");
-    setStyle(host, "left", box.left);
-    setStyle(host, "top", box.top);
-    setStyle(host, "width", box.width);
-    setStyle(host, "height", box.height);
-  };
-  const clearBox = () => {
-    for (const property of ["left", "top", "width", "height"] as const) host.style[property] = "";
-  };
-  const show = () => {
-    const rect = slot.element.getBoundingClientRect();
-    const laidOut = hasSize(rect);
-    // Its card, while in the layout (a layout unmounting removes the card before the slot)
-    const group = slot.api.group as PageSlot["api"]["group"] | undefined;
-    const card = anchored && group ? cardOf(group.element) : null;
-    if (group && card?.isConnected && hasSize(card.getBoundingClientRect())) {
-      if (held) {
-        held = false;
-        clearBox();
-        const name = anchorCard(group);
-        if (name) host.style.setProperty("position-anchor", name);
-      }
-      lastBox = host.getBoundingClientRect();
-    } else if (card && lastBox && !held) {
-      held = true;
-      holdBox(lastBox);
-    }
-    // A panel in no group yet: laid over its slot where it is now
-    if (laidOut && !anchored) {
-      setStyle(host, "left", rect.left);
-      setStyle(host, "top", rect.top);
-      setStyle(host, "width", rect.width);
-      setStyle(host, "height", rect.height);
-    }
-    setVisible(host, laidOut && slot.element.checkVisibility({ visibilityProperty: true }));
-  };
-  // The slot shows and hides with its tab; the card collapses and comes back with a maximize, and
-  // resizes, while its tab is in the background too (its slot is then out of the layout)
+  const show = () =>
+    setVisible(
+      host,
+      hasSize(slot.element.getBoundingClientRect()) &&
+        slot.element.checkVisibility({ visibilityProperty: true }),
+    );
+  const stopTracking = trackHost(slot.api, host, { keepsSize: true });
   const resizeObserver = new ResizeObserver(show);
   resizeObserver.observe(slot.element);
-  let observedCard: HTMLElement | null = null;
-  const stopTracking = trackHost(slot.api, host, (isAnchored) => {
-    // Anchored (again): the box from before (unplaced, or kept off its card) gives way to the card's
-    if (isAnchored) {
-      held = false;
-      clearBox();
-    } else host.style.removeProperty("position-anchor");
-    anchored = isAnchored;
-    const group = slot.api.group as PageSlot["api"]["group"] | undefined;
-    const card = group ? cardOf(group.element) : null;
-    if (card !== observedCard) {
-      if (observedCard) resizeObserver.unobserve(observedCard);
-      if (card) resizeObserver.observe(card);
-      observedCard = card;
-    }
-    show();
-  });
   const visibility = slot.api.onDidVisibilityChange(show);
+  show();
   return () => {
     stopTracking();
     resizeObserver.disconnect();
     visibility.dispose();
-    host.style.removeProperty("position-anchor");
-    if (lastBox) holdBox(lastBox);
   };
-}
-
-/** Whether a box is laid out: a collapsed group's card, or a background tab's slot, has none. */
-function hasSize(rect: DOMRect): boolean {
-  return rect.width > 0 && rect.height > 0;
 }

@@ -13,7 +13,7 @@
 
 import { focusWithin, holdsFocus } from "./dom-focus";
 import { isPanelFocusHeld } from "./focus-hold";
-import { PANEL_AUTOFOCUS_ATTR, PANEL_HEADER_ATTR, PANEL_OWNER_ATTR } from "./focus-targets";
+import { PANEL_AUTOFOCUS_ATTR, PANEL_HEADER_ATTR, panelHost } from "./focus-targets";
 
 /** Focuses the panel's widget; returns false when it had nothing to focus (e.g. still loading). */
 type PanelFocusHandler = () => boolean;
@@ -83,17 +83,12 @@ export function notifyPanelReady(panelId: string): void {
   if (pending?.panelId === panelId) attempt(pending);
 }
 
-/** The host a panel's content is laid in over the layout (panel-content-layer.tsx), if any. */
-function hostOf(panelId: string): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[${PANEL_OWNER_ATTR}="${CSS.escape(panelId)}"]`);
-}
-
 /**
  * Where the panel's content is: its host, or its content element in dockview. Looked up each time,
  * as a new panel's host mounts after it is asked to take focus.
  */
 function contentOf({ panelId, content }: FocusRequest): HTMLElement | null {
-  return hostOf(panelId) ?? content;
+  return panelHost(panelId) ?? content;
 }
 
 /**
@@ -102,7 +97,7 @@ function contentOf({ panelId, content }: FocusRequest): HTMLElement | null {
  */
 function panelHoldsFocus(request: FocusRequest): boolean {
   const active = document.activeElement;
-  const host = hostOf(request.panelId);
+  const host = panelHost(request.panelId);
   if (!active || active === request.content || active === host) return false;
   return holdsFocus(request.content) || holdsFocus(host);
 }
@@ -110,10 +105,7 @@ function panelHoldsFocus(request: FocusRequest): boolean {
 /** Whether `node` is the panel's: inside its content or what it shows elsewhere. */
 function isPanels({ panelId, content }: FocusRequest, node: EventTarget | null): boolean {
   if (!(node instanceof Element)) return false;
-  return (
-    !!content?.contains(node) ||
-    node.closest(`[${PANEL_OWNER_ATTR}="${CSS.escape(panelId)}"]`) !== null
-  );
+  return !!content?.contains(node) || !!panelHost(panelId)?.contains(node);
 }
 
 /**

@@ -234,11 +234,7 @@ function maximize(dv: DockviewApi, ref: string): void {
   const panel = tab ?? group?.activePanel;
   if (!group || !panel) throw new Refusal(`no open tab or group ${ref} in this worktree`);
   if (!canToggleGroupMaximized(dv, group)) {
-    throw new Refusal(
-      group.api.location.type === "grid"
-        ? "there is no other group to hide"
-        : "a floating group cannot be maximized",
-    );
+    throw new Refusal("there is no other group to hide");
   }
   // The maximized group must hold the active tab, so this can change which tab that is.
   const focused = document.activeElement;

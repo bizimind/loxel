@@ -1,7 +1,7 @@
 /**
  * The window has no title bar: the center's tab rows along its top edge stand in for it. Their
  * empty space (dockview's void container, which otherwise drags the whole group) drags the window,
- * while tabs and header buttons keep working; index.css turns the marked rows into drag regions.
+ * while tabs and header buttons keep working; window-chrome.css turns the marked rows into drag regions.
  * A top row starting under the title row's controls (the traffic lights and the sidebar toggle)
  * starts its tabs past them. Every group at the top edge is marked. While something is dragged in
  * the window (BrowserPagePool flags the root) the rows take drops again.
@@ -49,8 +49,8 @@ export function useWindowDragHeaders(
 
 function markHeader(group: DockviewGroupPanel, insetPx: number): void {
   const rect = group.element.getBoundingClientRect();
-  // Floating groups move over the layout; a maximized layout's hidden groups have no height.
-  const atTop = group.api.location.type === "grid" && rect.height > 0 && rect.top < 1;
+  // A maximized layout's hidden groups have no height.
+  const atTop = rect.height > 0 && rect.top < 1;
   group.element.toggleAttribute(WINDOW_TOP_ATTR, atTop);
   // The group's own tab row comes before its content, so it is the first one inside it.
   const header = group.element.querySelector<HTMLElement>(".dv-tabs-and-actions-container");

@@ -8,7 +8,7 @@ import { Orientation, type SerializedDockview } from "dockview-react";
 import type { LayoutNode, WindowTab, WindowTabs } from "@/api/tabs-model";
 import type { ListedTab } from "@/api/window-tabs-model";
 import { type ServerId, type WorktreeRef, worktreeRef } from "@/api/worktree-ref";
-import { detachedGroups, gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
+import { gridGroups, type SavedGroup } from "@/components/dockview/group-ids";
 import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
 import { savedLayout } from "@/components/dockview/PersistedLayout";
 import { isRecord } from "@/lib/is-record";
@@ -95,7 +95,7 @@ async function windowLayout(worktree: WorktreeRef | null) {
 }
 
 const layoutTabs = (layout: SerializedDockview): WindowTab[] =>
-  [...gridGroups(layout.grid.root), ...detachedGroups(layout)].flatMap((group) =>
+  gridGroups(layout.grid.root).flatMap((group) =>
     group.views.flatMap((id) => panelTab(layout, group, id)),
   );
 
@@ -103,13 +103,11 @@ const layoutTabs = (layout: SerializedDockview): WindowTab[] =>
 export async function windowTabs(worktree: WorktreeRef | null): Promise<WindowTabs> {
   const { center, layout } = await windowLayout(worktree);
   const maximized = center?.groups.find((group) => group.api.isMaximized());
-  const floating = layout ? detachedGroups(layout) : [];
   return {
     shown: center !== null,
     maximized: maximized?.id ?? null,
     layout:
       layout && arrangement(layout.grid.root, layout.grid.orientation !== Orientation.VERTICAL),
-    ...(floating.length > 0 ? { floating: floating.map((group) => group.id) } : {}),
     tabs: layout ? layoutTabs(layout) : [],
   };
 }

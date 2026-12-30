@@ -38,39 +38,65 @@ export function cardOf(group: HTMLElement): HTMLElement | null {
   return group.querySelector<HTMLElement>(":scope > .dv-content-container");
 }
 
-/** Name `group`'s card as an anchor, for the hosts of its panels, and return the name. */
-export function anchorCard(group: DockviewPanelApi["group"]): string | null {
-  const card = cardOf(group.element);
-  if (!card) return null;
-  const name = `--group-card-${group.id.replaceAll(/[^\w-]/g, "_")}`;
-  if (card.style.getPropertyValue("anchor-name") !== name) {
-    card.style.setProperty("anchor-name", name);
-  }
-  return name;
+/** Whether a box is laid out: a card collapsed behind a maximized group has none. */
+export function hasSize(rect: DOMRect): boolean {
+  return rect.width > 0 && rect.height > 0;
 }
+
+const BOX = ["left", "top", "width", "height"] as const;
 
 /**
  * Keep `host` over the card of the group showing `api`'s panel, as the panel moves from group to
- * group. Calls `onPlace` after each placement, with whether the host is anchored (a panel in no
- * group yet isn't). Returns a stop function.
+ * group. With `keepsSize` (a browser page, which would lay out again in the background) the host
+ * holds its last box while its card has none: collapsed behind a maximized group, or gone with its
+ * layout, after which the host stays as it was. Returns a stop function.
  */
 export function trackHost(
   api: DockviewPanelApi,
   host: HTMLElement,
-  onPlace?: (anchored: boolean) => void,
+  { keepsSize = false }: { keepsSize?: boolean } = {},
 ): () => void {
+  let card: HTMLElement | null = null;
+  let lastBox: DOMRect | null = null;
+
+  const pin = () => {
+    if (!card) return;
+    const name = `--group-card-${api.group.id.replaceAll(/[^\w-]/g, "_")}`;
+    card.style.setProperty("anchor-name", name);
+    host.style.setProperty("position-anchor", name);
+    for (const side of BOX) host.style[side] = "";
+  };
+  const hold = () => {
+    host.style.removeProperty("position-anchor");
+    if (!lastBox) return;
+    for (const side of BOX) host.style[side] = `${lastBox[side]}px`;
+  };
+  const follow = () => {
+    const rect = card?.isConnected ? card.getBoundingClientRect() : null;
+    if (rect && hasSize(rect)) {
+      lastBox = rect;
+      pin();
+    } else if (lastBox) hold();
+  };
+
+  // The card, not the host or the panel's slot: a held host doesn't resize, and a background tab's
+  // slot is out of the layout, so neither would tell when the card comes back
+  const observer = keepsSize ? new ResizeObserver(follow) : null;
   const place = () => {
-    // `group` is unset until dockview has placed the panel
-    const group = api.group as DockviewPanelApi["group"] | undefined;
-    const name = group ? anchorCard(group) : null;
-    if (name && host.style.getPropertyValue("position-anchor") !== name) {
-      host.style.setProperty("position-anchor", name);
-    }
-    onPlace?.(name !== null);
+    const next = cardOf(api.group.element);
+    if (card && card !== next) observer?.unobserve(card);
+    card = next;
+    if (!observer) return pin();
+    if (card) observer.observe(card);
+    follow();
   };
   place();
-  const subscription = api.onDidGroupChange(place);
-  return () => subscription.dispose();
+  const groupChange = api.onDidGroupChange(place);
+  return () => {
+    groupChange.dispose();
+    observer?.disconnect();
+    if (keepsSize) hold();
+  };
 }
 
 /** Props of a host of a panel's content: its shape, and that focus in it is the panel's. */

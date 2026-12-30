@@ -37,8 +37,11 @@ function fakePanelApi(activated: boolean) {
   const setActive = mock(() => {
     Object.assign(api, { isActive: true, isGroupActive: true });
   });
+  const group = document.createElement("div");
+  group.innerHTML = '<div class="dv-content-container"></div>';
   const api = {
     id: "browser-test",
+    group: { id: "g0001", element: group },
     renderer: "onlyWhenVisible",
     isActive: activated,
     isGroupActive: activated,
@@ -46,7 +49,6 @@ function fakePanelApi(activated: boolean) {
     onDidActiveChange: () => disposable,
     onDidActiveGroupChange: () => disposable,
     onDidGroupChange: () => disposable,
-    onDidLocationChange: () => disposable,
     onDidVisibilityChange: () => disposable,
     updateParameters: () => {},
     setTitle: () => {},

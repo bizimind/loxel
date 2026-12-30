@@ -3,6 +3,8 @@
  * imports so any component can mark itself without pulling in the navigation logic.
  */
 
+import type { DockviewApi, IDockviewPanel } from "dockview-react";
+
 import type { PanelId } from "@/store/panel-config";
 
 /**
@@ -74,6 +76,23 @@ export function panelAutofocusProps() {
  */
 export function sidebarEntryProps(id: string) {
   return { [SIDEBAR_ENTRY_ATTR]: id };
+}
+
+/** The element a panel's content is in outside its own content element, if any. */
+export function panelHost(panelId: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[${PANEL_OWNER_ATTR}="${CSS.escape(panelId)}"]`);
+}
+
+/**
+ * The center panel holding DOM focus: the one whose content it is in (laid outside its group,
+ * panel-content-layer.tsx), or the shown one of the group whose tab row it is in.
+ */
+export function panelHoldingFocus(api: DockviewApi): IDockviewPanel | undefined {
+  const focused = document.activeElement;
+  if (!focused) return undefined;
+  const owner = focused.closest(`[${PANEL_OWNER_ATTR}]`)?.getAttribute(PANEL_OWNER_ATTR);
+  if (owner) return api.getPanel(owner);
+  return api.groups.find((group) => group.element.contains(focused))?.activePanel;
 }
 
 /**

@@ -35,7 +35,7 @@ function usePointerIntent() {
 /**
  * The side panels' toggles (the left zone's): a small grip cut into the left edge of the first card,
  * which grows into a notch holding the toggles once the pointer rests on it, while one of them has
- * keyboard focus, or while one of them is dragged to reorder it (index.css). It sits on the work
+ * keyboard focus, or while one of them is dragged to reorder it (toolbars.css). It sits on the work
  * area's edge, so it cuts into whichever card comes first: a side panel, or the editor area when none
  * is open. The whole notch is the drop target for its toggles. The grip carries a dot while a closed
  * panel has a badge, since the toggles' own dots are hidden with them.
@@ -52,13 +52,13 @@ export function SidePanelsNotch() {
     <ToolbarZone
       toolbar="left"
       className="side-notch"
-      // The notch's open height fits its items (index.css)
+      // The notch's open height fits its items (toolbars.css)
       style={{ "--notch-items": leftEntries.length } as React.CSSProperties}
       data-open={open || undefined}
       {...pointer}
       {...focusAreaProps("left-bar")}
     >
-      {/* While closed, a margin beside the notch that counts as on it (index.css) */}
+      {/* While closed, a margin beside the notch that counts as on it (toolbars.css) */}
       <span className="side-notch-reach" aria-hidden />
       <span className="side-notch-grip" data-badge={hasBadge || undefined} aria-hidden />
       <div className="side-notch-tools toolbar-drop-area toolbar-active-scope">

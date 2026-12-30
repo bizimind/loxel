@@ -9,7 +9,7 @@ const isScreenshot = import.meta.env.VITE_SCREENSHOT === "1";
  * The top of a column beside the editor area (worktree sidebar, tools bars) or of the empty editor
  * area. There is no title bar: the center's tab rows run along the window's top edge, and each side
  * column starts with a cap as tall as a tab row (`--title-row-h`, useWindowControls.ts), so the row
- * reads as one strip of chrome. Caps drag the window (`data-window-drag`, styled in index.css); the
+ * reads as one strip of chrome. Caps drag the window (`data-window-drag`, styled in window-chrome.css); the
  * left ones hold the traffic lights.
  */
 export function WindowCap({ className, children }: { className?: string; children?: ReactNode }) {

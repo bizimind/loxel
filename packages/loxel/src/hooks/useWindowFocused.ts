@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-/** On the root while the window doesn't have OS focus; the chrome dims (index.css). */
+/** On the root while the window doesn't have OS focus; the chrome dims (window-chrome.css). */
 const WINDOW_BLURRED_ATTR = "data-window-blurred";
 
 /**

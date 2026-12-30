@@ -23,7 +23,7 @@ const POPOVER_NAMES: Record<AppPanelId, string> = {
 /**
  * An app panel's header in the column (PanelHeader.tsx's shared row): its icon and title, what else
  * it offers (`children`: header buttons), then the switch back to its popover or dialog and Close.
- * As tall as the title row, and the window's drag handle like an empty tab row (index.css).
+ * As tall as the title row, and the window's drag handle like an empty tab row (app-panels.css).
  */
 export function AppPanelHeader({
   id,

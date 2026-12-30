@@ -20,7 +20,7 @@ export function appPanelProps(id: AppPanelId) {
 
 /**
  * Props for an app-wide button in its panel mode: pressed while the column shows its panel, which
- * the toolbar's app panel pill marks (`data-app-panel-toggle`, index.css).
+ * the toolbar's app panel pill marks (`data-app-panel-toggle`, toolbars.css).
  */
 export function appPanelToggleProps(pressed: boolean) {
   return { "data-app-panel-toggle": "", "aria-pressed": pressed };

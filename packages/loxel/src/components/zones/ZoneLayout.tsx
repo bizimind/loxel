@@ -50,7 +50,7 @@ export function ZoneLayout({ layoutKey, children }: { layoutKey: LayoutKey; chil
           {children}
         </div>
         {/* The left zone's toggles, on this row's left edge: placed by its height, above the bottom
-            zone. Last, so its drag region cut-out comes after the title row's (index.css). */}
+            zone. Last, so its drag region cut-out comes after the title row's (window-chrome.css). */}
         <SidePanelsNotch />
       </div>
       {hydrated && <Zone zone="bottom" layoutKey={layoutKey} />}
@@ -60,7 +60,7 @@ export function ZoneLayout({ layoutKey, children }: { layoutKey: LayoutKey; chil
 
 /**
  * One zone: its panels and the handle resizing it from the editor area's side. Opening and closing
- * it slides it in and out from the window's edge (index.css): its size runs between 0 and its own,
+ * it slides it in and out from the window's edge (window-chrome.css): its size runs between 0 and its own,
  * while its content keeps at least the zone's minimum size and is clipped meanwhile.
  */
 function Zone({ zone, layoutKey }: { zone: SidebarZone; layoutKey: LayoutKey }) {

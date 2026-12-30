@@ -22,7 +22,7 @@ export const PANEL_HEADER_BUTTON =
 
 /**
  * The panel's icon (its toolbar button's) on a tile, its title, and a count of what it lists. The
- * tile gets a ring while focus is in the panel (index.css).
+ * tile gets a ring while focus is in the panel (window-chrome.css).
  */
 export function PanelHeaderTitle({
   Icon,

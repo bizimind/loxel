@@ -18,7 +18,7 @@ import type { DockviewApi, IDockviewPanel } from "dockview-react";
 
 import { FOCUS_AREA_ATTR, PANEL_OWNER_ATTR } from "@/lib/focus-targets";
 
-import { cardOf, HOST_HIDDEN_ATTR } from "./panel-content-layer";
+import { cardOf, hasSize, HOST_HIDDEN_ATTR } from "./panel-content-layer";
 
 /** The animation's length and easing. */
 const MOVE = { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" } as const;
@@ -211,11 +211,6 @@ export function animateLayoutChanges(api: DockviewApi): () => void {
     for (const subscription of subscriptions) subscription.dispose();
     running?.end();
   };
-}
-
-/** Whether a box is laid out: a group a maximize hides has none. */
-function hasSize(rect: DOMRect): boolean {
-  return rect.width > 0 && rect.height > 0;
 }
 
 function animate(

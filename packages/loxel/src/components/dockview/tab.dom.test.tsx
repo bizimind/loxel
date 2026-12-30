@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { DockviewApi, DockviewPanelApi } from "dockview-react";
 
 import { localServerId } from "@/api/local-server";
-import { FOCUS_AREA_ATTR } from "@/lib/focus-targets";
 import { registerPanelFocus, resetPanelFocusRequest } from "@/lib/panel-focus";
 import { canRenameActiveTab, renameActiveTab } from "@/lib/tab-rename";
 import { HOME_LAYOUT_KEY } from "@/store/active-worktree";
@@ -278,27 +277,6 @@ describe("Rename Tab action", () => {
     renderTab();
     activateTabPanel();
     expect(canRenameActiveTab()).toBe(false);
-  });
-
-  test("is disabled while focus is in another center group (e.g. a browser page)", () => {
-    renderTab({ onRename: jest.fn() });
-    const activeGroup = activateTabPanel();
-    const center = document.createElement("div");
-    center.setAttribute(FOCUS_AREA_ATTR, "center");
-    const otherGroup = document.createElement("button");
-    center.append(activeGroup, otherGroup);
-    const inActiveGroup = document.createElement("button");
-    activeGroup.append(inActiveGroup);
-    document.body.append(center);
-
-    try {
-      otherGroup.focus();
-      expect(canRenameActiveTab()).toBe(false);
-      inActiveGroup.focus();
-      expect(canRenameActiveTab()).toBe(true);
-    } finally {
-      center.remove();
-    }
   });
 
   test("renaming a background tab returns focus to the active panel, not the tab's", async () => {

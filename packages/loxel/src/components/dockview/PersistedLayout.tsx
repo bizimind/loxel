@@ -53,8 +53,11 @@ function parseLayout(
   // A row of this prefix and version holds what this component serialized.
   const data = parseVersionedLayout(raw, version) as SerializedDockview | null;
   if (!data) return null;
+  if (prefix !== CENTER_LAYOUT_SCOPE) return data;
+  // Older layouts can hold floating groups, which the editor area no longer has
+  const docked = { ...data, floatingGroups: undefined, popoutGroups: undefined };
   // Only the editor area's groups are named outside their layout.
-  return prefix === CENTER_LAYOUT_SCOPE ? withGroupIds(data, layoutStorageKey(key)) : data;
+  return withGroupIds(docked, layoutStorageKey(key));
 }
 
 /**

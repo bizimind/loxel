@@ -70,8 +70,6 @@ export const WorktreeTabsSchema = z.object({
   maximized: z.string().nullable(),
   /** How the groups are arranged in the editor area; null when it has none. */
   layout: LayoutNodeSchema.nullable(),
-  /** The groups that float over the others, not in `layout`; left out when there are none. */
-  floating: z.array(z.string()).optional(),
   tabs: z.array(WorktreeTabSchema),
 });
 export type WorktreeTabs = z.infer<typeof WorktreeTabsSchema>;

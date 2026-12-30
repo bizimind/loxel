@@ -2,7 +2,7 @@
  * The side toolbars' items reorder by drag and drop within their own toolbar, in a phone's
  * rearranging style: while an item is dragged, its toolbar is outlined and its items wiggle, the
  * dragged item leaves its place, and a placeholder opens where it would land, following the pointer
- * (index.css). The left toolbar (the notch) holds the left zone's panels, the right one the
+ * (toolbars.css). The left toolbar (the notch) holds the left zone's panels, the right one the
  * app-wide buttons; neither takes the other's items. An item's slot is its wrapper
  * (`toolbarSlotProps`); the bottom zone's chips don't move.
  */
@@ -160,7 +160,7 @@ export function ToolbarZone({
       if (!e.dataTransfer.types.includes(dragType(toolbar))) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
-      // Mark the toolbar, and where the item would land, for the placeholder (index.css).
+      // Mark the toolbar, and where the item would land, for the placeholder (toolbars.css).
       const before = dropSlotAt(e.currentTarget, e.clientY);
       const toolbarEl = e.currentTarget;
       const marked = before
@@ -197,7 +197,7 @@ export function ToolbarDropSlot() {
  * A toolbar's active background: a pill drawn behind the toggle of its zone's open panel (`zone`),
  * or behind the button of the app panel the column shows (`app`), anchored to the button with CSS
  * anchor positioning, so it slides to the newly pressed one when the open panel changes
- * (index.css). Goes first in the element holding the toolbar's buttons.
+ * (toolbars.css). Goes first in the element holding the toolbar's buttons.
  */
 export function ToolbarActivePill({ kind }: { kind: "zone" | "app" }) {
   return <span className="toolbar-active-pill" data-kind={kind} aria-hidden />;

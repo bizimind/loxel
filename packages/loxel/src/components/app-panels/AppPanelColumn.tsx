@@ -16,10 +16,10 @@ import {
   useAppPanelsStore,
 } from "@/store/app-panels";
 
-/** How long the column takes to slide shut (index.css `--zone-slide`), keeping its panel meanwhile. */
+/** How long the column takes to slide shut (app-panels.css `--zone-slide`), keeping its panel meanwhile. */
 const SLIDE_MS = 220;
 
-/** How long a panel switched away from takes to fade out (index.css `.app-panel-leaving`). */
+/** How long a panel switched away from takes to fade out (app-panels.css `.app-panel-leaving`). */
 const FADE_MS = 160;
 
 /** The least the rest of the window keeps beside the column. */
@@ -34,7 +34,7 @@ const APP_PANELS: Record<AppPanelId, { Icon: LucideIcon; content: () => ReactNod
 /**
  * The app panel column at the window's right edge (store/app-panels.ts): beside the right toolbar,
  * outside the worktree's zones, so a worktree switch keeps it as it is, on the app-wide slab
- * (AppScope). It slides in and out from the window's edge like a zone (index.css), and is resized
+ * (AppScope). It slides in and out from the window's edge like a zone (app-panels.css), and is resized
  * from its inner edge, each panel keeping its own width. Its panel is mounted only while shown (and
  * while the column slides shut, inert): the Resource Monitor collects data only while it is open.
  */
@@ -94,7 +94,7 @@ export function AppPanelColumn() {
     >
       <div className="zone-clip absolute inset-0 overflow-hidden">
         {/* Anchored to the window's edge, so it slides in from there. On the slab itself, no card
-            (AppScope, index.css), its header in the title row's height. */}
+            (AppScope, app-panels.css), its header in the title row's height. */}
         <div
           // Ending a gutter above the window's bottom, as the worktree's cards do
           className="absolute inset-y-0 right-0 flex flex-col pb-(--gutter)"

@@ -799,7 +799,7 @@
 }
 
 /* While the window is unfocused, no group is the focused one: no underline, and every active tab
-   dimmed like an unfocused group's (the chrome itself dims in index.css). */
+   dimmed like an unfocused group's (the chrome itself dims in window-chrome.css). */
 :root[data-window-blurred]
   .card-dockview
   .dv-groupview
