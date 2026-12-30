@@ -1,6 +1,6 @@
 import type { PanelShot } from "../lib";
 import { clickPanelToggle } from "../lib";
-import { widenLeftDock } from "./_dock";
+import { resizeZone } from "./_dock";
 
 /** The diff viewer for the uncommitted change to src/server.ts, opened from the Changes panel. */
 const shot: PanelShot = {
@@ -11,7 +11,7 @@ const shot: PanelShot = {
     await clickPanelToggle(page, "Changes");
     const row = page.locator("button", { has: page.getByText("server.ts", { exact: true }) });
     await row.first().waitFor({ state: "visible" });
-    await widenLeftDock(page, 320);
+    await resizeZone(page, "left", 320);
     // Double-click selects the file and opens the diff viewer.
     await row.first().dblclick();
     await page

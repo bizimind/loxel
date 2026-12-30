@@ -1,5 +1,6 @@
 import type { PanelShot } from "../lib";
 import { clickPanelToggle } from "../lib";
+import { resizeZone } from "./_dock";
 
 /** Changes panel listing the fixture's uncommitted changes, with the modified file's diff open. */
 const shot: PanelShot = {
@@ -14,14 +15,7 @@ const shot: PanelShot = {
       .locator('[data-tree-path="scripts/report.py"]')
       .first()
       .waitFor({ state: "visible" });
-    // The left zone opens narrow; widen it by dragging the sash between it and the center.
-    const box = await page.locator(".dv-groupview", { has: row }).first().boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + box.width + 1, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(box.x + 300, box.y + box.height / 2, { steps: 5 });
-      await page.mouse.up();
-    }
+    await resizeZone(page, "left", 360);
     await row.dblclick();
     await page.locator(".monaco-editor .view-lines").first().waitFor({ state: "visible" });
     await page.mouse.move(800, 990);

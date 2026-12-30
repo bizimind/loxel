@@ -117,6 +117,19 @@ describe("ToolbarZone", () => {
     expect(ids(state().leftEntries)).toEqual(["comments", "projectFiles", "changes"]);
   });
 
+  test("a drop lands where the placeholder showed it, not where the drop measures again", () => {
+    renderBars();
+    fireEvent.dragStart(slot("comments"), {
+      dataTransfer: { setData: () => {}, setDragImage: () => {}, effectAllowed: "" },
+    });
+    // The placeholder opens before changes; the drop itself comes at the very top
+    drag("dragover", toolbar("left"), "left", "comments", 40);
+    drag("drop", toolbar("left"), "left", "comments", 5);
+
+    expect(ids(state().leftEntries)).toEqual(["projectFiles", "comments", "changes"]);
+    expect(toolbar("left").hasAttribute("data-reordering")).toBe(false);
+  });
+
   test("an app-wide button reorders within the right toolbar, for every worktree", () => {
     renderBars();
     expect(slot("settings").getAttribute("draggable")).toBe("true");

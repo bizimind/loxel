@@ -1,6 +1,6 @@
 import type { PanelShot } from "../lib";
 import { clickPanelToggle } from "../lib";
-import { widenLeftDock } from "./_dock";
+import { resizeZone } from "./_dock";
 
 /** Compare Files: src/catalog.ts against src/search.ts, started from the Project Files menu. */
 const shot: PanelShot = {
@@ -10,9 +10,9 @@ const shot: PanelShot = {
     const { page } = ctx;
     await ctx.open("src/catalog.ts");
     await clickPanelToggle(page, "Project Files");
-    const tree = page.locator(".dv-groupview:visible", { hasText: "package.json" }).first();
+    const tree = page.locator('[data-zone="left"]');
     await tree.waitFor({ state: "visible" });
-    await widenLeftDock(page, 320);
+    await resizeZone(page, "left", 320);
     const search = tree.getByText("search.ts", { exact: true });
     // Expand src/ unless the tree already revealed the open file.
     if (!(await search.first().isVisible())) {

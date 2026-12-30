@@ -101,11 +101,12 @@ export function startToolbarItemDrag(
     clearDropMarks();
     window.removeEventListener("dragover", offToolbar);
     window.removeEventListener("dragend", end, true);
-    window.removeEventListener("drop", end, true);
+    window.removeEventListener("drop", end);
   };
   window.addEventListener("dragover", offToolbar);
   window.addEventListener("dragend", end, true);
-  window.addEventListener("drop", end, true);
+  // Bubbling, so a toolbar's own drop handler reads where the placeholder showed the item first
+  window.addEventListener("drop", end);
 }
 
 /**
@@ -140,7 +141,14 @@ export function ToolbarZone({
       const id = e.dataTransfer.getData(dragType(toolbar));
       if (!isToolbarItem(id)) return;
       e.preventDefault();
-      const before = dropSlotAt(e.currentTarget, e.clientY)?.getAttribute(SLOT_ATTR);
+      // Where the placeholder showed it, as marked while dragging over (measuring again here would
+      // see the layout without the placeholder)
+      const toolbarEl = e.currentTarget;
+      const markedSlot = toolbarEl.querySelector(`[${DROP_BEFORE_ATTR}]`);
+      const slot =
+        markedSlot ??
+        (toolbarEl.hasAttribute(DROP_END_ATTR) ? null : dropSlotAt(toolbarEl, e.clientY));
+      const before = slot?.getAttribute(SLOT_ATTR);
       clearDropMarks();
       reorderToolbarItem(id, before && isToolbarItem(before) ? before : null);
     },
