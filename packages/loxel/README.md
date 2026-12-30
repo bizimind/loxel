@@ -119,7 +119,7 @@ Architecture, conventions and design rationale for contributors. Start with [doc
 
 - [docs/PROJECTS_AND_WORKTREES.md](docs/PROJECTS_AND_WORKTREES.md) — project and worktree models, worktree nesting, setup flows, `wt` integration, context switching, Others folders
 - [docs/GIT.md](docs/GIT.md) — git command and parser layer, status pipeline, diff selection and base resolution, commit graph, mutations
-- [docs/PANELS_AND_LAYOUT.md](docs/PANELS_AND_LAYOUT.md) — tool zones and the editor area, Home, panel registry and identity, opening and focus, tools bars, zone and layout persistence per worktree
+- [docs/PANELS_AND_LAYOUT.md](docs/PANELS_AND_LAYOUT.md) — tool zones and the editor area, Home, panel registry and identity, panel content hosts and layout animations, opening and focus, tools bars, zone and layout persistence per worktree
 - [docs/KEYBINDINGS.md](docs/KEYBINDINGS.md) — action registry, chords, focus navigation, find in panel, shortcuts inside webviews
 
 **Features**
