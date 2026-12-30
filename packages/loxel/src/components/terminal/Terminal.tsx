@@ -110,11 +110,6 @@ function isOnScreen(panelApi: DockviewPanelApi): boolean {
   return panelApi.isVisible && panelApi.group.api.isVisible;
 }
 
-/** Whether the panel is its group's shown tab, though the group can be hidden behind a maximized one. */
-function isGroupsShownTab(panelApi: DockviewPanelApi): boolean {
-  return panelApi.group.activePanel?.id === panelApi.id;
-}
-
 /**
  * Send the xterm's size, which makes this view the terminal's active one when other windows show
  * it too: the PTY takes the size, and only this view's input is written.
@@ -467,8 +462,8 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       return true;
     });
 
-    // WebGL only while visible: hidden tabs don't count against Chromium's context cap. Switching
-    // renderers changes the cell size; the ResizeObserver refits when the panel is shown again.
+    // WebGL while shown, and while hidden within the window's context budget (webgl-renderer.ts).
+    // Switching renderers changes the cell size; the ResizeObserver refits when shown again.
     const webglRenderer = createWebglRenderer(terminal, terminalId, () => {
       if (attachedRef.current && activeRef.current && isOnScreen(panelApi)) {
         fitAndSendResize(wsRef.current, terminalId, terminal, fitAddon);
@@ -479,19 +474,10 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       webglRenderer.setBidiText(s.terminal.bidiText),
     );
     // Deferred to act on where the state settles: saving a layout while a group is maximized shows
-    // and re-hides the other groups synchronously, which must not cost a WebGL context each time.
-    // A terminal behind a maximized group keeps its renderer: it is still its group's shown tab, and
-    // comes back with the restore. A background tab drops it once the window is idle: switching
-    // renderers redraws every row, which would stall a layout animation still running.
-    let detachLater = 0;
+    // and re-hides the other groups synchronously.
     const visibility = panelApi.onDidVisibilityChange(() => {
       queueMicrotask(() => {
-        if (disposed) return;
-        cancelIdleCallback(detachLater);
-        if (isOnScreen(panelApi)) webglRenderer.attach();
-        else if (!isGroupsShownTab(panelApi)) {
-          detachLater = requestIdleCallback(() => webglRenderer.detach(), { timeout: 2000 });
-        }
+        if (!disposed) webglRenderer.setShown(isOnScreen(panelApi));
       });
     });
 
@@ -504,7 +490,7 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
     void loadTerminalFont().then(() => {
       if (disposed) return;
       terminal.open(container);
-      if (panelApi.isVisible) webglRenderer.attach();
+      webglRenderer.setShown(isOnScreen(panelApi));
       // Focus asked for before open() found no textarea yet; it waits for this.
       notifyPanelReady(panelApi.id);
       rafId = requestAnimationFrame(() => {
@@ -618,7 +604,6 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       unsubReconnect();
       unsubBidiText();
       visibility.dispose();
-      cancelIdleCallback(detachLater);
       webglRenderer.detach();
       terminal.dispose();
       xtermRef.current = null;
