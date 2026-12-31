@@ -5,7 +5,7 @@ import type { AddWorktreePlan, CreateWorktreeOptions } from "@/api/client";
 import * as api from "@/api/client";
 import { wsClientOf } from "@/api/client";
 import type { WorktreeEntry } from "@/api/git-models";
-import { localServerId, whenLocalServerKnown } from "@/api/local-server";
+import { localServerId } from "@/api/local-server";
 import type { EnrichedProject } from "@/api/project-model";
 import { hasConnection } from "@/api/server-connection";
 import {
@@ -130,16 +130,6 @@ const PERSISTED_KEYS = ["customOrder", "archivedRefs", "collapsedRefs"] as const
 type PersistedKey = (typeof PERSISTED_KEYS)[number];
 export type PersistedProjectState = Pick<ProjectState, PersistedKey>;
 
-/**
- * The names each list was saved under before, read when an entry has none by its current name.
- * Archive replaced "hide", so worktrees saved as hidden come back archived.
- */
-const EARLIER_NAMES: Record<PersistedKey, readonly string[]> = {
-  customOrder: [],
-  archivedRefs: ["archivedPaths", "hiddenPaths"],
-  collapsedRefs: ["collapsedPaths"],
-};
-
 /** The persisted lists of every project that has any, by project key. */
 export function persistedProjectStates(
   byProject: Readonly<Record<WorktreeRefKey, ProjectState>>,
@@ -162,48 +152,30 @@ function projectEntries(
 }
 
 /**
- * The start of an absolute path, POSIX or Windows (`C:\` or `C:/`). A ref's string form never
- * starts like one: it starts with its server's id, a UUID.
- */
-const ABSOLUTE_PATH_START = /^(?:\/|[A-Za-z]:[\\/])/;
-
-/**
- * A ref as saved: its string form, or a bare path saved before lists held refs. A bare path is
- * taken to be on `server`, the server whose window saved it, so a user's order and archive survive
- * the change; it is saved back as a ref.
- */
-function savedRef(text: string, server: ServerId): WorktreeRef {
-  if (ABSOLUTE_PATH_START.test(text)) return worktreeRef(server, text);
-  return parseWorktreeRef(text) ?? worktreeRef(server, text);
-}
-
-/**
  * `byProject` with saved lists (untrusted: from storage or another window) applied over each
- * project's entry, keeping its runtime data (worktree list, etc.). Projects and worktrees saved as
- * bare paths are read as on `server`, the window's own.
+ * project's entry, keeping its runtime data (worktree list, etc.). Keys and items that are not refs
+ * are skipped.
  */
 export function mergePersistedProjectStates(
   byProject: Readonly<Record<WorktreeRefKey, ProjectState>>,
   saved: unknown,
-  server: ServerId,
 ): Record<WorktreeRefKey, ProjectState> {
   const merged = { ...byProject };
   if (!saved || typeof saved !== "object") return merged;
   for (const [savedKey, entry] of Object.entries(saved)) {
     if (!entry || typeof entry !== "object") continue;
-    const project = savedRef(savedKey, server);
+    const project = parseWorktreeRef(savedKey);
+    if (!project) continue;
     const key = formatWorktreeRef(project);
     const next: ProjectState = { ...(merged[key] ?? { worktrees: [] }) };
     const record = entry as Record<string, unknown>;
     for (const list of PERSISTED_KEYS) {
-      const value = [list, ...EARLIER_NAMES[list]]
-        .map((name) => record[name])
-        .find((v): v is unknown[] => Array.isArray(v));
-      if (!value) continue;
-      next[list] = value.flatMap((item) =>
-        // A project's worktrees are on its server.
-        typeof item === "string" ? [formatWorktreeRef(savedRef(item, project.server))] : [],
-      );
+      const value = record[list];
+      if (!Array.isArray(value)) continue;
+      next[list] = value.flatMap((item: unknown) => {
+        const ref = typeof item === "string" ? parseWorktreeRef(item) : null;
+        return ref ? [formatWorktreeRef(ref)] : [];
+      });
     }
     merged[key] = next;
   }
@@ -796,18 +768,7 @@ export const useWorktreeStore = create<WorktreeState>()(
       }),
       {
         name: `${STORAGE_PREFIX}-worktrees`,
-        // Lists saved before they held refs hold bare paths, which name the window's server, so
-        // they load once it is known.
-        storage: createJSONStorage(() => ({
-          ...serverWorktreesStorage,
-          getItem: async (name: string) => {
-            // Started at once, only the result waits for the server: the later the saved lists
-            // arrive, the likelier a store update lands first and saves empty lists over them.
-            const saved = serverWorktreesStorage.getItem(name);
-            await whenLocalServerKnown();
-            return saved;
-          },
-        })),
+        storage: createJSONStorage(() => serverWorktreesStorage),
         partialize: (state) => ({ byProject: persistedProjectStates(state.byProject) }),
         merge: (persisted, current) => {
           if (!persisted || typeof persisted !== "object" || !("byProject" in persisted)) {
@@ -815,11 +776,7 @@ export const useWorktreeStore = create<WorktreeState>()(
           }
           return {
             ...current,
-            byProject: mergePersistedProjectStates(
-              current.byProject,
-              persisted.byProject,
-              localServerId(),
-            ),
+            byProject: mergePersistedProjectStates(current.byProject, persisted.byProject),
           };
         },
       },
