@@ -53,6 +53,15 @@ export function HomeCenter() {
   );
 }
 
+/** Whether `pressed`, a tab under the pointer's press, is another tab of `panel`'s group. */
+function isOtherTabOfGroup(panel: IDockviewPanel, pressed: Element | null): boolean {
+  return (
+    pressed !== null &&
+    panel.group.element.contains(pressed) &&
+    !pressed.contains(panel.view.tab.element)
+  );
+}
+
 function CenterLayout({
   layoutKey,
   components,
@@ -65,6 +74,12 @@ function CenterLayout({
   // The layout this instance belongs to: the one shown at mount.
   const layoutKeyRef = useRef(layoutKey);
   const containerRef = useRef<HTMLDivElement>(null);
+  /** The tab the pointer was just pressed on, until the next frame. */
+  const pressedTabRef = useRef<Element | null>(null);
+  const notePressedTab = useCallback((e: React.PointerEvent) => {
+    pressedTabRef.current = (e.target as Element).closest(".dv-tab");
+    requestAnimationFrame(() => (pressedTabRef.current = null));
+  }, []);
   const [api, setApi] = useState<DockviewApi | null>(null);
   useWindowDragHeaders(api, containerRef);
 
@@ -94,7 +109,16 @@ function CenterLayout({
     const requestFocus = (panel: IDockviewPanel | undefined) => {
       if (panel) requestPanelFocus(panel.id, panel.view.content.element);
     };
-    api.onDidActivePanelChange((event) => requestFocus(event.panel));
+    api.onDidActivePanelChange(({ panel }) => {
+      if (!panel || !isOtherTabOfGroup(panel, pressedTabRef.current)) return requestFocus(panel);
+      // A press on a tab activates its group first, with the tab it was showing, and the pressed tab
+      // in the next frame, if the press switches to it (not on its close button). Focus given to
+      // this panel meanwhile could undo that: a browser page activates its own panel as it takes
+      // focus.
+      requestAnimationFrame(() => {
+        if (panel === api.activePanel) requestFocus(panel);
+      });
+    });
     api.onDidMovePanel(({ panel }) => {
       if (panel === api.activePanel) requestFocus(panel);
     });
@@ -110,7 +134,12 @@ function CenterLayout({
   }, []);
 
   return (
-    <div ref={containerRef} className="h-full" {...focusAreaProps("center")}>
+    <div
+      ref={containerRef}
+      className="h-full"
+      onPointerDownCapture={notePressedTab}
+      {...focusAreaProps("center")}
+    >
       <PanelContentLayer>
         <PersistedLayoutComponent
           className="dockview-theme-abyss card-dockview h-full"
