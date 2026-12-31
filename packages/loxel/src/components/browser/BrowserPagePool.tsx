@@ -216,7 +216,10 @@ function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
   const show = () =>
     setVisible(
       host,
-      hasSize(slot.element.getBoundingClientRect()) &&
+      // Saving the layout restores a maximized group and maximizes it again at once: hidden again,
+      // the slot still has its size, and nothing resizes to tell when it is gone
+      slot.api.isVisible &&
+        hasSize(slot.element.getBoundingClientRect()) &&
         slot.element.checkVisibility({ visibilityProperty: true }),
     );
   const stopTracking = trackHost(slot.api, host, { keepsSize: true });

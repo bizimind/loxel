@@ -32,6 +32,9 @@ const { BrowserPagePool, BrowserPageSlot } = await import("./BrowserPagePool");
 
 const disposable = { dispose: () => {} };
 
+/** Tells the page that dockview changed its panel's visibility. */
+let reportVisibility = () => {};
+
 /** A browser panel's api, activated or not, recording `setActive` calls. */
 function fakePanelApi(activated: boolean) {
   const setActive = mock(() => {
@@ -43,13 +46,17 @@ function fakePanelApi(activated: boolean) {
     id: "browser-test",
     group: { id: "g0001", element: group },
     renderer: "onlyWhenVisible",
+    isVisible: true,
     isActive: activated,
     isGroupActive: activated,
     setActive,
     onDidActiveChange: () => disposable,
     onDidActiveGroupChange: () => disposable,
     onDidGroupChange: () => disposable,
-    onDidVisibilityChange: () => disposable,
+    onDidVisibilityChange: (listener: () => void) => {
+      reportVisibility = listener;
+      return disposable;
+    },
     updateParameters: () => {},
     setTitle: () => {},
   } as unknown as DockviewPanelApi;
@@ -197,4 +204,18 @@ describe("an incognito tab's slot", () => {
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(useBrowserPages.getState().pages["browser-incognito"]).toBeUndefined();
   });
+});
+
+test("a page dockview hides is hidden at once, though its slot still has its size", () => {
+  const { panel, webview, slot } = renderPage();
+  const host = webview.closest<HTMLElement>("[data-panel-owner]")!;
+  slot.getBoundingClientRect = () => new DOMRect(0, 0, 300, 400);
+  slot.checkVisibility = () => true;
+  reportVisibility();
+  expect(host.style.visibility).toBe("");
+
+  // As when saving the layout maximizes another group again
+  Object.assign(panel.api, { isVisible: false });
+  reportVisibility();
+  expect(host.style.visibility).toBe("hidden");
 });
