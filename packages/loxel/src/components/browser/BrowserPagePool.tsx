@@ -150,12 +150,6 @@ export function BrowserPageSlot({
   // The layout the panel is in, the one shown when it mounts.
   const [layoutKey] = useState(activeLayoutKey);
 
-  // Layouts saved before browser panels used the "always" renderer restore with the default
-  // renderer; upgrade them so a background tab's slot keeps its group's size, and its page with it.
-  useEffect(() => {
-    if (panelApi.renderer !== "always") panelApi.setRenderer("always");
-  }, [panelApi]);
-
   // Only the first URL: the page navigates on its own after that.
   const urlRef = useRef(url);
   useLayoutEffect(() => {

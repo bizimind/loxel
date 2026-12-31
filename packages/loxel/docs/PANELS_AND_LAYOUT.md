@@ -63,7 +63,7 @@ File-backed ids embed the absolute path, so a file has at most one editor tab pe
 
 A center group's id is `g` and four hex digits (`g7f3a`), drawn by `newGroupId` in [group-ids.ts](../src/components/dockview/group-ids.ts) and passed to dockview as its `groupIdGenerator`. Every way of making a group goes through it (splits, drags, floating groups), and dockview draws again when the id is taken. The layout keeps the ids, so a group has the same one until it closes, across tab moves, worktree switches, reloads and restarts, and `loxel tabs` prints it (see [Listing tabs](TERMINALS.md#listing-tabs)). It is unique in its layout only.
 
-Layouts saved with dockview's own numeric ids get new ones as they are read (`withGroupIds`, called when [PersistedLayout.tsx](../src/components/dockview/PersistedLayout.tsx) parses a center layout), everywhere the layout names a group. They are derived from the old id and the layout's storage key instead of drawn, since `loxel tabs` reads the layout of a worktree not shown yet again on each call without saving it. The outer dockview keeps dockview's numbers: nothing outside its layout names its groups.
+The outer dockview keeps dockview's numbers: nothing outside its layout names its groups.
 
 ## Creating and opening panels
 

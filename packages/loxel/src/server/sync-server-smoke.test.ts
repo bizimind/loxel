@@ -3,6 +3,7 @@
  * that the in-process suites (`sync-*.test.ts`) mirror rather than run. `LOXEL_DEV=1` keeps the
  * server off the keychain, and a temporary state directory off the user's projects.
  */
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
@@ -120,6 +121,12 @@ describe.each(["bare", "regular"] as const)("real server, %s repo", (layout) => 
   beforeAll(async () => {
     repo = await createSyncRepo(layout);
     stateDir = realpathSync(mkdtempSync(path.join(tmpdir(), "loxel-sync-state-")));
+    using stores = new Database(path.join(stateDir, "stores.db"));
+    stores.exec("CREATE TABLE stores (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)");
+    const oldLayout = { version: 1, data: { grid: { root: { data: { id: "1" } } }, panels: {} } };
+    stores
+      .prepare("INSERT INTO stores VALUES (?, ?, '')")
+      .run(layoutCanonicalKey("center", "home"), JSON.stringify(oldLayout));
     const port = freePort();
     baseUrl = `http://127.0.0.1:${port}`;
     server = Bun.spawn(["bun", "src/server/index.ts", repo.root], {
@@ -216,6 +223,12 @@ describe.each(["bare", "regular"] as const)("real server, %s repo", (layout) => 
       rmSync(stateDir, { recursive: true, force: true });
     }
     repo?.cleanup();
+  });
+
+  test("data saved in an older format is migrated before the server answers", async () => {
+    const key = encodeURIComponent(layoutCanonicalKey("center", "home"));
+    const { value } = await readJson<{ value: string }>(`/api/stores/${key}`);
+    expect(JSON.parse(value).data.grid.root.data.id).toBe("gbe88");
   });
 
   test(

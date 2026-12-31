@@ -17,7 +17,6 @@ mock.module("@/api/client", () => ({
 
 const { PersistedLayoutComponent } = await import("./PersistedLayout");
 const { useLayoutServer } = await import("./panel-context");
-const { layoutCanonicalKey } = await import("@/lib/layout-key-schema");
 const { layoutKeyOf } = await import("@/store/active-worktree");
 
 const PATH = "/repo";
@@ -76,50 +75,5 @@ describe("PersistedLayoutComponent", () => {
     // there, so it never took the window's row of the same path.
     expect([...stored.keys()]).toHaveLength(1);
     expect([...stored.keys()].every((key) => key.endsWith(`:test:${PATH}`))).toBe(true);
-  });
-
-  test("restores a center layout saved with numeric group ids whole, and saves the new ids", async () => {
-    const leaf = (id: string, view: string) => ({
-      type: "leaf",
-      data: { id, views: [view], activeView: view },
-      size: 500,
-    });
-    const panel = (id: string) => [id, { id, contentComponent: "probe", params: {}, title: id }];
-    const data = {
-      grid: {
-        root: { type: "branch", data: [leaf("1", "a"), leaf("2", "b")], size: 800 },
-        width: 1000,
-        height: 800,
-        orientation: "HORIZONTAL",
-      },
-      panels: Object.fromEntries([panel("a"), panel("b")]),
-      activeGroup: "2",
-    };
-    stored.set(layoutCanonicalKey("center", PATH), JSON.stringify({ version: 1, data }));
-    const apiRef: { current: DockviewApi | null } = { current: null };
-    render(
-      <PersistedLayoutComponent
-        storagePrefix="center"
-        layoutKey={layoutKeyOf(HERE)}
-        layoutVersion={1}
-        createDefaultLayout={() => {}}
-        components={components}
-        apiRef={apiRef}
-      />,
-    );
-    await waitFor(() => expect(apiRef.current?.panels).toHaveLength(2));
-
-    const [first, second] = apiRef.current!.groups;
-    expect([first!.id, second!.id].every((id) => /^g[0-9a-f]{4}$/.test(id))).toBe(true);
-    expect([first!, second!].map((group) => group.panels.map(({ id }) => id))).toEqual([
-      ["a"],
-      ["b"],
-    ]);
-    expect(apiRef.current!.activeGroup).toBe(second);
-    const session = [...stored].find(([key]) => key.startsWith("layout:session:"));
-    expect(JSON.parse(session![1])).toMatchObject({
-      version: 1,
-      data: { activeGroup: second!.id },
-    });
   });
 });

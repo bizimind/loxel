@@ -6,5 +6,9 @@ if (process.argv.includes(LAUNCH_SERVICES_HELPER_FLAG)) {
   const { runLaunchServicesHelper } = await import("./launch-services-helper");
   await runLaunchServicesHelper();
 } else {
+  // Run migrations before any server module can read the data.
+  const { config } = await import("./config");
+  const { runMigrations } = await import("./migrations/run-migrations");
+  runMigrations(config.stateDir);
   await import("./server");
 }
