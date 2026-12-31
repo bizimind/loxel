@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import type { Page } from "@playwright/test";
-
 import { createContentAnchor } from "../../../src/lib/content-anchor";
 import type { PanelShot, ShotContext } from "../lib";
+import { clickPanelToggle } from "../lib";
+import { resizeZone } from "./_dock";
 
 const REVIEW_NAME = "Theme shot: uncommitted changes";
 const FILE = "src/server.ts";
@@ -68,27 +68,18 @@ async function ensureReview(ctx: ShotContext): Promise<void> {
   }
 }
 
-async function widenLeft(page: Page, inside: ReturnType<Page["locator"]>): Promise<void> {
-  const box = await page.locator(".dv-groupview", { has: inside }).first().boundingBox();
-  if (!box) return;
-  await page.mouse.move(box.x + box.width + 1, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + 240, box.y + box.height / 2, { steps: 5 });
-  await page.mouse.up();
-}
-
 /** Code review: a review with two comment threads, shown in the Comments panel and in the diff. */
 const shot: PanelShot = {
   description:
-    "Code review: Comments panel (right) listing a review's two threads on src/server.ts (one with a reply, one selected and expanded), the Changes panel (left), and the uncommitted diff of src/server.ts in the center with comment stripes and markers on the commented lines",
+    "Code review: Comments panel (left) listing a review's two threads on src/server.ts (one with a reply, one selected and expanded), and the uncommitted diff of src/server.ts in the center with comment stripes and markers on the commented lines",
   run: async (ctx) => {
     const { page } = ctx;
     await ensureReview(ctx);
     // Open the diff of the commented file.
-    await page.locator('[title="Changes"]').first().click();
+    await clickPanelToggle(page, "Changes");
     const row = page.locator(`[data-tree-path="${FILE}"]`).first();
     await row.waitFor({ state: "visible" });
-    await widenLeft(page, row);
+    await resizeZone(page, "left", 300);
     await row.dblclick();
     await page.locator(".monaco-editor .view-lines").first().waitFor({ state: "visible" });
     // Open the Comments panel and select the review there.
@@ -101,14 +92,8 @@ const shot: PanelShot = {
     await page.mouse.click(800, 990);
     const first = page.getByText("Can we import the product list").first();
     await first.waitFor({ state: "attached" });
-    // The right zone opens narrow; drag its sash left so the threads are readable.
-    const box = await page.locator(".dv-groupview", { has: first }).first().boundingBox();
-    if (box) {
-      await page.mouse.move(box.x - 1, box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width - 380, box.y + box.height / 2, { steps: 5 });
-      await page.mouse.up();
-    }
+    // Comments shares the left zone with Changes: wide enough for the threads to read
+    await resizeZone(page, "left", 440);
     await first.waitFor({ state: "visible" });
     await ctx.settle();
     // Expand the thread with a reply.

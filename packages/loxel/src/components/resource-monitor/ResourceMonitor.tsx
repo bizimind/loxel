@@ -29,6 +29,7 @@ import {
   matchesQuery,
   totalUsage,
 } from "@/lib/resource-tree";
+import { cn } from "@/lib/utils";
 import { useMonitorTabs, useResourceUsage } from "@/queries/use-resource-usage";
 import { useSettingsStore } from "@/store/settings-store";
 import { useUIStore } from "@/store/ui";
@@ -103,12 +104,23 @@ const endedTogether = (node: ResourceNode, parent: ResourceNode | undefined) =>
 interface ResourceMonitorProps {
   /** Called when the user goes to a tab or worktree. */
   onLeave: () => void;
+  /**
+   * Whether the filter field takes focus as it mounts: in the dialog, opened to look something up.
+   * Not in the app panel, which takes focus only when asked, and mounts on startup when left open.
+   */
+  focusFilter?: boolean;
+  /** In the app panel: the filter field takes the room left, so the controls stay on one row. */
+  inPanel?: boolean;
 }
 
 /**
  * What everything Loxel runs uses, as a tree or a flat list. See docs/RESOURCE_MONITOR.md.
  */
-export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
+export function ResourceMonitor({
+  onLeave,
+  focusFilter = true,
+  inPanel = false,
+}: ResourceMonitorProps) {
   const { data: usage, error, refetch } = useResourceUsage();
   const names = useResourceNames();
   const tabs = useMonitorTabs(usage, names.worktrees);
@@ -246,7 +258,9 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
 
   // A modal dialog moves the focus when it opens, and only looks for the HTML attribute. React's
   // autoFocus does not set it.
-  useLayoutEffect(() => filterRef.current?.setAttribute("autofocus", ""), []);
+  useLayoutEffect(() => {
+    if (focusFilter) filterRef.current?.setAttribute("autofocus", "");
+  }, [focusFilter]);
 
   const enterTable = (e: KeyboardEvent) => {
     if (getTreeActionForEvent(e) !== "tree.focusNext") return;
@@ -324,7 +338,11 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
     [onLeave, showFailure],
   );
 
-  const isReady = isHistory ? history.rows !== undefined : usage !== undefined;
+  // Live, the table waits for the second sample, the first with CPU use, which it is sorted by at
+  // first: shown at the first, its rows would all move as the CPU use came in.
+  const isReady = isHistory
+    ? history.rows !== undefined
+    : usage !== undefined && usage.machine.cpuPercent !== null;
 
   const setFrozen = useCallback(
     (node: ResourceNode, isFrozen: boolean) => {
@@ -344,13 +362,14 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
         <Input
           ref={filterRef}
           type="search"
-          autoFocus
+          autoFocus={focusFilter}
           aria-label="Filter"
           placeholder={isHistory ? "Filter by name" : "Filter by name or command"}
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           onKeyDown={enterTable}
-          className="h-7 w-56 px-2 text-xs"
+          // In the panel it takes the room left, so the controls stay on one row
+          className={cn("h-7 px-2 text-xs", inPanel ? "w-auto min-w-32 flex-1" : "w-56")}
         />
         <GroupFilter className="ml-auto" />
       </div>
@@ -392,8 +411,8 @@ export function ResourceMonitor({ onLeave }: ResourceMonitorProps) {
         <p className="text-muted-foreground p-5 text-xs">Reading processes…</p>
       )}
       {isHistory
-        ? isRecorded && <HistoryPanel view={history} />
-        : usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} />}
+        ? isRecorded && <HistoryPanel view={history} boxed={inPanel} />
+        : usage && loxel && <UsageSummary loxel={loxel} machine={usage.machine} boxed={inPanel} />}
       {menu && (
         <RowMenu
           menu={menu}

@@ -128,7 +128,7 @@ function BranchesTab(_props: IDockviewPanelHeaderProps) {
   return (
     <div className="flex w-full flex-col">
       <div className="flex items-center justify-between px-3 py-1.5">
-        <h2 className="text-foreground text-sm font-medium">Branches</h2>
+        <h2 className="text-foreground text-[13px] font-semibold">Branches</h2>
         <div className="flex items-center gap-0.5">
           <Button
             variant="ghost"
@@ -155,7 +155,7 @@ function BranchesTab(_props: IDockviewPanelHeaderProps) {
         </div>
       </div>
       {showCreateForm && (
-        <div className="border-border flex gap-1 border-t px-2 py-1.5">
+        <div className="flex gap-1 px-2 py-1.5">
           <Input
             autoFocus
             placeholder="New branch name"
@@ -387,7 +387,7 @@ function GraphPanelHeader() {
     (searchFilters.dateRange !== "all" ? 1 : 0);
 
   return (
-    <div className="border-border bg-card flex h-9 shrink-0 items-center gap-2 border-b px-2">
+    <div className="flex h-9 shrink-0 items-center gap-2 px-2">
       {/* Search input */}
       <div className="relative max-w-48 flex-1">
         <SearchIcon className="text-muted-foreground absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
@@ -395,7 +395,7 @@ function GraphPanelHeader() {
           placeholder="Search commits..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="h-7 pl-8 text-xs"
+          className="h-7 rounded-full pl-8 text-xs"
         />
       </div>
 
@@ -405,7 +405,7 @@ function GraphPanelHeader() {
         <DropdownMenu>
           <DropdownMenuTrigger
             className={cn(
-              "hover:bg-muted flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
+              "hover:bg-muted flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
               searchFilters.branches.length > 0 && "bg-primary/10 text-link",
             )}
             title="Filter by branch"
@@ -413,7 +413,7 @@ function GraphPanelHeader() {
             <GitBranchIcon className="size-3.5" />
             <span className="hidden sm:inline">Branch</span>
             {searchFilters.branches.length > 0 && (
-              <span className="bg-primary text-primary-foreground rounded px-1 text-[10px]">
+              <span className="bg-primary text-primary-foreground rounded-full px-1.5 text-[10px]">
                 {searchFilters.branches.length}
               </span>
             )}
@@ -457,7 +457,7 @@ function GraphPanelHeader() {
         <DropdownMenu>
           <DropdownMenuTrigger
             className={cn(
-              "hover:bg-muted flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
+              "hover:bg-muted flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
               searchFilters.users.length > 0 && "bg-primary/10 text-link",
             )}
             title="Filter by author"
@@ -465,7 +465,7 @@ function GraphPanelHeader() {
             <UserIcon className="size-3.5" />
             <span className="hidden sm:inline">User</span>
             {searchFilters.users.length > 0 && (
-              <span className="bg-primary text-primary-foreground rounded px-1 text-[10px]">
+              <span className="bg-primary text-primary-foreground rounded-full px-1.5 text-[10px]">
                 {searchFilters.users.length}
               </span>
             )}
@@ -509,7 +509,7 @@ function GraphPanelHeader() {
         <DropdownMenu>
           <DropdownMenuTrigger
             className={cn(
-              "hover:bg-muted flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
+              "hover:bg-muted flex h-7 items-center gap-1 rounded-full px-2.5 text-xs transition-colors",
               searchFilters.dateRange !== "all" && "bg-primary/10 text-link",
             )}
             title="Filter by date"
@@ -551,7 +551,7 @@ function GraphPanelHeader() {
         {/* Branch filter preset (graph display) */}
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="hover:bg-muted flex h-7 items-center gap-1.5 rounded-md px-2 text-xs"
+            className="hover:bg-muted flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs"
             title="Filter branches"
           >
             <FilterIcon className="size-3.5" />

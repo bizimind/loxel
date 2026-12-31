@@ -11,7 +11,7 @@ Loxel has a built-in code review system that lives in the Comments panel. Commen
 
 ## Starting a review session
 
-Click **Reviews** in the Comments panel header. A dropdown opens; click the new review icon, accept or change the suggested name, then press `Enter` or click **Create**. The session is automatically selected and set as active.
+Click the **Reviews** button (a speech bubble with a plus) in the Comments panel header; once a review is selected, the button shows its name. A dropdown opens; click the new review icon, accept or change the suggested name, then press `Enter` or click **Create**. The session is automatically selected and set as active.
 
 You can have multiple named sessions per repo — one per feature, one per agent run, whatever fits your workflow. In the dropdown, check several sessions to see all their threads at once; the star marks the active session, where new comments go. The pencil icon renames a session. Which sessions are selected and active is remembered per worktree.
 

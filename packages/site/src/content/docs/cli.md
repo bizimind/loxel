@@ -203,7 +203,7 @@ This setting keeps agents polite; it isn't a security boundary. It applies to ag
 
 ### How the tabs are arranged
 
-`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g7f3a` is on the left, with `g04c9` over `gb21e` to its right. It is `null` when there are no groups. Floating groups are listed in `floating` instead, when there are any. A group with no tabs in the list is empty or holds only incognito tabs.
+`layout` shows how the groups of the editor area are arranged. It is a group, or `children` that sit `left-to-right` or `top-to-bottom`, in that order, and a child can be split again. Above, `g7f3a` is on the left, with `g04c9` over `gb21e` to its right. It is `null` when there are no groups. A group with no tabs in the list is empty or holds only incognito tabs.
 
 A group keeps its id until it closes: moving tabs, switching worktrees, reloading and restarting Loxel don't change it. Ids are unique within a worktree's layout, not across worktrees.
 

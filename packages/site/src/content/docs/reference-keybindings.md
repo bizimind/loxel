@@ -13,22 +13,22 @@ For what each feature does, see [Terminals](/docs/terminals), [Drafts](/docs/dra
 
 ## Panel management
 
-| Action                              | Shortcut                                                     |
-| ----------------------------------- | ------------------------------------------------------------ |
-| New terminal                        | `Cmd+T` or `` Ctrl+Shift+` ``                                |
-| New markdown draft                  | `Cmd+Shift+M`                                                |
-| New drawing                         | `Cmd+Shift+D`                                                |
-| New browser                         | `Cmd+N` or `Cmd+Shift+B`                                     |
-| New incognito tab                   | `Cmd+Shift+N`                                                |
-| New tab of the active panel's type  | `Cmd+\` then `Enter`                                         |
-| Close panel                         | `Cmd+W`                                                      |
-| Reopen closed tab                   | `Cmd+Shift+T`                                                |
-| Rename the active tab               | `Cmd+Shift+R`                                                |
-| Maximize / restore the active group | `Ctrl+Shift+Enter`                                           |
-| Hard refresh a browser tab          | `Cmd+Shift+R` while the browser tab has focus                |
-| Bookmark a browser page             | `Cmd+D` while the browser tab has focus                      |
-| Next / previous tab                 | `Cmd+Shift+]` / `Cmd+Shift+[`, `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Focus panel 1–9                     | `Cmd+1` – `Cmd+9`                                            |
+| Action                               | Shortcut                                                     |
+| ------------------------------------ | ------------------------------------------------------------ |
+| New terminal                         | `Cmd+T` or `` Ctrl+Shift+` ``                                |
+| New markdown draft                   | `Cmd+Shift+M`                                                |
+| New drawing                          | `Cmd+Shift+D`                                                |
+| New browser                          | `Cmd+N` or `Cmd+Shift+B`                                     |
+| New incognito tab                    | `Cmd+Shift+N`                                                |
+| New tab of the active panel's type   | `Cmd+\` then `Enter`                                         |
+| Close panel                          | `Cmd+W`                                                      |
+| Reopen closed tab                    | `Cmd+Shift+T`                                                |
+| Rename the active tab                | `Cmd+Shift+R`                                                |
+| Maximize / restore the focused group | `Ctrl+Shift+Enter`                                           |
+| Hard refresh a browser tab           | `Cmd+Shift+R` while the browser tab has focus                |
+| Bookmark a browser page              | `Cmd+D` while the browser tab has focus                      |
+| Next / previous tab                  | `Cmd+Shift+]` / `Cmd+Shift+[`, `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Focus panel 1–9                      | `Cmd+1` – `Cmd+9`                                            |
 
 `Cmd+Shift+R` depends on focus: in a browser tab, its page or its toolbar, it reloads the page and bypasses the cache; anywhere else it renames the active tab. Settings > Keybindings lists them as **Hard Refresh Browser Tab** and **Rename Tab**, and remapping one leaves the other on `Cmd+Shift+R`.
 
@@ -49,11 +49,11 @@ Splits are chords: press `Cmd+\`, release, then press the next key. The status b
 
 ## Focus and panel movement
 
-| Action                                                        | Shortcut           |
-| ------------------------------------------------------------- | ------------------ |
-| Move focus between groups, tool bars and the worktree sidebar | `Ctrl+Shift+Arrow` |
-| Move the active tab to the adjacent group                     | `Ctrl+Cmd+Arrow`   |
-| Collapse / expand the focused sidebar or panel                | `Ctrl+Shift+Space` |
+| Action                                                                                                                                                                  | Shortcut           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Move focus between groups, tool panels and the worktree sidebar                                                                                                         | `Ctrl+Shift+Arrow` |
+| Move what has focus: the active tab to the adjacent group, a side panel or toolbar button up or down in its bar, a worktree among its siblings or in and out of nesting | `Ctrl+Cmd+Arrow`   |
+| Collapse / expand the focused sidebar or panel                                                                                                                          | `Ctrl+Shift+Space` |
 
 ---
 

@@ -76,7 +76,7 @@ export function TreeRow({
         // editor or diff viewer) is solid. Light --primary is pale, so the light theme draws the
         // focused row as an accent outline only, which never reads as a second selected row.
         className={cn(
-          "focus:ring-ring/55 dark:focus:ring-ring flex w-full items-center gap-1.5 rounded-md py-1 pr-3 text-left text-xs outline-0 focus:ring-1 focus:ring-inset",
+          "focus:ring-ring/55 dark:focus:ring-ring corner-superellipse flex w-full items-center gap-1.5 rounded-lg py-1 pr-3 text-left text-xs outline-0 focus:ring-1 focus:ring-inset",
           isActive
             ? isPanelActive
               ? "bg-primary hover:bg-primary focus:bg-primary"

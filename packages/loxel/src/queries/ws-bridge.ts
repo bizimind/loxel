@@ -27,7 +27,7 @@ import { projectRef, useProjectStore } from "@/store/projects";
 import { useSchemaConsentStore } from "@/store/schema-consent";
 import { consumeNonce } from "@/store/server-storage";
 import { applyStoreUpdate } from "@/store/store-sync";
-import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
+import { isSidebarPanelOpen } from "@/store/tools-bar";
 import { useWorktreeStore } from "@/store/worktrees";
 
 import {
@@ -208,13 +208,7 @@ export function useWsBridge(): void {
 function bridgeConnection({ server: connectionServer, ws }: ServerConnection): () => void {
   ws.connect();
 
-  const getLogsIsActive = (): boolean => {
-    const { activeLeftPanel, activeBottomPanel, activeRightPanel } =
-      getCurrentWorktreeToolsBar().getState();
-    return (
-      activeLeftPanel === "logs" || activeBottomPanel === "logs" || activeRightPanel === "logs"
-    );
-  };
+  const getLogsIsActive = (): boolean => isSidebarPanelOpen("logs");
 
   const unsubscribe = ws.subscribe((message: WsMessage, server: ServerId) => {
     // The window's own state and settings come from its own server alone (`localConnection`).

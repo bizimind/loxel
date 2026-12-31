@@ -63,7 +63,7 @@ You can also say what to do as you quit, whatever the setting:
 
 Installing an update with **Install & Restart** keeps your terminals running the same way. Now and then an update changes how Loxel talks to the shells it keeps running, and can't take over the ones running now. Loxel tells you before you install it:
 
-- The top bar's **Update** button shows a warning sign, and **Settings > General** says **This update restarts 3 terminals** (or **may restart**, for a release that doesn't say).
+- The **Update** button in the status bar (at the top right of the window on Home) shows a warning dot, and **Settings > General** says **This update restarts 3 terminals** (or **may restart**, for a release that doesn't say).
 - **Install & Restart** asks first, and lists the terminals that still have a program running, such as an agent or a dev server, so you can let them finish. Cancel to install later.
 
 If Loxel ever has to end terminals it can't talk to when it starts, after you install an older version for example, a notification says how many: **3 terminals were ended (incompatible terminal host)**.

@@ -3,6 +3,7 @@ import { useMemo } from "react";
 
 import type { CommitInfo } from "@/api/git-models";
 import { UNCOMMITTED_PREFIX } from "@/api/git-models";
+import { PANEL_HEADER_BUTTON } from "@/components/panels/PanelHeader";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -132,13 +133,11 @@ export function BranchCommitDropdown() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        className={cn(
-          "text-muted-foreground hover:text-foreground flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors",
-          "hover:bg-muted",
-        )}
+        className={cn(PANEL_HEADER_BUTTON, "min-w-0 shrink px-1.5 text-[11px]")}
+        title={triggerLabel}
       >
-        <span className="max-w-32 truncate">{triggerLabel}</span>
-        <ChevronDownIcon className="size-3" />
+        <span className="truncate">{triggerLabel}</span>
+        <ChevronDownIcon className="size-3 shrink-0" />
       </DropdownMenuTrigger>
 
       <DropdownMenuContent

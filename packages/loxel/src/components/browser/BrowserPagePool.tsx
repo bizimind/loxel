@@ -8,9 +8,13 @@ import type { DockviewPanelApi } from "dockview-react";
 import { GlobeIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import {
+  activatePanel,
+  contentHostProps,
+  hasSize,
+  trackHost,
+} from "@/components/dockview/panel-content-layer";
 import { PanelErrorBoundary } from "@/components/dockview/panel-error-boundary";
-import { isActivatedPanel } from "@/hooks/usePanelActivationFocus";
-import { focusAreaProps } from "@/lib/focus-targets";
 import { frontendLog } from "@/lib/frontend-logger";
 import { onWebviewFocus } from "@/lib/webview-focus";
 import { activeLayoutKey, layoutServer, layoutWorktree } from "@/store/active-worktree";
@@ -18,12 +22,12 @@ import { useBrowserControl } from "@/store/browser-control";
 import { REVIEW_INTERVAL_MS, reviewBackgroundPages } from "@/store/browser-page-budget";
 import {
   type BrowserPage,
+  type PageSlot,
   attachBrowserPage,
   detachBrowserPage,
   getIncognitoTab,
   useBrowserPages,
 } from "@/store/browser-pages";
-import { activateEditorArea } from "@/store/tools-bar";
 
 import { CONTROL_FRAME_CLASS } from "./BrowserControlIndicator";
 import { BrowserPanel } from "./BrowserPanel";
@@ -34,8 +38,9 @@ const log = frontendLog.child("ui");
 export function BrowserPagePool() {
   const pages = useBrowserPages((s) => s.pages);
 
-  // While something is dragged in the window (a tab, a file from the tree), let it pass through the
-  // pages to their slots, where dockview's drop targets see it, as over its own panel content.
+  // While something is dragged in the window (a tab, a file from the tree), flag the root: the pages
+  // let it pass through to their slots, where dockview's drop targets see it, as over its own panel
+  // content, and the title row's drag regions take drops again (window-chrome.css).
   useEffect(() => {
     const root = document.documentElement;
     const start = () => root.toggleAttribute(DRAG_ATTR, true);
@@ -65,7 +70,7 @@ export function BrowserPagePool() {
 }
 
 /** Set on the document element while a drag started in the window is in progress. */
-const DRAG_ATTR = "data-browser-page-drag";
+const DRAG_ATTR = "data-dragging";
 
 const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserPage }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -76,7 +81,7 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
     const host = hostRef.current;
     if (!host) return;
     // In the background the page keeps its size, so it doesn't lay out again.
-    if (slot) return trackSlot(slot.element, host);
+    if (slot) return trackSlot(slot, host);
     setVisible(host, false);
     // A page loaded before its panel was ever shown (one browser control waits on) has no size of
     // its own yet: lay it out as if it filled the window, as a page opened in a tab would roughly.
@@ -88,16 +93,13 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
     }
   }, [slot]);
 
-  // Focus in the page activates its panel, its group and the editor area, as a click in dockview's
-  // own panel content does: the page is laid over the layout, so dockview never sees the click.
+  // Focus in the page activates its panel and its group, as a click in dockview's own panel content
+  // does: the page is laid over the layout, so dockview never sees the click.
   // Focus in its toolbar arrives as a focus event; focus moving into its <webview> doesn't.
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !slot) return;
-    const activate = () => {
-      if (!isActivatedPanel(slot.api)) slot.api.setActive();
-      activateEditorArea();
-    };
+    const activate = () => activatePanel(slot.api);
     const offWebviewFocus = onWebviewFocus(() => {
       if (host.contains(document.activeElement)) activate();
     });
@@ -109,11 +111,8 @@ const BrowserPageHost = memo(function BrowserPageHost({ page }: { page: BrowserP
   }, [slot]);
 
   return (
-    <div
-      ref={hostRef}
-      className="fixed overflow-hidden [[data-browser-page-drag]_&]:pointer-events-none"
-      {...focusAreaProps("center")}
-    >
+    // Over its slot, the whole of a group's card
+    <div ref={hostRef} {...contentHostProps(page.id)}>
       <PanelErrorBoundary panelName="browser" Icon={GlobeIcon} center>
         <BrowserPanel
           url={page.initialUrl}
@@ -150,10 +149,10 @@ export function BrowserPageSlot({
   // The layout the panel is in, the one shown when it mounts.
   const [layoutKey] = useState(activeLayoutKey);
 
-  // Layouts saved before browser panels used the "always" renderer restore with the default
-  // renderer; upgrade them so a background tab's slot keeps its group's size, and its page with it.
+  // Layouts saved while browser panels were rendered "always" (their pages now keep their group's
+  // size from its card) restore that way: render them as every panel is.
   useEffect(() => {
-    if (panelApi.renderer !== "always") panelApi.setRenderer("always");
+    if (panelApi.renderer === "always") panelApi.setRenderer("onlyWhenVisible");
   }, [panelApi]);
 
   // Only the first URL: the page navigates on its own after that.
@@ -183,42 +182,7 @@ export function BrowserPageSlot({
 // Positioning
 // ---------------------------------------------------------------------------
 
-/** Placement functions of the shown pages. */
-const placements = new Set<() => void>();
-let mutationObserver: MutationObserver | null = null;
-
-/**
- * Place every shown page. Runs from observer callbacks, which come before the next paint, so a page
- * moves in the same frame as its slot (dockview moves panel content in its own animation frame).
- */
-function placeAll(): void {
-  for (const place of placements) place();
-}
-
-/**
- * Re-place pages whenever anything in the window may have moved a slot without resizing it: an
- * inline style, class or `hidden` change (dockview positions, splits and hides panel content that
- * way; the sidebars resize that way) or a window resize. Only while a page is shown.
- */
-function watchLayout(): () => void {
-  if (!mutationObserver) {
-    mutationObserver = new MutationObserver(placeAll);
-    mutationObserver.observe(document.body, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style", "class", "hidden"],
-    });
-    window.addEventListener("resize", placeAll);
-  }
-  return () => {
-    if (placements.size > 0 || !mutationObserver) return;
-    mutationObserver.disconnect();
-    mutationObserver = null;
-    window.removeEventListener("resize", placeAll);
-  };
-}
-
-/** Set a style property only when it changes, so placing a page doesn't trigger another placement. */
+/** Set a style property only when it changes. */
 function setStyle(host: HTMLElement, property: "left" | "top" | "width" | "height", px: number) {
   const value = `${px}px`;
   if (host.style[property] !== value) host.style[property] = value;
@@ -244,42 +208,28 @@ function setVisible(host: HTMLElement, visible: boolean): void {
 }
 
 /**
- * The stacking level of the layer `slot` is in (its nearest positioned ancestor with a z-index),
- * so a page in a floating group stays above the docked ones as its slot does.
+ * Keep `host` over its group's card (`trackHost`), and shown only while `slot` is: a background
+ * tab's slot is out of the layout, and a hidden group's (another one maximized) has no size.
+ * Returns a stop function.
  */
-function stackingLevel(slot: HTMLElement): string {
-  for (let el = slot.parentElement; el; el = el.parentElement) {
-    const { zIndex, position } = getComputedStyle(el);
-    if (zIndex !== "auto" && position !== "static") return zIndex;
-  }
-  return "auto";
-}
-
-/** Keep `host` laid over `slot`, and shown only while `slot` is. Returns a stop function. */
-function trackSlot(slot: HTMLElement, host: HTMLElement): () => void {
-  const place = () => {
-    const rect = slot.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      setStyle(host, "left", rect.left);
-      setStyle(host, "top", rect.top);
-      setStyle(host, "width", rect.width);
-      setStyle(host, "height", rect.height);
-      const zIndex = stackingLevel(slot);
-      if (host.style.zIndex !== zIndex) host.style.zIndex = zIndex;
-    }
+function trackSlot(slot: PageSlot, host: HTMLElement): () => void {
+  const show = () =>
     setVisible(
       host,
-      rect.width > 0 && rect.height > 0 && slot.checkVisibility({ visibilityProperty: true }),
+      // Saving the layout restores a maximized group and maximizes it again at once: hidden again,
+      // the slot still has its size, and nothing resizes to tell when it is gone
+      slot.api.isVisible &&
+        hasSize(slot.element.getBoundingClientRect()) &&
+        slot.element.checkVisibility({ visibilityProperty: true }),
     );
-  };
-  placements.add(place);
-  const unwatch = watchLayout();
-  const resizeObserver = new ResizeObserver(place);
-  resizeObserver.observe(slot);
-  place();
+  const stopTracking = trackHost(slot.api, host, { keepsSize: true });
+  const resizeObserver = new ResizeObserver(show);
+  resizeObserver.observe(slot.element);
+  const visibility = slot.api.onDidVisibilityChange(show);
+  show();
   return () => {
+    stopTracking();
     resizeObserver.disconnect();
-    placements.delete(place);
-    unwatch();
+    visibility.dispose();
   };
 }

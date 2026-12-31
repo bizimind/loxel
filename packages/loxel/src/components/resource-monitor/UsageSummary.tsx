@@ -12,14 +12,22 @@ interface UsageSummaryProps {
   /** Loxel and everything it runs. CPU is in percent of one core. */
   loxel: Usage;
   machine: MachineUsage;
+  /** A box of its own (the app panel) rather than a footer along the bottom (the dialog). */
+  boxed?: boolean;
 }
 
 /** The use of the whole computer, and Loxel's share of it. */
-export function UsageSummary({ loxel, machine }: UsageSummaryProps) {
+export function UsageSummary({ loxel, machine, boxed = false }: UsageSummaryProps) {
   const { cpuPercent, cores, memoryUsedBytes, memoryTotalBytes, swapUsedBytes } = machine;
   const loxelCpu = (loxel.cpu ?? 0) / cores;
   return (
-    <div className="border-border divide-border mt-auto grid shrink-0 cursor-default grid-cols-2 divide-x border-t text-xs select-none">
+    <div
+      className={cn(
+        "border-border divide-border mt-auto grid shrink-0 cursor-default grid-cols-2 divide-x text-xs select-none",
+        // In the app panel, a box like the table's above it; in the dialog, its footer
+        boxed ? "mx-5 mb-3 rounded-md border" : "border-t",
+      )}
+    >
       <Meter
         icon={RESOURCE_ICONS.cpu}
         label="CPU"

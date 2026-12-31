@@ -13,7 +13,7 @@ import { DeletedFileBanner } from "@/components/editor/DeletedFileBanner";
 import { MovedFileBanner } from "@/components/editor/MovedFileBanner";
 import { SaveRefusedBanner } from "@/components/editor/SaveRefusedBanner";
 import { useDiskSyncedContent } from "@/hooks/use-disk-synced-content";
-import { usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { type EditorKey, useEditorStateStore } from "@/store/editor-state";
 import { useUIStore } from "@/store/ui";
 
@@ -108,27 +108,24 @@ export function renameDrawingCacheKey(oldKey: EditorKey, newKey: EditorKey): voi
 let drawingTeardownActive = false;
 
 /**
- * Snapshot all drawing cache entries, run the callback, then fully restore them.
- * Excalidraw fires onChange with empty elements during teardown (api.clear),
- * which corrupts the cache. Full restore is required (not selective) because
- * teardown may write corrupt entries under new-scope keys that wouldn't exist
- * in the snapshot.
- *
- * The drawingTeardownActive flag suppresses onChange handlers during the callback,
- * preventing markDirty / autosave scheduling of corrupt data.
+ * Keep the drawings' cache as it is while a layout holding them is torn down (the editor area
+ * unmounting on a worktree switch), until the teardown is over. Excalidraw fires onChange with
+ * empty elements during teardown, which would corrupt the cache. Full restore is required (not
+ * selective) because teardown may write corrupt entries under keys that wouldn't exist in the
+ * snapshot. The drawingTeardownActive flag suppresses onChange handlers meanwhile, preventing
+ * markDirty / autosave scheduling of corrupt data. Unmount effects run within the commit or right
+ * after it, so the next task is past them.
  */
-export function withDrawingCachePreserved(callback: () => void): void {
+export function preserveDrawingCacheThroughTeardown(): void {
   const snapshot = new Map(drawingContentCache);
   drawingTeardownActive = true;
-  try {
-    callback();
-  } finally {
+  setTimeout(() => {
     drawingTeardownActive = false;
     drawingContentCache.clear();
     for (const [id, data] of snapshot) {
       drawingContentCache.set(id, data);
     }
-  }
+  }, 0);
 }
 
 /** Serialize ExcalidrawData to .excalidraw JSON format. */
@@ -249,7 +246,7 @@ export function ExcalidrawEditor({
 
   // Excalidraw has no imperative focus API; focusing the canvas container is
   // enough for keyboard shortcuts (delete/arrow keys/zoom) to work.
-  usePanelActivationFocus(
+  usePanelFocusHandler(
     panelApi,
     useCallback(() => {
       const el = containerRef.current?.querySelector<HTMLElement>(".excalidraw__canvas");
@@ -332,34 +329,6 @@ export function ExcalidrawEditor({
     },
     [hookHandleChange, isProgrammaticRef],
   );
-
-  // Fix SVGLayer offset
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const updateViewBox = () => {
-      const svg = container.querySelector<SVGSVGElement>(".SVGLayer svg");
-      if (!svg) return;
-      const rect = svg.getBoundingClientRect();
-      svg.setAttribute("viewBox", `${rect.left} ${rect.top} ${rect.width} ${rect.height}`);
-    };
-
-    updateViewBox();
-    const ro = new ResizeObserver(updateViewBox);
-    ro.observe(container);
-    window.addEventListener("resize", updateViewBox);
-    const mo = new MutationObserver(updateViewBox);
-    mo.observe(container, { childList: true, subtree: true });
-    const interval = setInterval(updateViewBox, 500);
-
-    return () => {
-      ro.disconnect();
-      mo.disconnect();
-      window.removeEventListener("resize", updateViewBox);
-      clearInterval(interval);
-    };
-  }, []);
 
   // Keyboard shortcuts
   useEffect(() => {

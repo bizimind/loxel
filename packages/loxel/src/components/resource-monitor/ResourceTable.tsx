@@ -277,6 +277,7 @@ export function ResourceTable({
   onLeaveTop,
 }: ResourceTableProps) {
   const { cursor, onFocus, onBlur } = useRowCursor(rows, bodyRef);
+  useRowGlide(bodyRef, rows);
   const handleTreeKey = useTreeKeyboardNav(bodyRef, onToggle);
   const handleKeyDown = (e: KeyboardEvent) => {
     if (!(e.target instanceof HTMLElement)) return;
@@ -324,7 +325,8 @@ export function ResourceTable({
   }));
   return (
     // The scroll padding keeps a focused row clear of the sticky header.
-    <div className="border-border mx-5 mb-4 min-h-0 flex-1 cursor-default scroll-pt-9 overflow-auto rounded-md border select-none">
+    // Fading in as it first shows
+    <div className="resource-table border-border animate-in fade-in-0 mx-5 mb-4 min-h-0 flex-1 cursor-default scroll-pt-9 overflow-auto rounded-md border duration-200 select-none">
       <table
         className="w-full table-fixed border-collapse text-xs"
         style={{ minWidth: MIN_NAME_WIDTH + widths.reduce((sum, width) => sum + width, 0) }}
@@ -392,6 +394,40 @@ export function ResourceTable({
       </table>
     </div>
   );
+}
+
+/** How long a row takes to glide to its new place when the order changes. */
+const GLIDE_MS = 240;
+
+/**
+ * Rows glide to their new places when the order changes (a refresh resorting them, a row opening
+ * above them), rather than jumping there: each row that moved starts where it was and slides to
+ * where it is now. New rows appear in place.
+ */
+function useRowGlide(
+  bodyRef: RefObject<HTMLTableSectionElement | null>,
+  rows: readonly ResourceRowData[],
+): void {
+  const tops = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next = new Map<string, number>();
+    for (const row of body.querySelectorAll<HTMLElement>(`:scope > tr[${TREE_PATH_ATTR}]`)) {
+      const id = row.getAttribute(TREE_PATH_ATTR) ?? "";
+      // Where the row is laid out, whatever a glide still in flight moves it by
+      const top = row.offsetTop;
+      next.set(id, top);
+      const before = tops.current.get(id);
+      if (reduced || before === undefined || before === top) continue;
+      row.animate([{ transform: `translateY(${before - top}px)` }, { transform: "none" }], {
+        duration: GLIDE_MS,
+        easing: "cubic-bezier(0.2, 0, 0, 1)",
+      });
+    }
+    tops.current = next;
+  }, [bodyRef, rows]);
 }
 
 /**
@@ -754,8 +790,10 @@ function HistoryCell({ average, peak, column, full, isPeakFirst, isDimmed }: His
   const peakText = peak === null ? null : format(peak);
   const hasPeak = peakText !== null && peakText !== averageText;
   const isHigh = average >= high;
-  const width = (value: number) => `calc(${Math.min(1, value / full)} * (100% - 0.5rem))`;
-  const bar = "absolute inset-y-1 right-1 rounded-sm";
+  // The last column's cells pad in further from the table's edge, their bars too (`--cell-end`)
+  const width = (value: number) =>
+    `calc(${Math.min(1, value / full)} * (100% - 0.5rem - var(--cell-end, 0px)))`;
+  const bar = "absolute inset-y-1 right-[calc(var(--cell-end,0px)+0.25rem)] rounded-sm";
   return (
     <td
       className={cn(NUMBER_CELL, isDimmed && !isHigh && DIMMED)}
@@ -876,10 +914,12 @@ function UsageCell({ node, column, full, isOwnFirst, isDimmed }: UsageCellProps)
         <span
           aria-hidden
           className={cn(
-            "absolute inset-y-1 right-1 flex justify-end overflow-hidden rounded-sm",
+            "absolute inset-y-1 right-[calc(var(--cell-end,0px)+0.25rem)] flex justify-end overflow-hidden rounded-sm",
             isHigh ? "bg-warning/15" : "bg-link/15",
           )}
-          style={{ width: `calc(${Math.min(1, total / full)} * (100% - 0.5rem))` }}
+          style={{
+            width: `calc(${Math.min(1, total / full)} * (100% - 0.5rem - var(--cell-end, 0px)))`,
+          }}
         >
           <span
             className={isHigh ? "bg-warning/35" : "bg-link/40"}

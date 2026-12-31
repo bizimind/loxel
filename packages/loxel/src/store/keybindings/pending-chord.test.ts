@@ -183,15 +183,25 @@ describe("⇧⌘R, shared by Rename Tab and a browser panel's hard refresh", () 
   function renameableTabBesideBrowser() {
     const browserRoot = document.createElement("div");
     browserRoot.innerHTML = "<input />";
-    const tabGroup = document.createElement("div");
-    tabGroup.innerHTML = "<input />";
+    // Each panel's content is outside its group's element, marked as the panel's
+    browserRoot.dataset["panelOwner"] = "page";
+    const tabContent = document.createElement("div");
+    tabContent.innerHTML = "<input />";
+    tabContent.dataset["panelOwner"] = "tab";
     const center = document.createElement("div");
     center.dataset["focusArea"] = "center";
-    center.append(browserRoot, tabGroup);
+    center.append(browserRoot, tabContent);
     document.body.append(center);
 
-    const panel = { id: "tab", group: { element: tabGroup } };
-    setCenterApi({ activePanel: panel } as unknown as DockviewApi, HOME_LAYOUT_KEY);
+    const inOwnGroup = (id: string) => ({ id, group: { element: document.createElement("div") } });
+    const panel = inOwnGroup("tab");
+    const panels = [panel, inOwnGroup("page")];
+    const api = {
+      activePanel: panel,
+      groups: panels.map(({ group }) => group),
+      getPanel: (id: string) => panels.find((p) => p.id === id),
+    };
+    setCenterApi(api as unknown as DockviewApi, HOME_LAYOUT_KEY);
     const offRename = registerTabRename(panel.id, () => {});
     const offHardRefresh = registerBrowserPanelTarget(browserRoot, {
       hardRefresh: () => {},
@@ -199,7 +209,7 @@ describe("⇧⌘R, shared by Rename Tab and a browser panel's hard refresh", () 
     });
     return {
       browserInput: browserRoot.querySelector("input")!,
-      tabInput: tabGroup.querySelector("input")!,
+      tabInput: tabContent.querySelector("input")!,
       remove: () => {
         offRename();
         offHardRefresh();

@@ -31,7 +31,7 @@ mock.module("./panels", () => ({
   homeTabComponents: {},
 }));
 
-const { CenterHostComponent } = await import("./CenterHost");
+const { WorktreeCenter } = await import("./CenterHost");
 const { getCenterApi } = await import("@/store/tools-bar");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
 
@@ -44,7 +44,7 @@ afterEach(() => {
 describe("closing a center panel", () => {
   test("tells the server of its layout, not the window's", async () => {
     useWorktreeStore.setState(activeWorktreeFields(WORKTREE));
-    render(<CenterHostComponent {...({} as IDockviewPanelProps)} />);
+    render(<WorktreeCenter />);
     await waitFor(() => expect(getCenterApi()).not.toBeNull());
     const center = getCenterApi()!;
 

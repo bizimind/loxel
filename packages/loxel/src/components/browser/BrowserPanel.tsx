@@ -27,8 +27,8 @@ import { z } from "zod";
 import type { ServerId } from "@/api/worktree-ref";
 import { FindBar } from "@/components/ui/find-bar";
 import { BROWSER_PARTITION, INCOGNITO_PARTITION } from "@/electron/browser-partition";
-import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { usePanelFind } from "@/hooks/usePanelFind";
+import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { runBrowserControlIntent } from "@/lib/browser-control";
 import { registerBrowserPanelTarget } from "@/lib/browser-panel-targets";
 import { openBrowserTab } from "@/lib/panel-creators";
@@ -288,27 +288,18 @@ export function BrowserPanel({
     },
   });
 
-  // Hand keyboard focus to the page when the panel is activated (e.g. directional focus), or to
-  // the address bar while the panel shows no page yet, so a new blank tab is ready for a URL.
+  // Keyboard focus goes to the page when the panel is asked for it (activated, directional focus),
+  // or to the address bar while the panel shows no page yet, so a new blank tab is ready for a URL.
   // Skip when focus is already inside the panel so clicking the URL bar keeps its focus.
-  usePanelActivationFocus(
+  usePanelFocusHandler(
     panelApi,
     useCallback(() => {
       const webview = webviewRef.current;
       if (!webview || rootRef.current?.contains(document.activeElement)) return;
       const page = isBlankPage(currentUrlRef.current) ? urlInputRef.current : webview;
       const target = dialogFocusRef.current ?? page;
-      if (!target) return;
-      target.focus();
-      // A tab switched to is unhidden a frame later (dockview's overlay for "always"-rendered
-      // panels), and its hidden elements can't take focus until then. The webview can.
-      if (document.activeElement === target) return;
-      requestAnimationFrame(() => {
-        const api = panelApiRef.current;
-        if (api && mayTakeFocus(api) && !rootRef.current?.contains(document.activeElement)) {
-          target.focus();
-        }
-      });
+      // A tab switched to is unhidden a frame later, when a request still waiting tries again.
+      target?.focus();
     }, []),
   );
 
@@ -626,8 +617,8 @@ export function BrowserPanel({
       {/* Navigation toolbar, tinted in an incognito tab */}
       <div
         className={cn(
-          "border-border flex h-8 shrink-0 items-center gap-1 border-b px-1.5",
-          incognito && "bg-incognito/25 border-incognito/60",
+          "flex h-8 shrink-0 items-center gap-1 px-1.5",
+          incognito && "bg-incognito/25 border-incognito/60 border-b",
         )}
       >
         {incognito && (

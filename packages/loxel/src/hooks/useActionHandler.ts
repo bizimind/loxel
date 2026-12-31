@@ -9,13 +9,16 @@ import type { PanelPlacement, SplitDirection } from "@/api/panel-placement-model
 import { isToolchainSelectAction } from "@/api/toolchain-status-model";
 import { formatWorktreeRef, worktreeRef } from "@/api/worktree-ref";
 import { showToast } from "@/components/ui/toast";
+import { openAppItem } from "@/lib/app-panels";
 import { getFocusedBrowserPanel } from "@/lib/browser-panel-targets";
 import { toggleActiveGroupMaximized } from "@/lib/center-maximize";
 import { runEditorCodeAction } from "@/lib/editor-code-actions";
 import { getFocusedFindTarget } from "@/lib/find-targets";
 import { releasePanelFocus } from "@/lib/focus-hold";
 import {
+  focusActiveCenterPanel,
   moveFocus,
+  moveFocusedItem,
   toggleFocusedArea,
   toggleSidebarPanel,
   toggleWorktreeSidebar,
@@ -45,7 +48,6 @@ import {
 } from "@/store/panel-config";
 import { usePanelNotificationStore } from "@/store/panel-notifications";
 import { projectOf, projectRef, useProjectStore } from "@/store/projects";
-import { useResourceMonitorStore } from "@/store/resource-monitor";
 import { useSearchStore } from "@/store/search";
 import { useSettingsStore } from "@/store/settings-store";
 import { useSymbolSearchStore } from "@/store/symbol-search";
@@ -232,11 +234,6 @@ export function useActionHandler(): (actionId: ActionId) => void {
       case "panel.move.groupLeft":
       case "panel.move.groupUp":
       case "panel.move.groupDown": {
-        const api = getCenterApi();
-        if (!api) break;
-        const active = api.activePanel;
-        if (!active) break;
-
         const dirMap = {
           "panel.move.groupRight": "right",
           "panel.move.groupLeft": "left",
@@ -244,11 +241,18 @@ export function useActionHandler(): (actionId: ActionId) => void {
           "panel.move.groupDown": "down",
         } as const;
         const direction = dirMap[actionId];
+        // Focus in the worktree sidebar or a side toolbar moves what is focused there.
+        if (moveFocusedItem(direction)) break;
+
+        const api = getCenterApi();
+        if (!api) break;
+        const active = api.activePanel;
+        if (!active) break;
         const posMap = { right: "right", left: "left", up: "top", down: "bottom" } as const;
         const position = posMap[direction];
 
-        // Moving changes the grid, which restores the layout anyway; do it first so the hidden groups
-        // are there to move to.
+        // Moving changes the grid, which restores the layout anyway; do it first so the hidden
+        // groups are there to move to.
         if (api.hasMaximizedGroup()) api.exitMaximizedGroup();
         const adjacent = findAdjacentCenterGroup(api, active.group, direction);
         if (adjacent) {
@@ -464,11 +468,12 @@ export function useActionHandler(): (actionId: ActionId) => void {
         break;
 
       // -- App --
+      // Their dialog, or in their panel mode their app panel, toggled (store/app-panels.ts)
       case "app.settings":
-        useSettingsStore.getState().openSettings();
+        openAppItem("settings", { onFocusLeft: focusActiveCenterPanel });
         break;
       case "app.resourceMonitor":
-        useResourceMonitorStore.getState().open();
+        openAppItem("resourceMonitor", { onFocusLeft: focusActiveCenterPanel });
         break;
       case "app.quitKeepingTerminals":
         window.electronAPI?.quitKeepingTerminals();
