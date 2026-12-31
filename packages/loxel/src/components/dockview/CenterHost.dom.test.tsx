@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { IDockviewPanelProps } from "dockview-react";
 
 import { type ServerId, toServerId, worktreeRef } from "@/api/worktree-ref";
@@ -31,6 +31,7 @@ mock.module("./panels", () => ({
   homeTabComponents: {},
 }));
 
+const { registerPanelFocus, resetPanelFocusRequest } = await import("@/lib/panel-focus");
 const { WorktreeCenter } = await import("./CenterHost");
 const { getCenterApi } = await import("@/store/tools-bar");
 const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktrees");
@@ -74,5 +75,76 @@ describe("closing a center panel", () => {
         },
       },
     ]);
+  });
+});
+
+describe("pressing an inactive tab of a group that doesn't have focus", () => {
+  /** Presses a background tab of the group beside the active one, up to the next frame. */
+  async function pressBackgroundTab(button: "left" | "right") {
+    useWorktreeStore.setState(activeWorktreeFields(WORKTREE));
+    render(<WorktreeCenter />);
+    await waitFor(() => expect(getCenterApi()).not.toBeNull());
+    const center = getCenterApi()!;
+    const add = (id: string, direction?: "right") =>
+      center.addPanel({
+        id,
+        component: "codeeditor",
+        params: {},
+        ...(direction && { position: { direction } }),
+      });
+    act(() => {
+      add("pressed");
+      add("shown");
+      add("elsewhere", "right");
+    });
+    const focused: string[] = [];
+    const unregister = ["pressed", "shown"].map((id) =>
+      registerPanelFocus(id, () => {
+        focused.push(id);
+        return true;
+      }),
+    );
+    resetPanelFocusRequest();
+    const frames: FrameRequestCallback[] = [];
+    spyOn(globalThis, "requestAnimationFrame").mockImplementation((frame) => frames.push(frame));
+
+    const pressed = center.getPanel("pressed")!;
+    fireEvent.pointerDown(pressed.view.tab.element.closest(".dv-tab")!, {
+      button: button === "left" ? 0 : 2,
+    });
+    // The left button's press activates the group; the right one's does as the tab takes focus
+    if (button === "right") act(() => pressed.group.api.setActive());
+    expect(center.activePanel?.id).toBe("shown");
+    return {
+      center,
+      focused,
+      runFrame: () =>
+        act(() => {
+          for (const frame of frames.splice(0)) frame(0);
+        }),
+      cleanUp: () => {
+        for (const off of unregister) off();
+        resetPanelFocusRequest();
+        mock.restore();
+      },
+    };
+  }
+
+  test("never focuses the tab it was showing", async () => {
+    const { center, focused, runFrame, cleanUp } = await pressBackgroundTab("left");
+    // Dockview switches to the pressed tab in this frame
+    runFrame();
+    expect(center.activePanel?.id).toBe("pressed");
+    expect(focused).toContain("pressed");
+    expect(focused).not.toContain("shown");
+    cleanUp();
+  });
+
+  test("focuses the tab it was showing once the press turns out not to switch", async () => {
+    const { focused, runFrame, cleanUp } = await pressBackgroundTab("right");
+    expect(focused).toEqual([]);
+    runFrame();
+    expect(focused).toContain("shown");
+    cleanUp();
   });
 });
