@@ -68,7 +68,7 @@ import {
   TOOLBAR_PANEL_ATTR,
 } from "./focus-targets";
 import { frontendLog } from "./frontend-logger";
-import { requestPanelFocus } from "./panel-focus";
+import { dropRequestIfLeft, requestPanelFocus } from "./panel-focus";
 import { onWebviewFocus } from "./webview-focus";
 
 const log = frontendLog.child("ui");
@@ -605,6 +605,7 @@ export function moveFocus(direction: MoveDirection): void {
       ? describeArea(area)
       : `${describeArea(area)} (last area; focus on ${describeElement(active)})`;
   moveFocusFrom(area, direction);
+  dropRequestIfLeft();
   // Logged once the move settles (a panel takes focus after React lays it out), so a surprising
   // move can be traced to where it started.
   afterLayout(() => {

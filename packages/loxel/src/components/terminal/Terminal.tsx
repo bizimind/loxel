@@ -693,8 +693,9 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
     fitAndSendResize(wsRef.current, terminalId, terminal, fitAddonRef.current);
   }, [font, terminalId, panelApi]);
 
-  // Focus terminal on click
-  const handleClick = useCallback(() => {
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    // On the padding, the press would then move focus to what holds the terminal
+    if (e.target === e.currentTarget) e.preventDefault();
     xtermRef.current?.focus();
   }, []);
 
@@ -705,7 +706,7 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       <div
         className="h-full w-full overflow-hidden p-3"
         style={{ backgroundColor: colors.theme.background }}
-        onMouseDown={handleClick}
+        onMouseDown={handleMouseDown}
       >
         <div ref={containerRef} className="h-full w-full overflow-hidden" />
       </div>

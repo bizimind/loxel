@@ -104,6 +104,8 @@ export function contentHostProps(panelId: string) {
   return {
     className: "panel-content-host",
     ...focusAreaProps("center"),
+    // A press on nothing focusable in it focuses the host itself, which activates its panel
+    tabIndex: -1,
     // Outside its panel's content in dockview, so focus in it is the panel's
     [PANEL_OWNER_ATTR]: panelId,
   };

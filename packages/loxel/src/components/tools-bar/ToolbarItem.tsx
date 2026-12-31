@@ -13,7 +13,12 @@ import { useResourceMonitorStore } from "@/store/resource-monitor";
 import { useSettingsStore } from "@/store/settings-store";
 
 import { startToolbarItemDrag, toolbarSlotProps } from "./ToolbarZone";
-import { TOOLS_BAR_BUTTON_IDLE, TOOLS_BAR_BUTTON_SHAPE, ToolsBarIcon } from "./ToolsBarIcon";
+import {
+  handleToolbarKey,
+  TOOLS_BAR_BUTTON_IDLE,
+  TOOLS_BAR_BUTTON_SHAPE,
+  ToolsBarIcon,
+} from "./ToolsBarIcon";
 
 const IDLE_BUTTON = cn(TOOLS_BAR_BUTTON_SHAPE, TOOLS_BAR_BUTTON_IDLE);
 
@@ -46,6 +51,14 @@ function AppItemSlot({ id, children }: { id: ToolbarAppItemId; children: ReactNo
       {...toolbarSlotProps(id)}
       draggable
       onDragStart={(e) => startToolbarItemDrag(e, id, ref.current)}
+      // Before the button's own keys: a closed menu's trigger would open it on ↓. Not the keys of
+      // what the button opened, which come here through React.
+      onKeyDownCapture={(e) => {
+        const button = e.target as HTMLElement;
+        if (!ref.current?.contains(button) || button.ariaExpanded === "true") return;
+        handleToolbarKey(e);
+        if (e.defaultPrevented) e.stopPropagation();
+      }}
     >
       {children}
     </div>

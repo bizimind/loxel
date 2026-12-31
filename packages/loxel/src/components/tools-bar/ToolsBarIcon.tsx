@@ -30,13 +30,29 @@ const ARROW_DIRECTIONS: Partial<Record<string, MoveDirection>> = {
 };
 
 /**
+ * A toolbar button's keys: the arrows move like ⌃⇧+arrow (a column of buttons walks with ↑/↓, a
+ * `row` with ←/→ and ↑ to the center), and Escape returns focus to the center.
+ */
+export function handleToolbarKey(e: React.KeyboardEvent, { row = false } = {}): void {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const direction = ARROW_DIRECTIONS[e.key];
+  const walks = row ? direction !== "down" : direction === "up" || direction === "down";
+  if (direction && walks) {
+    e.preventDefault();
+    moveFocus(direction);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    focusActiveCenterPanel();
+  }
+}
+
+/**
  * Self-contained toolbar icon. Only requires `panelId` — everything
  * else (icon, label, active state, zone, click/drag behavior) is
  * derived from the panel's definition and the store.
  *
- * Keyboard: Enter/Space toggle the panel (focusing it when it opens), the arrows move like ⌃⇧+arrow
- * (↑/↓ to the neighbouring icon; on a chip ←/→, and ↑ to the center), Escape returns focus to the
- * center.
+ * Keyboard: Enter/Space toggle the panel (focusing it when it opens); the rest is
+ * `handleToolbarKey`'s.
  *
  * `labeled` draws it as a chip with the panel's name beside its icon.
  */
@@ -63,19 +79,7 @@ export function ToolsBarIcon({
   );
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      // A column of toggles walks with ↑/↓, a row (the chips) with ←/→ and ↑ back to the center.
-      const direction = ARROW_DIRECTIONS[e.key];
-      const walks = labeled ? direction !== "down" : direction === "up" || direction === "down";
-      if (direction && walks) {
-        e.preventDefault();
-        moveFocus(direction);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        focusActiveCenterPanel();
-      }
-    },
+    (e: React.KeyboardEvent) => handleToolbarKey(e, { row: labeled }),
     [labeled],
   );
 

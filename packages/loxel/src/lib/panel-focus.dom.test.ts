@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test";
 
 import {
+  dropRequestIfLeft,
   notifyPanelReady,
   registerPanelFocus,
   requestPanelFocus,
@@ -135,6 +136,68 @@ describe("requestPanelFocus", () => {
     notifyPanelReady("p");
 
     expect(document.activeElement).toBe(widget);
+  });
+
+  /** A request for a panel whose widget is still loading; `load` finishes it. */
+  function requestSlowPanel() {
+    const dom = setup();
+    let ready = false;
+    unregister = registerPanelFocus("p", () => {
+      if (ready) dom.widget.focus();
+      return ready;
+    });
+    requestPanelFocus("p", dom.content);
+    const load = () => {
+      ready = true;
+      notifyPanelReady("p");
+    };
+    return { ...dom, load };
+  }
+  const press = () =>
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true }));
+
+  test("waits in the panel again after a dialog closing moved focus off it, so a key keeps it", () => {
+    const { content, widget, elsewhere, load } = requestSlowPanel();
+    elsewhere.focus();
+    runFrames();
+    expect(document.activeElement).toBe(content);
+
+    press();
+    load();
+    expect(document.activeElement).toBe(widget);
+  });
+
+  test("an open dialog keeps its focus until it closes", () => {
+    const { content } = requestSlowPanel();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    const input = document.createElement("input");
+    dialog.append(input);
+    document.body.append(dialog);
+    input.focus();
+    runFrames();
+    expect(document.activeElement).toBe(input);
+
+    dialog.remove();
+    runFrames();
+    expect(document.activeElement).toBe(content);
+  });
+
+  test("focus the user moved with a key pressed in the waiting panel is left where it went", () => {
+    const { elsewhere } = requestSlowPanel();
+    press();
+    elsewhere.focus();
+    runFrames();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  test("keyboard navigation off the waiting panel drops its request", () => {
+    const { elsewhere, load } = requestSlowPanel();
+    press();
+    elsewhere.focus();
+    dropRequestIfLeft();
+    load();
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   test("focus in what the panel shows outside its content (data-panel-owner) is the panel's", () => {

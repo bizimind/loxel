@@ -839,6 +839,7 @@
    A layout change animates its box from where it was (layout-change-animation.ts). */
 .panel-content-host {
   --card: var(--editor-surface);
+  outline: none;
   position: fixed;
   left: anchor(left);
   top: anchor(top);

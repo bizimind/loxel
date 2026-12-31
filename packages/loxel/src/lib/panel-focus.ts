@@ -28,6 +28,8 @@ interface FocusRequest {
   visible: boolean;
   /** When it was made, so the input that made it doesn't count as input elsewhere. */
   madeAt: number;
+  /** The user pressed or typed in the waiting panel since: focus moving after that is theirs. */
+  touched: boolean;
 }
 
 /** The request still waiting for its panel's widget, if any. One at a time: the latest wins. */
@@ -67,12 +69,16 @@ export function requestPanelFocus(
 ): void {
   if (isPanelFocusHeld()) return;
   installRequestListeners();
-  const request: FocusRequest = { panelId, content, visible, madeAt: performance.now() };
+  const request: FocusRequest = {
+    panelId,
+    content,
+    visible,
+    madeAt: performance.now(),
+    touched: false,
+  };
   pending = request;
   if (attempt(request)) return;
-  // Waiting on the content element itself, which doesn't count as the widget having focus.
-  const waitingIn = contentOf(request);
-  if (waitingIn && !holdsFocus(waitingIn)) waitIn(waitingIn);
+  waitInContent(request);
   // A tab switched to can be unhidden a frame later (dockview's "always"-rendered panels), and its
   // hidden elements can't take focus until then.
   retryNextFrame(request);
@@ -134,8 +140,22 @@ function attempt(request: FocusRequest): boolean {
 
 function retryNextFrame(request: FocusRequest): void {
   requestAnimationFrame(() => {
-    if (pending === request) attempt(request);
+    if (pending !== request || attempt(request) || request.touched) return;
+    // Code moved focus off the waiting panel: a dialog closing hands it back to what had it before.
+    // It waits in the panel again, or the next key would count as the user going elsewhere. One
+    // still open keeps its focus until then.
+    if (document.activeElement?.closest(OVERLAY)) retryNextFrame(request);
+    else waitInContent(request);
   });
+}
+
+/** What takes focus over the panels while it is open. */
+const OVERLAY = 'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]';
+
+/** Wait on the content element itself, which doesn't count as the widget having focus. */
+function waitInContent(request: FocusRequest): void {
+  const content = contentOf(request);
+  if (content && !holdsFocus(content)) waitIn(content);
 }
 
 /**
@@ -156,14 +176,15 @@ let listenersInstalled = false;
  * The user pressing or typing anywhere outside the waiting panel (after it was asked to take focus)
  * drops its request: a slow widget never takes focus back from where they went. Focus moved by
  * code meanwhile (a dialog or menu closing hands focus back to what had it before) only tries the
- * request again once that settles.
+ * request again, or waits again, once that settles.
  */
 function installRequestListeners(): void {
   if (listenersInstalled) return;
   listenersInstalled = true;
   const onInput = (e: Event) => {
-    if (!pending || e.timeStamp < pending.madeAt || isPanels(pending, e.target)) return;
-    pending = null;
+    if (!pending || e.timeStamp < pending.madeAt) return;
+    if (isPanels(pending, e.target)) pending.touched = true;
+    else pending = null;
   };
   document.addEventListener("pointerdown", onInput, true);
   document.addEventListener("keydown", onInput, true);
@@ -174,6 +195,11 @@ function installRequestListeners(): void {
     },
     true,
   );
+}
+
+/** Drop a waiting request once focus was moved off its panel for the user (keyboard navigation). */
+export function dropRequestIfLeft(): void {
+  if (pending && !holdsFocus(contentOf(pending))) pending = null;
 }
 
 /** For tests: forget the request waiting for a widget. */

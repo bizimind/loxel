@@ -187,6 +187,15 @@ describe("ToolbarZone", () => {
     });
   });
 
+  test("the arrows walk the right toolbar's buttons, as they do the left's", () => {
+    renderBars();
+    toolbar("right").dataset["focusArea"] = "right-bar";
+    const [first, second] = toolbar("right").querySelectorAll<HTMLElement>("button");
+    first!.focus();
+    fireEvent.keyDown(first!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(second!);
+  });
+
   test("the bottom panels' chips can't be dragged", () => {
     renderBars();
     expect(document.querySelector('[data-toolbar-panel="git"]')?.getAttribute("draggable")).toBe(

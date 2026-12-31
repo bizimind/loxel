@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { type DockviewApi, DockviewComponent, type IDockviewPanel } from "dockview-react";
 
-import { cardOf, trackHost } from "./panel-content-layer";
+import { cardOf, contentHostProps, trackHost } from "./panel-content-layer";
 
 let dockview: DockviewComponent;
 let api: DockviewApi;
@@ -100,4 +100,8 @@ describe("trackHost", () => {
 
     expect(boxOf(host)).toBe("10px 20px 300px 400px");
   });
+});
+
+test("a content host takes focus itself, so a press on nothing focusable in it activates its panel", () => {
+  expect(contentHostProps("p").tabIndex).toBe(-1);
 });
