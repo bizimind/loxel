@@ -102,6 +102,7 @@ import { stress } from "./stress-detector";
 import type { TerminalSink } from "./terminal-fanout";
 import type { TerminalSpawnOptions } from "./terminal-manager";
 import { TerminalManager } from "./terminal-manager";
+import { TerminalProgramWatcher } from "./terminal-program-watcher";
 import {
   agentTerminalPolicy,
   isNotificationSequenceEnabled,
@@ -1264,6 +1265,13 @@ const terminalManager = new TerminalManager(terminalHosts, {
     dropQueuedTerminal(id);
   },
 });
+/** Finds the known program each terminal runs, for the icon of its tab. */
+const programWatcher = new TerminalProgramWatcher({
+  // Only a window shows the icons.
+  terminals: () => (clients.size > 0 ? terminalManager.running() : []),
+  onChange: () => broadcastAll({ type: "terminals_changed" }),
+});
+programWatcher.start();
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
@@ -1752,6 +1760,7 @@ const routeContext: RouteContext = {
         cwd: meta.cwd,
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
         isFrozen,
+        knownProgram: programWatcher.programOf(id),
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
@@ -2159,6 +2168,7 @@ function shutdown(exitCode = 0, terminals: TerminalsOnShutdown = "end") {
 
 function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
   resourceHistory.close();
+  programWatcher.stop();
   homeDrafts.stop();
   // Teardown all worktree resources
   for (const [wtPath, resources] of wtResources) {

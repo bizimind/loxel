@@ -17,6 +17,7 @@ import {
 } from "@/store/browser-pages";
 
 import { Tab, usePanelTitle } from "./tab";
+import { TabKindBadge } from "./tab-kind-badge";
 import { usePanelNotificationDot } from "./use-panel-notification-dot";
 
 export function BrowserTab(props: IDockviewPanelHeaderProps<BrowserPanelParams>) {
@@ -54,7 +55,13 @@ export function BrowserTab(props: IDockviewPanelHeaderProps<BrowserPanelParams>)
               className="text-muted-foreground size-3.5 shrink-0 animate-spin"
             />
           ) : (
-            <Favicon url={page.faviconUrl} pageUrl={page.url} incognito={incognito} />
+            <Favicon
+              url={page.faviconUrl}
+              pageUrl={page.url}
+              incognito={incognito}
+              // The incognito icon already tells it is a page.
+              badge={incognito ? undefined : <TabKindBadge kind="browser" />}
+            />
           )}
           {control && (
             <MousePointerClickIcon

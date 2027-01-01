@@ -86,7 +86,7 @@ describe.if(process.platform === "darwin")("on this computer", () => {
     // Some start, end or change while this runs.
     const steady = before.filter((process) => Bun.deepEquals(process, after.get(process.pid)));
     expect(steady.length).toBeGreaterThan(before.length / 2);
-    for (const { name, group: _group, ...process } of steady) {
+    for (const { name, group: _group, foregroundGroup: _foreground, ...process } of steady) {
       // `ps` prints the whole path, or the first argument, and not the name the system keeps.
       expect(name).not.toBe("");
       expect(fromPs.get(process.pid)).toMatchObject(process);
@@ -113,6 +113,22 @@ describe.if(process.platform === "darwin")("on this computer", () => {
     for (const { pid, parent, group, zombie, stopped, started } of steady) {
       expect(fromPs.get(pid)).toEqual({ parent, group, zombie, stopped, started });
     }
+  });
+
+  test("tells the foreground group of a terminal as `ps` does", () => {
+    const before = new Map(listMacProcesses()?.map((process) => [process.pid, process]));
+    const rows = ps("-A", "-o", "pid=,tpgid=").trim().split("\n");
+    const fromPs = new Map(
+      rows.map((row) => row.trim().split(/\s+/).map(Number) as [number, number]),
+    );
+    const after = listMacProcesses() ?? [];
+    // Only ones with a terminal: `ps` prints 0 or -1 for the others.
+    const steady = after.filter(
+      ({ pid, tty, foregroundGroup }) =>
+        tty !== null && before.get(pid)?.foregroundGroup === foregroundGroup && fromPs.has(pid),
+    );
+    const differing = steady.filter((p) => fromPs.get(p.pid) !== p.foregroundGroup);
+    expect(differing).toEqual([]);
   });
 
   test("reads the command and the environment of a process", async () => {

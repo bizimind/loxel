@@ -140,6 +140,15 @@ The hook is `WebglAddon.setRowTransform`, which the same Vite plugin adds (`XTER
 
 `attachCustomKeyEventHandler` translates a few Cmd/Alt combinations into control sequences or xterm calls; app-level shortcuts are passed through to the global keybinding system (see [KEYBINDINGS.md](KEYBINDINGS.md); terminals are a find target via `usePanelFind`). Shift+Enter sends `ESC CR` and Ctrl+Enter sends the CSI-u sequence `ESC [13;5u`, which TUI coding agents read as "newline without submit". The handler returns `false` for modified Enter on keydown, keypress and keyup alike, so xterm never emits its own CR as a second newline; only keydown writes the sequence. `macOptionIsMeta` is on. There is no terminal-specific copy or selection code: copying relies on xterm's selection and the Electron Edit menu roles.
 
+## Program icons
+
+A terminal's tab shows the logo of the known program running in it. [terminal-programs.ts](../src/lib/terminal-programs.ts) is the catalog: for each program its commands, its npm packages and its icon. To add one, add an entry there and, if its icon is not in `public/icons/` already, the file in `public/terminal-icons/` and a row in the `LICENSES.md` next to it. A logo that is black or white needs a file for each theme. [tab-kind-badge.tsx](../src/components/dockview/tab-kind-badge.tsx) marks the logo as a terminal's, and a favicon in a browser tab as a page's, since a file's icon can be the same logo.
+
+- **Finding it.** [terminal-program-watcher.ts](../src/server/terminal-program-watcher.ts) looks at the foreground process group of every terminal each 1.5 seconds while a window is connected, and sends `terminals_changed` when a program changed. `GET /api/terminals` reports it as `knownProgram`. It is apart from the terminal host's `foregroundProcess` capability, which names only the group's leader (`pnpm` for `pnpm dev`) and which older hosts may lack.
+- **Choosing one.** `programToShow` takes the known program closest to the shell. Runners (`isRunner`: package managers, interpreters, build tools) only count if there is no other, so `pnpm dev` shows Vite, and `node server.js` shows Node.
+- **Flicker.** A program is shown from the second look in a row that finds it, and removed at the first look that finds no known program.
+- **Limits.** What runs inside `tmux`, over `ssh` or in a container is not in the terminal's process group, so the tab goes by the outer program.
+
 ## Notifications
 
 Terminal programs can raise notifications with OSC sequences; they become badge dots and entries in the notification center.
@@ -255,6 +264,7 @@ The terminal's panel keeps `origin` in its params, so its tab ([terminal-tab.tsx
 - [src/server/terminal-manager.ts](../src/server/terminal-manager.ts): spawn on attach or up front, shell env, routing host events to clients, notification settings, orphans, ending a removed worktree's sessions
 - [src/server/toolchain-envs.ts](../src/server/toolchain-envs.ts), [src/server/toolchain-env-contributor.ts](../src/server/toolchain-env-contributor.ts): the toolchains contributing to terminal environments
 - [src/server/terminal-python-env.ts](../src/server/terminal-python-env.ts): Python environment activation and the zsh startup shim
+- [src/server/terminal-program-watcher.ts](../src/server/terminal-program-watcher.ts), [src/lib/terminal-programs.ts](../src/lib/terminal-programs.ts), [TerminalProgramIcon.tsx](../src/components/terminal/TerminalProgramIcon.tsx): the logo of the program a terminal runs
 - [src/server/terminal-fanout.ts](../src/server/terminal-fanout.ts): the clients of one session, the active one, and each client's sync and flow control
 - [src/server/server.ts](../src/server/server.ts): the sockets attached to each terminal, `terminal_*` handlers, `LOXEL_*` env, idle cleanup and shutdown, notification broadcast, `sendToActiveWindow`
 - [src/server/terminal-settings.ts](../src/server/terminal-settings.ts): notification-sequence and spawn settings read from the persisted settings store

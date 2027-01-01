@@ -1,8 +1,9 @@
 import type { IDockviewPanelHeaderProps } from "dockview-react";
-import { HistoryIcon, SnowflakeIcon, SquareTerminalIcon } from "lucide-react";
+import { HistoryIcon, SnowflakeIcon } from "lucide-react";
 
 import { type AgentOrigin, agentName } from "@/api/agent-terminal-model";
 import { terminalPanelId } from "@/api/running-terminals-model";
+import { TerminalProgramIcon } from "@/components/terminal/TerminalProgramIcon";
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { NotificationDot } from "@/components/ui/notification-dot";
 import { pathName } from "@/lib/project-file-helpers";
@@ -58,7 +59,7 @@ export function TerminalTab(
       api={props.api}
       icon={
         <span className="relative shrink-0">
-          <SquareTerminalIcon className="size-3.5" />
+          <TerminalProgramIcon program={running?.knownProgram} />
           {showDot && <NotificationDot />}
         </span>
       }

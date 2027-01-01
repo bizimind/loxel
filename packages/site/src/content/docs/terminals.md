@@ -21,6 +21,8 @@ Press `Cmd+T` (or `` Ctrl+Shift+` ``) to open a new terminal tab. There is no li
 
 To rename a terminal, double-click its tab title, right-click the tab and choose **Rename**, or press `Cmd+Shift+R` while it is the active tab. The name is saved with the layout.
 
+While a terminal runs a tool Loxel knows, such as Claude Code, Codex, Vite, Playwright or Docker, its tab shows that tool's logo with a small prompt badge. Tools started through a script count too: `pnpm dev` shows Vite if that is what it starts. Tools inside `tmux` or over `ssh` are not recognized.
+
 ---
 
 ## Session persistence
