@@ -32,6 +32,7 @@ import {
   type TerminalSessionEnd,
   type TerminalSessionInfo,
 } from "@/terminal-host";
+import type { TerminalColors } from "@/terminal-screen/palette";
 
 import { logger } from "./logger";
 import { buildShellSpawnEnv, bundledBinDir, withPathFirst } from "./shell-env";
@@ -98,6 +99,12 @@ export interface TerminalAttachOptions extends TerminalSpawnOptions {
   /** Session epoch and stream offset the client is already current to; see `terminal_attach`. */
   sinceEpoch?: string;
   sinceOffset?: number;
+  /**
+   * Set by a client that wants the session's screens, which it subscribes to on its own
+   * (screen-relay.ts), rather than its output: the colors it shows the terminal in. A session
+   * whose host streams no screens gives it a state and output like any other.
+   */
+  colors?: TerminalColors;
 }
 
 export interface TerminalManagerHooks {
@@ -110,6 +117,8 @@ export interface TerminalManagerHooks {
   onExit: (id: string, end: TerminalEnd) => void;
   /** What contributes to a new shell's environment, applied in this order. */
   toolchainEnvs: readonly ToolchainEnvContributor[];
+  /** A message for the renderer behind a screen subscription (`TerminalScreenEvent`). */
+  onScreen?: (message: Uint8Array) => void;
   /** A session was added (spawned or adopted) or removed, for whoever lists them. */
   onSessionsChanged?: () => void;
 }
@@ -209,6 +218,8 @@ interface ManagedSession {
   ended: TerminalSessionEnd | null;
   /** When the shell started, while the terminal is frozen. The number alone could be reused. */
   frozen: { started: number } | null;
+  /** The colors the host answers the program's queries with; see `TerminalScreens.setReplies`. */
+  replyColors: TerminalColors | null;
   /** When it was last frozen or resumed here, on `performance.now()`'s clock. */
   frozenChangedAt: number | null;
 }
@@ -276,6 +287,7 @@ export class TerminalManager {
         syncing: null,
         ended: info.ended ?? null,
         frozen: null,
+        replyColors: null,
         frozenChangedAt: null,
       });
     }
@@ -321,8 +333,9 @@ export class TerminalManager {
     const size = { cols: options.cols, rows: options.rows };
     const scrollbackLines = options.scrollbackLines ?? DEFAULT_SCROLLBACK_LINES;
     const running = this.sessions.get(id);
+    const joining = { since, colors: options.colors ?? null };
     if (running) {
-      if (running.clients.attach(sink, size, since)) this.resizeHost(id, running);
+      if (running.clients.attach(sink, size, joining)) this.resizeHost(id, running);
       this.host.setScrollback(id, scrollbackLines);
       // The host may still be answering the spawn; this attach then fails if the spawn does.
       await running.ready;
@@ -330,7 +343,7 @@ export class TerminalManager {
     }
 
     const pending = this.start(id, options);
-    pending.clients.attach(sink, size, since);
+    pending.clients.attach(sink, size, joining);
     const session = await pending.session;
     if (!session) return;
     this.host.setScrollback(id, scrollbackLines);
@@ -342,6 +355,13 @@ export class TerminalManager {
    * in flight may be a resume that does not suit it, so it waits for as many as it takes.
    */
   private async syncClient(id: string, session: ManagedSession, sink: TerminalSink): Promise<void> {
+    session.clients.decideScreens(sink, this.host.screens.supports(id));
+    this.syncReplies(id, session);
+    if (session.ended && !session.clients.needsSync()) {
+      // Only an attach has the host report how a session it kept ended, and this client needs none.
+      await this.sync(id, session, true);
+      return;
+    }
     while (this.sessions.get(id) === session && session.clients.isWaiting(sink)) {
       const syncing = this.sync(id, session);
       await syncing;
@@ -354,11 +374,11 @@ export class TerminalManager {
    * Attach the session in the host again, if a client waits for a state: a client that just
    * attached, or one that caught up after a pause. One attach at a time serves every client
    * waiting meanwhile. Clients already live are at the offset of the snapshot the host answers
-   * with, so they carry on untouched.
+   * with, so they carry on untouched. With `always`, also when no client waits.
    */
-  private sync(id: string, session: ManagedSession): Promise<void> {
+  private sync(id: string, session: ManagedSession, always = false): Promise<void> {
     if (session.syncing) return session.syncing;
-    if (!session.clients.needsSync()) return Promise.resolve();
+    if (!always && !session.clients.needsSync()) return Promise.resolve();
     const attachment = ++this.lastAttachment;
     session.attachment = attachment;
     const syncing = this.host.attach({ id, attachment, since: session.clients.resumePoint() });
@@ -368,6 +388,35 @@ export class TerminalManager {
       if (session.syncing === syncing) session.syncing = null;
     });
     return syncing;
+  }
+
+  /**
+   * Whether session `id` runs, or starts, in a host that streams screens: once the host has
+   * answered. Null when there is no such session yet.
+   */
+  async streamsScreens(id: string): Promise<boolean | null> {
+    const session = this.sessions.get(id) ?? (await this.starting.get(id)?.session);
+    if (!session) return null;
+    await session.ready;
+    return this.host.screens.supports(id);
+  }
+
+  /** A client that gets screens shows the terminal in other colors. */
+  setColors(id: string, sink: TerminalSink, colors: TerminalColors): void {
+    const session = this.sessions.get(id);
+    (session ?? this.starting.get(id))?.clients.setColors(sink, colors);
+    if (session) this.syncReplies(id, session);
+  }
+
+  /**
+   * Have the host answer the program's queries while the active client only gets screens. The last
+   * one to leave changes nothing: the program is answered as before.
+   */
+  private syncReplies(id: string, session: ManagedSession): void {
+    const { replyColors: colors, attached } = session.clients;
+    if (!attached || colors === session.replyColors) return;
+    session.replyColors = colors;
+    this.host.screens.setReplies(id, colors);
   }
 
   /** A sync the manager starts on its own, with no client's attach waiting on it to report. */
@@ -495,6 +544,7 @@ export class TerminalManager {
       syncing: null,
       ended: null,
       frozen: null,
+      replyColors: null,
       frozenChangedAt: null,
     };
     this.sessions.set(id, session);
@@ -577,6 +627,9 @@ export class TerminalManager {
         session.clients.sendNotice({ notice: "host_unresponsive" });
         return;
       }
+      case "screen":
+        this.hooks.onScreen?.(event.message);
+        return;
       default: {
         const unknownEvent: never = event;
         throw new Error(`Unknown terminal host event: ${JSON.stringify(unknownEvent)}`);
@@ -602,7 +655,9 @@ export class TerminalManager {
   detach(id: string, sink: TerminalSink): void {
     this.starting.get(id)?.clients.detach(sink);
     const session = this.sessions.get(id);
-    if (!session?.clients.detach(sink) || session.clients.attached) return;
+    if (!session?.clients.detach(sink)) return;
+    this.syncReplies(id, session);
+    if (session.clients.takesOutput || session.attachment === 0) return;
     session.attachment = 0;
     session.syncing = null;
     this.host.detach(id);
@@ -629,6 +684,7 @@ export class TerminalManager {
     const session = this.sessions.get(id);
     if (session) {
       if (session.clients.claim(sink, { cols, rows })) this.resizeHost(id, session);
+      this.syncReplies(id, session);
       return;
     }
     this.starting.get(id)?.clients.claim(sink, { cols, rows });

@@ -8,6 +8,7 @@ import { clampTerminalSize } from "@/api/terminal-limits";
 import type { TerminalState } from "@/api/terminal-stream";
 import type { TerminalEnd, TerminalNotice } from "@/api/ws-protocol";
 import type { TerminalOutputEvent } from "@/terminal-host";
+import type { TerminalColors } from "@/terminal-screen/palette";
 
 import { logger } from "./logger";
 
@@ -19,7 +20,8 @@ export type TerminalSize = ReturnType<typeof clampTerminalSize>;
 
 /** Where a session delivers messages for one attached client. */
 export interface TerminalSink {
-  sendState(state: TerminalState): void;
+  /** `insteadOfScreens`: the client asked for screens, which the session's host does not stream. */
+  sendState(state: TerminalState, insteadOfScreens: boolean): void;
   /** Output from the host, with the renderer frame to forward as is. */
   sendOutput(output: TerminalOutput): void;
   sendExit(end: TerminalEnd): void;
@@ -53,9 +55,15 @@ export interface AckOutcome {
 interface Client {
   /**
    * `waiting` for a state (just attached, or caught up after a pause); `live`, receiving output;
-   * `paused`, too far behind to be sent more until its acks catch up.
+   * `paused`, too far behind to be sent more until its acks catch up. A client that asked for
+   * screens is `undecided` until it is known whether the session's host streams them, and then
+   * `screens`: it gets no output here, only what every client is told.
    */
-  status: "waiting" | "live" | "paused";
+  status: "waiting" | "live" | "paused" | "undecided" | "screens";
+  /** The colors a `screens` client shows the terminal in, for the host to answer queries with. */
+  colors: TerminalColors | null;
+  /** Whether it asked for screens, and has to do with output. */
+  wantedScreens: boolean;
   /** Where a waiting client's xterm is already current to, if it has one. */
   since: StreamPoint | undefined;
   /** Offset of the state the client is working under; its acks quote it. */
@@ -112,15 +120,29 @@ export class TerminalFanout {
 
   /**
    * Add `sink`, replacing any earlier attach of it, as a client waiting for its state, from
-   * `since` if its xterm is current to that point. With no other client attached it becomes the
+   * `since` if its xterm is current to that point; with `colors`, as one that wants the session's
+   * screens instead of its output, which `decideScreens` settles. With no other client attached it becomes the
    * active client, at `size`. Otherwise it joins passive, at the PTY's size, which it is sent:
    * opening a terminal another window uses must not reflow it there, so it claims only on its
    * user's input. Returns whether the PTY's size changed.
    */
-  attach(sink: TerminalSink, size: TerminalSize, since?: StreamPoint): boolean {
+  attach(
+    sink: TerminalSink,
+    size: TerminalSize,
+    { since, colors = null }: { since?: StreamPoint; colors?: TerminalColors | null } = {},
+  ): boolean {
     this.clients.delete(sink);
     const alone = this.clients.size === 0;
-    this.clients.set(sink, { status: "waiting", since, syncOffset: 0, unacked: 0, parsed: 0 });
+    const status = colors ? "undecided" : "waiting";
+    this.clients.set(sink, {
+      status,
+      colors,
+      wantedScreens: false,
+      since,
+      syncOffset: 0,
+      unacked: 0,
+      parsed: 0,
+    });
     if (alone) {
       this.active = sink;
       return this.setSize(size, true);
@@ -151,7 +173,7 @@ export class TerminalFanout {
   detach(sink: TerminalSink): boolean {
     if (!this.clients.delete(sink)) return false;
     if (this.active === sink) this.active = [...this.clients.keys()].at(-1) ?? null;
-    if (this.clients.size === 0) this.offset = null;
+    if (!this.takesOutput) this.offset = null;
     return true;
   }
 
@@ -165,6 +187,36 @@ export class TerminalFanout {
       }
     }
     return changed;
+  }
+
+  /** Whether `sink`, which asked for screens, gets them. Without them it waits for a state. */
+  decideScreens(sink: TerminalSink, isStreamed: boolean): void {
+    const client = this.clients.get(sink);
+    if (client?.status !== "undecided") return;
+    client.status = isStreamed ? "screens" : "waiting";
+    client.wantedScreens = !isStreamed;
+    if (!isStreamed) client.colors = null;
+  }
+
+  /** A `screens` client shows the terminal in other colors. */
+  setColors(sink: TerminalSink, colors: TerminalColors): void {
+    const client = this.clients.get(sink);
+    if (client?.colors) client.colors = colors;
+  }
+
+  /**
+   * The colors for the host to answer the program's queries with; null while the active client
+   * parses the output and so answers them itself.
+   */
+  get replyColors(): TerminalColors | null {
+    return (this.active && this.clients.get(this.active)?.colors) ?? null;
+  }
+
+  /** Whether any client takes the session's output, and not only its screens. */
+  get takesOutput(): boolean {
+    return [...this.clients.values()].some(
+      ({ status }) => status !== "screens" && status !== "undecided",
+    );
   }
 
   /** Whether a client waits for a state, which only a new host attachment gives it. */
@@ -194,6 +246,7 @@ export class TerminalFanout {
    */
   applyState(state: TerminalState, requested: boolean): void {
     for (const [sink, client] of this.clients) {
+      if (client.status === "screens" || client.status === "undecided") continue;
       if (client.status === "live" && this.offset === state.offset) continue;
       if (client.status === "paused" && requested) continue;
       const resumable =
@@ -209,7 +262,7 @@ export class TerminalFanout {
       client.syncOffset = state.offset;
       client.unacked = 0;
       client.parsed = state.offset;
-      sink.sendState(state);
+      sink.sendState(state, client.wantedScreens);
     }
     this.offset = state.offset;
     this.hostSyncOffset = state.offset;
@@ -244,7 +297,8 @@ export class TerminalFanout {
   ack(sink: TerminalSink, syncOffset: number, bytes: number): AckOutcome {
     const none: AckOutcome = { resync: false, hostAck: null };
     const client = this.clients.get(sink);
-    if (!client || client.status === "waiting" || syncOffset !== client.syncOffset) return none;
+    if (!client || syncOffset !== client.syncOffset) return none;
+    if (client.status !== "live" && client.status !== "paused") return none;
     client.unacked = Math.max(0, client.unacked - bytes);
     client.parsed = Math.min(client.parsed + bytes, this.offset ?? client.parsed);
     const resync = client.status === "paused" && client.unacked <= this.flow.lowWaterBytes;

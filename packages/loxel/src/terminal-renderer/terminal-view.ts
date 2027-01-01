@@ -1,0 +1,631 @@
+/**
+ * One terminal panel in the renderer: the screen its host streams to it, the lines of its history
+ * the user scrolled to, what is selected, matched and pointed at, and the picture of it all.
+ */
+import { computeScreenRowTransform } from "@/components/terminal/bidi-row";
+import type { DecodedFrame, HistoryPage } from "@/terminal-screen/screen-frame";
+import type { ScreenState } from "@/terminal-screen/screen-model";
+import { ScreenReceiver } from "@/terminal-screen/screen-receiver";
+import { CELL_WORDS, type ScreenRow, widthOf } from "@/terminal-screen/screen-row";
+import {
+  type CellPosition,
+  rangeText,
+  rowText,
+  type SearchMatch,
+  type TextRange,
+} from "@/terminal-screen/screen-text";
+
+import { ColorResolver, MATCH_BACKGROUND } from "./cell-colors";
+import type { GlyphAtlas } from "./glyph-atlas";
+import type { GpuBackend, GpuSurface, Picture } from "./gpu-backend";
+import { LineCache } from "./line-cache";
+import type { PointerPlace, ViewState } from "./renderer-messages";
+import { NO_MARKS, paintRow, PAINTED_WORDS, type RowMarks } from "./row-painter";
+import { Selection } from "./selection";
+import type { TerminalLook } from "./terminal-look";
+import { keysToCell } from "./xterm/move-to-cell";
+
+/** The outline of a search match, over what is around it. */
+const MATCH_OUTLINE_ALPHA = 0x80;
+const SCROLLBAR_WIDTH = 8;
+const SCROLLBAR_MIN_HEIGHT = 20;
+
+const pack = (color: number, alpha = 0xff): number =>
+  (((color >> 16) & 0xff) | (color & 0xff00) | ((color & 0xff) << 16) | (alpha << 24)) >>> 0;
+
+export interface ViewHost {
+  requestHistory(first: number, count: number): number;
+  /** The view has something new to draw. */
+  changed(): void;
+}
+
+export class TerminalView {
+  readonly receiver = new ScreenReceiver();
+  readonly selection = new Selection();
+  private readonly history: LineCache;
+  isShown = false;
+  /** Whether it holds nothing that can be had again: it was not shown yet, or not for a while. */
+  isReleased = true;
+  isFocused = false;
+  /** Whether it was ever focused: the cursor shows from then on. */
+  private wasFocused = false;
+  /** Whether a blinking cursor is in its visible half. */
+  isCursorOn = true;
+  /** The numbering that everything kept by line number goes by. */
+  private generation: number | null = null;
+  /** The line at the top while the user has scrolled up; null while the view follows the output. */
+  private scrolledTo: number | null = null;
+  private isScrollbarShown = false;
+  matches: readonly SearchMatch[] = [];
+  activeMatch = -1;
+  /** The cells of the link under the pointer, underlined. */
+  private link: { line: number; from: number; to: number }[] = [];
+
+  /** Null while the view is hidden for long: canvases are what a hidden terminal costs most. */
+  canvas: OffscreenCanvas | null = null;
+  private surface: GpuSurface | null = null;
+  private picture: Picture | null = null;
+  private underlineRows: number[][] = [];
+  private colors: ColorResolver | null = null;
+  private colorsOf: ReadonlyMap<number, number> | null = null;
+  private atlas: GlyphAtlas | null = null;
+  /** Rows to paint again, by their place in the view; all when null. */
+  private stale: Set<number> | null = null;
+  /** Whether anything has to be drawn, with rows painted again or not. */
+  isDirty = true;
+
+  constructor(
+    readonly id: number,
+    readonly terminalId: string,
+    private look: TerminalLook,
+    private readonly host: ViewHost,
+  ) {
+    this.history = new LineCache((first, count) => host.requestHistory(first, count));
+  }
+
+  get screen(): ScreenState | null {
+    return this.receiver.screen;
+  }
+
+  // --- What the terminal shows
+
+  /** Take in a decoded frame. `before` is the screen it changed. */
+  applyFrame(frame: DecodedFrame, before: ScreenState | null): void {
+    const { state, changed } = frame;
+    const isRenumbered = this.generation !== null && this.generation !== state.generation;
+    this.generation = state.generation;
+    if (isRenumbered) {
+      // The lines have new numbers: nothing that points at one still holds.
+      this.scrolledTo = null;
+      this.selection.clear();
+      this.matches = [];
+      this.link = [];
+      this.stale = null;
+    }
+    if (before && before.modes.isAlternate !== state.modes.isAlternate) {
+      this.scrolledTo = null;
+      this.selection.clear();
+      this.stale = null;
+    }
+    if (!before || before.cols !== state.cols || before.rows.length !== state.rows.length) {
+      this.stale = null;
+    }
+    if (!state.modes.isAlternate) this.selection.trim(state.historyStart);
+    if (this.scrolledTo !== null && this.scrolledTo < state.historyStart) {
+      this.scrolledTo = state.historyStart;
+      this.stale = null;
+    }
+    if (before && this.scrolledTo !== null) this.followHistory(before, state);
+    // Shown again where the user had left it.
+    if (!before) this.fetchLines(state);
+    // What is marked by line number moves with the text, whose rows the frame may not name.
+    const isMarked = this.selection.range !== null || this.matches.length > 0;
+    if (before && before.top !== state.top && isMarked) this.stale = null;
+    const shift = state.top - this.firstLine(state);
+    for (const y of changed) this.markRow(y + shift);
+    if (before) this.markRow(before.cursorY + shift);
+    this.markRow(state.cursorY + shift);
+    this.redraw();
+  }
+
+  /** Output moved lines into the history while the user looks at it: have those in view. */
+  private followHistory(before: ScreenState, state: ScreenState): void {
+    if (before.generation !== state.generation || before.top === state.top) return;
+    const end = this.firstLine(state) + state.rows.length;
+    for (let line = before.top; line < Math.min(end, state.top); line++) {
+      const row = before.rows[line - before.top];
+      if (row) this.history.remember(line, row);
+    }
+    if (before.top < end) this.fetchLines(state);
+  }
+
+  /** The number of the line at the top of the view. */
+  private firstLine(screen: ScreenState): number {
+    return this.scrolledTo === null ? screen.top : Math.min(this.scrolledTo, screen.top);
+  }
+
+  rowAt = (line: number): ScreenRow | null => {
+    const { screen } = this;
+    if (!screen) return null;
+    if (line >= screen.top) return screen.rows[line - screen.top] ?? null;
+    return this.history.get(line);
+  };
+
+  receiveHistory(page: HistoryPage): void {
+    const { screen } = this;
+    if (!screen || !this.history.receive(page, this.firstLine(screen))) return;
+    this.stale = null;
+    this.redraw();
+  }
+
+  /** Ask for the lines on screen that are missing, and some around them. */
+  private fetchLines(screen: ScreenState): void {
+    const first = this.firstLine(screen);
+    if (first >= screen.top) return;
+    const height = screen.rows.length;
+    const from = Math.max(screen.historyStart, first - height * 2);
+    const to = Math.min(screen.top, first + height * 2);
+    this.history.want(from, to, screen.generation);
+  }
+
+  get isAtBottom(): boolean {
+    return this.scrolledTo === null;
+  }
+
+  scrollBy(lines: number): void {
+    const { screen } = this;
+    if (screen) this.scrollToLine(this.firstLine(screen) + lines);
+  }
+
+  scrollToLine(line: number): void {
+    const { screen } = this;
+    if (!screen || screen.modes.isAlternate) return;
+    const target = Math.max(screen.historyStart, Math.min(line, screen.top));
+    if (target === this.firstLine(screen)) return;
+    this.scrolledTo = target === screen.top ? null : target;
+    this.stale = null;
+    this.fetchLines(screen);
+    this.redraw();
+  }
+
+  scrollToTop(): void {
+    if (this.screen) this.scrollToLine(this.screen.historyStart);
+  }
+
+  scrollToBottom(): void {
+    if (this.screen) this.scrollToLine(this.screen.top);
+  }
+
+  /** Bring a line into view, in its middle, if it is not there. */
+  reveal(line: number): void {
+    const { screen } = this;
+    if (!screen) return;
+    const first = this.firstLine(screen);
+    const height = screen.rows.length;
+    if (line < first || line >= first + height) this.scrollToLine(line - Math.floor(height / 2));
+  }
+
+  // --- Marks
+
+  setFocused(isFocused: boolean): void {
+    if (this.isFocused === isFocused) return;
+    this.isFocused = isFocused;
+    this.wasFocused ||= isFocused;
+    this.isCursorOn = true;
+    this.markCursor();
+  }
+
+  /** The cursor blinks only where the user types, and not when the program says so. */
+  get isBlinking(): boolean {
+    const modes = this.screen?.modes;
+    return (
+      this.isShown &&
+      this.isFocused &&
+      modes !== undefined &&
+      !modes.isCursorHidden &&
+      modes.cursorBlink !== false
+    );
+  }
+
+  setCursorOn(isOn: boolean): void {
+    if (this.isCursorOn === isOn) return;
+    this.isCursorOn = isOn;
+    this.markCursor();
+  }
+
+  private markCursor(): void {
+    const { screen } = this;
+    if (!screen) return;
+    this.markRow(screen.cursorY + screen.top - this.firstLine(screen));
+    this.redraw();
+  }
+
+  /** The selection, the matches or the link changed. */
+  marksChanged(): void {
+    this.stale = null;
+    this.redraw();
+  }
+
+  setLink(cells: { line: number; from: number; to: number }[]): void {
+    if (this.link.length === 0 && cells.length === 0) return;
+    this.link = cells;
+    this.redraw();
+  }
+
+  setScrollbarShown(isShown: boolean): void {
+    if (this.isScrollbarShown === isShown) return;
+    this.isScrollbarShown = isShown;
+    this.redraw();
+  }
+
+  /** The cell at a place in the view; for a selection's edge, the nearer side of it. */
+  cellAt(place: PointerPlace, isEdge: boolean): CellPosition | null {
+    const { screen, atlas } = this;
+    if (!screen || !atlas) return null;
+    const { cellWidth, cellHeight } = atlas.metrics;
+    const x = (place.x * this.look.devicePixelRatio) / cellWidth;
+    const y = Math.floor((place.y * this.look.devicePixelRatio) / cellHeight);
+    const column = isEdge ? Math.round(x) : Math.floor(x);
+    return {
+      line: this.firstLine(screen) + Math.max(0, Math.min(y, screen.rows.length - 1)),
+      column: Math.max(0, Math.min(column, isEdge ? screen.cols : screen.cols - 1)),
+    };
+  }
+
+  /** Lines to scroll by while a selection is dragged past an edge, more the farther it is. */
+  overshoot(place: PointerPlace): number {
+    const { screen, atlas } = this;
+    if (!screen || !atlas) return 0;
+    const height = (screen.rows.length * atlas.metrics.cellHeight) / this.look.devicePixelRatio;
+    const past = place.y < 0 ? place.y : Math.max(0, place.y - height);
+    return Math.sign(past) * Math.min(15, Math.ceil(Math.abs(past) / 10));
+  }
+
+  selectAll(): void {
+    const { screen } = this;
+    if (!screen) return;
+    const first = screen.modes.isAlternate ? screen.top : screen.historyStart;
+    const last = { line: screen.top + screen.rows.length - 1, column: screen.cols };
+    this.selection.selectRange({ line: first, column: 0 }, last);
+    this.marksChanged();
+  }
+
+  /** The text of a range, or null when some of its lines are only on the host. */
+  textOf(range: TextRange): string | null {
+    for (let line = range.start.line; line <= range.end.line; line++) {
+      if (!this.rowAt(line)) return null;
+    }
+    return rangeText(range, this.rowAt);
+  }
+
+  /** The line under a cell with the rows it wraps onto, and which character the cell is. */
+  lineAt(at: CellPosition): {
+    text: string;
+    cells: CellPosition[];
+    index: number;
+    link: string | null;
+  } {
+    let first = at.line;
+    while (this.rowAt(first)?.isWrapped && this.rowAt(first - 1)) first--;
+    let text = "";
+    const cells: CellPosition[] = [];
+    let index = -1;
+    for (let line = first; line === first || this.rowAt(line)?.isWrapped; line++) {
+      const row = this.rowAt(line);
+      if (!row) break;
+      const { text: part, columns } = rowText(row);
+      text += part;
+      for (const column of columns) {
+        if (line === at.line && column <= at.column) index = cells.length;
+        cells.push({ line, column });
+      }
+      if (line === at.line && at.column > (columns.at(-1) ?? -1) + 1) index = -1;
+    }
+    const link = this.rowAt(at.line)?.extended?.get(at.column)?.link?.uri ?? null;
+    return { text, cells, index, link };
+  }
+
+  /** The arrow keys that bring the program's cursor to a place in the view. */
+  keysTo(place: PointerPlace): string {
+    const { screen } = this;
+    const cell = this.cellAt(place, false);
+    if (!screen || !cell || !this.isAtBottom) return "";
+    const from = { column: screen.cursorX, row: screen.cursorY };
+    return keysToCell(
+      from,
+      { column: cell.column, row: cell.line - screen.top },
+      {
+        cols: screen.cols,
+        rows: screen.rows.length,
+        isAlternate: screen.modes.isAlternate,
+        isApplicationCursor: screen.modes.applicationCursorKeys,
+        isWrapped: (row) => screen.rows[row]?.isWrapped ?? false,
+        charactersIn: (row, first, end) => {
+          const cells = screen.rows[row];
+          if (!cells) return 0;
+          let count = 0;
+          // The right half of a wide character is not one of its own.
+          for (let column = first; column < end; column++) {
+            if (widthOf(cells.cells[column * CELL_WORDS] ?? 0) !== 0) count++;
+          }
+          return count;
+        },
+      },
+    );
+  }
+
+  /** The text of each row of the screen, for screen readers. */
+  screenText(): string[] {
+    return this.screen?.rows.map((row) => rowText(row).text) ?? [];
+  }
+
+  state(): ViewState | null {
+    const { screen } = this;
+    if (!screen) return null;
+    const row = screen.cursorY + screen.top - this.firstLine(screen);
+    const column = Math.min(screen.cursorX, screen.cols - 1);
+    return {
+      cols: screen.cols,
+      rows: screen.rows.length,
+      modes: screen.modes,
+      cursor: row < screen.rows.length ? { column, row } : null,
+      isAtBottom: this.isAtBottom,
+    };
+  }
+
+  // --- Drawing
+
+  setLook(look: TerminalLook): void {
+    this.look = look;
+    this.colors = null;
+    this.stale = null;
+    this.redraw();
+  }
+
+  private markRow(row: number): void {
+    if (row >= 0) this.stale?.add(row);
+  }
+
+  redraw(): void {
+    this.isDirty = true;
+    this.host.changed();
+  }
+
+  /** The backend was replaced: its surfaces are gone. */
+  dropSurface(): void {
+    this.surface = null;
+    this.stale = null;
+    this.redraw();
+  }
+
+  /** Draw on `canvas` from now on. */
+  setCanvas(canvas: OffscreenCanvas): void {
+    this.surface?.dispose();
+    this.surface = null;
+    this.canvas = canvas;
+    this.stale = null;
+  }
+
+  /**
+   * Let go of everything that can be had again: the terminal has been hidden for a while. Where it
+   * was scrolled to and what was selected stay.
+   */
+  release(): void {
+    this.isReleased = true;
+    this.receiver.release();
+    this.history.clear();
+    this.dropCanvas();
+    this.picture = null;
+    this.underlineRows = [];
+    this.colors = null;
+    this.stale = null;
+  }
+
+  /** There is another connection: what was asked for on the last one, or on none, will not come. */
+  askAgain(): void {
+    this.history.forgetRequests();
+    if (this.screen) this.fetchLines(this.screen);
+  }
+
+  /** Leave the canvas blank for the next terminal to use it. */
+  dropCanvas(): void {
+    this.surface?.dispose();
+    this.surface = null;
+    this.canvas = null;
+  }
+
+  /** The picture to draw now, on this view's surface; null when there is none. */
+  paint(atlas: GlyphAtlas, backend: GpuBackend): { surface: GpuSurface; picture: Picture } | null {
+    const { screen, canvas } = this;
+    this.isDirty = false;
+    if (!screen || !canvas) return null;
+    const { cols } = screen;
+    const height = screen.rows.length;
+    if (atlas !== this.atlas) {
+      this.atlas = atlas;
+      this.stale = null;
+    }
+    if (!this.colors || this.colorsOf !== screen.colors) {
+      this.colors = new ColorResolver(this.look.theme, screen.colors);
+      this.colorsOf = screen.colors;
+      this.stale = null;
+    }
+    let { picture } = this;
+    if (!picture || picture.cols !== cols || picture.rows !== height) {
+      picture = {
+        cols,
+        rows: height,
+        metrics: atlas.metrics,
+        cells: new Uint32Array(cols * height * PAINTED_WORDS),
+        dirtyFrom: 0,
+        dirtyTo: height,
+        underlines: new Uint32Array(0),
+        rects: new Uint32Array(0),
+        background: 0,
+      };
+      this.picture = picture;
+      this.stale = null;
+    }
+    picture.metrics = atlas.metrics;
+    picture.background = this.colors.background;
+    this.paintRows(picture, screen, atlas, this.colors);
+    picture.rects = this.overlays(screen, atlas, this.colors);
+    this.surface ??= backend.createSurface(canvas);
+    this.surface.resize(cols * atlas.metrics.cellWidth, height * atlas.metrics.cellHeight);
+    return { surface: this.surface, picture };
+  }
+
+  private paintRows(
+    picture: Picture,
+    screen: ScreenState,
+    atlas: GlyphAtlas,
+    colors: ColorResolver,
+  ): void {
+    const { cols, rows: height } = picture;
+    const stale = this.stale ?? Array.from({ length: height }, (_, row) => row);
+    const first = this.firstLine(screen);
+    const target = { cells: picture.cells, underlines: this.underlineRows };
+    if (this.underlineRows.length !== height) this.underlineRows.length = height;
+    let [from, to] = [height, 0];
+    let hadUnderlines = false;
+    const cursorRow = screen.cursorY + screen.top - first;
+    const cursor = this.blockCursor(screen);
+    for (const row of stale) {
+      if (row >= height) continue;
+      hadUnderlines ||= (this.underlineRows[row]?.length ?? 0) > 0;
+      const line = first + row;
+      const cells = this.rowAt(line) ?? EMPTY_ROW;
+      const marks = this.marksOf(line, cols, row === cursorRow ? cursor : null);
+      const order = this.look.bidiText ? computeScreenRowTransform(cells) : undefined;
+      paintRow(target, cells, row, cols, atlas, colors, marks, order);
+      hadUnderlines ||= this.underlineRows[row]!.length > 0;
+      from = Math.min(from, row);
+      to = Math.max(to, row + 1);
+    }
+    picture.dirtyFrom = Math.min(from, to);
+    picture.dirtyTo = to;
+    if (hadUnderlines) picture.underlines = new Uint32Array(this.underlineRows.flat());
+    this.stale = new Set();
+  }
+
+  private marksOf(line: number, cols: number, cursor: [number, number] | null): RowMarks {
+    const selection = this.selection.columnsIn(line, cols);
+    const matches: [number, number][] = [];
+    for (const { start, end } of this.matchesNear(line)) {
+      matches.push([line === start.line ? start.column : 0, line === end.line ? end.column : cols]);
+    }
+    if (!selection && !cursor && matches.length === 0) return NO_MARKS;
+    return { selection, matches, cursor };
+  }
+
+  /** The matches that touch a line, of the sorted list. */
+  private matchesNear(line: number): readonly SearchMatch[] {
+    const { matches } = this;
+    let [low, high] = [0, matches.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (matches[middle]!.end.line < line) low = middle + 1;
+      else high = middle;
+    }
+    let end = low;
+    while (end < matches.length && matches[end]!.start.line <= line) end++;
+    return low === end ? [] : matches.slice(low, end);
+  }
+
+  private cursorCells(screen: ScreenState): [number, number] {
+    const column = Math.min(screen.cursorX, screen.cols - 1);
+    const content = screen.rows[screen.cursorY]?.cells[column * CELL_WORDS] ?? 0;
+    return [column, column + Math.max(1, widthOf(content))];
+  }
+
+  private get isCursorDrawn(): boolean {
+    return this.wasFocused && this.isCursorOn && this.screen?.modes.isCursorHidden === false;
+  }
+
+  /** The columns of the cursor while it is a block that colors its cell. */
+  private blockCursor(screen: ScreenState): [number, number] | null {
+    const isBlock = this.isFocused && (screen.modes.cursorStyle ?? "block") === "block";
+    return isBlock && this.isCursorDrawn ? this.cursorCells(screen) : null;
+  }
+
+  /** Everything drawn over the cells. */
+  private overlays(
+    screen: ScreenState,
+    atlas: GlyphAtlas,
+    colors: ColorResolver,
+  ): Uint32Array<ArrayBuffer> {
+    const { cellWidth, cellHeight } = atlas.metrics;
+    const pixel = Math.max(1, Math.round(this.look.devicePixelRatio));
+    const height = screen.rows.length;
+    const first = this.firstLine(screen);
+    const words: number[] = [];
+    const rect = (x: number, y: number, width: number, tall: number, color: number) => {
+      const [left, top] = [Math.max(0, x), Math.max(0, y)];
+      words.push(left | (top << 16), (x + width - left) | ((y + tall - top) << 16), color);
+    };
+    const outline = (x: number, y: number, width: number, tall: number, color: number) => {
+      rect(x, y, pixel, tall, color);
+      rect(x + width - pixel, y, pixel, tall, color);
+      rect(x + pixel, y, width - pixel * 2, pixel, color);
+      rect(x + pixel, y + tall - pixel, width - pixel * 2, pixel, color);
+    };
+    for (let row = 0; row < height && this.matches.length > 0; row++) {
+      for (const match of this.matchesNear(first + row)) {
+        const from = first + row === match.start.line ? match.start.column : 0;
+        const to = first + row === match.end.line ? match.end.column : screen.cols;
+        const color = pack(
+          MATCH_BACKGROUND,
+          match === this.matches[this.activeMatch] ? 0xff : MATCH_OUTLINE_ALPHA,
+        );
+        const x = from * cellWidth - pixel;
+        const width = (to - from) * cellWidth + pixel * 2;
+        outline(x, row * cellHeight - pixel, width, cellHeight + pixel * 2, color);
+      }
+    }
+    for (const { line, from, to } of this.link) {
+      const row = line - first;
+      if (row < 0 || row >= height) continue;
+      const y = (row + 1) * cellHeight - pixel * 2;
+      rect(from * cellWidth, y, (to - from) * cellWidth, pixel, pack(this.look.theme.foreground));
+    }
+    const cursorRow = screen.cursorY + screen.top - first;
+    if (this.isCursorDrawn && cursorRow < height) {
+      const [from, to] = this.cursorCells(screen);
+      const [x, y] = [from * cellWidth, cursorRow * cellHeight];
+      const width = (to - from) * cellWidth;
+      const color = pack(colors.cursorColor);
+      const style = this.isFocused ? (screen.modes.cursorStyle ?? "block") : "outline";
+      if (style === "bar") rect(x, y, pixel, cellHeight, color);
+      else if (style === "underline") rect(x, y + cellHeight - pixel, width, pixel, color);
+      else if (style === "outline") outline(x, y, width, cellHeight, color);
+    }
+    this.scrollbar(screen, atlas, rect);
+    return new Uint32Array(words);
+  }
+
+  private scrollbar(
+    screen: ScreenState,
+    { metrics }: GlyphAtlas,
+    rect: (x: number, y: number, width: number, height: number, color: number) => void,
+  ): void {
+    const history = screen.top - screen.historyStart;
+    if (!this.isScrollbarShown || history === 0) return;
+    const { devicePixelRatio } = this.look;
+    const track = screen.rows.length * metrics.cellHeight;
+    const share = screen.rows.length / (history + screen.rows.length);
+    const height = Math.round(Math.max(SCROLLBAR_MIN_HEIGHT * devicePixelRatio, track * share));
+    const position = (this.firstLine(screen) - screen.historyStart) / history;
+    const width = Math.round(SCROLLBAR_WIDTH * devicePixelRatio);
+    const x = screen.cols * metrics.cellWidth - width;
+    const y = Math.round((track - height) * position);
+    rect(x, y, width, height, pack(this.look.theme.foreground, 0x55));
+  }
+}
+
+/** What is shown of a line that has not arrived yet. */
+const EMPTY_ROW: ScreenRow = {
+  cells: new Uint32Array(0),
+  combined: null,
+  extended: null,
+  isWrapped: false,
+};

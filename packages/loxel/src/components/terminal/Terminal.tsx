@@ -18,7 +18,7 @@ import { FindBar } from "@/components/ui/find-bar";
 import { usePanelFind } from "@/hooks/usePanelFind";
 import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { toHexColor } from "@/lib/css-color";
-import { BUNDLED_FONT_FAMILY, type ResolvedFont, resolveFont } from "@/lib/font-settings";
+import { type ResolvedFont, resolveFont } from "@/lib/font-settings";
 import { frontendLog } from "@/lib/frontend-logger";
 import { resolveTheme, xtermColorOptions } from "@/lib/loxel-theme";
 import { notifyPanelReady } from "@/lib/panel-focus";
@@ -37,6 +37,15 @@ import {
 import { FrozenTerminalBanner } from "./FrozenTerminalBanner";
 import { SEARCH_DECORATIONS } from "./search-decorations";
 import { terminalEndMessage, terminalNoticeMessage } from "./terminal-end-message";
+import { terminalShortcut } from "./terminal-keys";
+import {
+  CLAIM_EVENTS,
+  isOnScreen,
+  loadTerminalFont,
+  MODIFIER_KEYS,
+  openUrl,
+  terminalFontWeights,
+} from "./terminal-panel";
 import { createWebglRenderer } from "./webgl-renderer";
 
 import "@xterm/xterm/css/xterm.css";
@@ -51,64 +60,11 @@ function xtermColor(color: string): string {
 
 const RESIZE_DEBOUNCE_MS = 100;
 
-/** The bundled font's weights; a font the user picks gets the regular and bold it ships with. */
-const BUNDLED_FONT_WEIGHTS = { fontWeight: "400", fontWeightBold: "500" } as const;
-const PICKED_FONT_WEIGHTS = { fontWeight: "normal", fontWeightBold: "bold" } as const;
-
 function terminalFontOptions(font: ResolvedFont) {
-  return {
-    fontFamily: font.stack,
-    fontSize: font.size,
-    ...(font.family === null ? BUNDLED_FONT_WEIGHTS : PICKED_FONT_WEIGHTS),
-  };
-}
-
-const TERMINAL_FONT_TIMEOUT_MS = 2000;
-
-/**
- * Resolve once the bundled terminal font's faces are loaded, failed, or timed out. They back a font
- * the user picks too, which is installed and needs no loading. xterm measures the cell
- * grid and the WebGL renderer rasterizes glyphs on open, and neither re-checks when a web font
- * swaps in, so opening earlier would bake the fallback font into the grid and the glyph atlas.
- */
-function loadTerminalFont(): Promise<unknown> {
-  // Load the family's FontFace objects directly: Chromium's document.fonts.load() matches no faces
-  // for this family (its local() fallback face for U+23FA in index.css breaks matching) and
-  // resolves without loading anything.
-  const faces = [...document.fonts].filter(
-    (face) => face.family.replaceAll('"', "") === BUNDLED_FONT_FAMILY.terminal,
-  );
-  const loaded = Promise.allSettled(faces.map((face) => face.load()));
-  const timeout = new Promise((resolve) => {
-    setTimeout(resolve, TERMINAL_FONT_TIMEOUT_MS);
-  });
-  return Promise.race([loaded, timeout]);
-}
-
-/** Open a URL: Cmd+click opens in browser panel, plain click opens in system browser. */
-function openUrl(event: MouseEvent, url: string) {
-  try {
-    const { protocol } = new URL(url);
-    if (protocol !== "https:" && protocol !== "http:") return;
-  } catch {
-    return;
-  }
-  if (event.metaKey) {
-    window.dispatchEvent(new CustomEvent("loxel-create-browser", { detail: { url } }));
-  } else {
-    window.open(url);
-  }
+  return { fontFamily: font.stack, fontSize: font.size, ...terminalFontWeights(font) };
 }
 
 const termLog = frontendLog.child("terminal");
-
-/**
- * Whether the panel is on screen. A panel can be its group's active tab, and so count as visible,
- * while its group is hidden behind a maximized one.
- */
-function isOnScreen(panelApi: DockviewPanelApi): boolean {
-  return panelApi.isVisible && panelApi.group.api.isVisible;
-}
 
 /**
  * Send the xterm's size, which makes this view the terminal's active one when other windows show
@@ -134,13 +90,6 @@ function fitAndSendResize(
   sendResize(ws, terminalId, terminal);
   return true;
 }
-
-/**
- * The user's events that make a view the terminal's active one. Listened for in the capture phase,
- * so the claim goes out before the input xterm sends for the same event.
- */
-const CLAIM_EVENTS = ["keydown", "paste", "mousedown", "compositionstart", "focus"] as const;
-const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
 
 /** Output bytes parsed between flow-control acks to the server. */
 const ACK_BYTES = 64 * 1024;
@@ -389,77 +338,13 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
 
     // Keyboard shortcuts
     terminal.attachCustomKeyEventHandler((event) => {
-      // Block modified Enter on ALL event types (keydown, keypress, keyup) to prevent
-      // the keypress from generating a second newline via xterm's normal input path.
-      // Only send the actual escape sequence on keydown.
-      if (
-        event.key === "Enter" &&
-        (event.shiftKey || event.ctrlKey) &&
-        !event.metaKey &&
-        !event.altKey
-      ) {
-        if (event.type === "keydown") {
-          if (event.shiftKey) {
-            wsRef.current.sendTerminalInput(terminalId, "\x1b\r");
-          } else {
-            wsRef.current.sendTerminalInput(terminalId, "\x1b[13;5u");
-          }
-        }
-        return false;
-      }
-
-      if (event.type !== "keydown") return true;
-
-      // --- Cmd+key: app-level shortcuts (xterm passes these to browser) ---
-      // Cmd+N, Cmd+W and find (Cmd+F, Cmd+G) are handled by the global keybinding system
-      // (useKeybindings).
-      // Returning true lets xterm pass them through to the DOM where the global handler picks them up.
-
-      if (event.metaKey && event.key === "k") {
-        terminal.clear();
-        return false;
-      }
-      if (event.metaKey && event.key === "l") {
-        wsRef.current.sendTerminalInput(terminalId, "\x0c");
-        return false;
-      }
-      if (event.metaKey && event.key === "Backspace") {
-        wsRef.current.sendTerminalInput(terminalId, "\x15");
-        return false;
-      }
-      if (event.metaKey && event.key === "Delete") {
-        wsRef.current.sendTerminalInput(terminalId, "\x0b");
-        return false;
-      }
-      if (event.metaKey && event.key === "ArrowUp") {
-        terminal.scrollToTop();
-        return false;
-      }
-      if (event.metaKey && event.key === "ArrowDown") {
-        terminal.scrollToBottom();
-        return false;
-      }
-      if (event.metaKey && event.key === "ArrowLeft") {
-        wsRef.current.sendTerminalInput(terminalId, "\x01");
-        return false;
-      }
-      if (event.metaKey && event.key === "ArrowRight") {
-        wsRef.current.sendTerminalInput(terminalId, "\x05");
-        return false;
-      }
-
-      // --- Alt+arrow: word navigation (broader compat than CSI modified arrows) ---
-
-      if (event.altKey && event.key === "ArrowLeft") {
-        wsRef.current.sendTerminalInput(terminalId, "\x1bb");
-        return false;
-      }
-      if (event.altKey && event.key === "ArrowRight") {
-        wsRef.current.sendTerminalInput(terminalId, "\x1bf");
-        return false;
-      }
-
-      return true;
+      const shortcut = terminalShortcut(event);
+      if (!shortcut) return true;
+      if (shortcut.type === "send") wsRef.current.sendTerminalInput(terminalId, shortcut.data);
+      else if (shortcut.type === "clear") terminal.clear();
+      else if (shortcut.type === "scroll-to-top") terminal.scrollToTop();
+      else if (shortcut.type === "scroll-to-bottom") terminal.scrollToBottom();
+      return false;
     });
 
     // WebGL while shown, and while hidden within the window's context budget (webgl-renderer.ts).

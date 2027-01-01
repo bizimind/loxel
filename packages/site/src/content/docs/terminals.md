@@ -76,6 +76,14 @@ Scrollback defaults to **50,000 lines**. Adjust it in **Settings > Terminal** â€
 
 ---
 
+## Many busy terminals
+
+With dozens of agents on screen at once, turn on **Fast Rendering (Preview)** in **Settings > Terminal**. Loxel then draws terminals in the background on your graphics card, so typing and moving panels stay smooth however much they print, and terminals you can't see cost nothing until you look at them. It applies to open terminals right away, except ones you started before an update, which may keep the usual rendering until you [restart them](#terminals-from-an-earlier-version).
+
+It is a preview: if something looks wrong, turn it off and your terminals go back to the usual rendering, with everything in them.
+
+---
+
 ## Find
 
 Press `Cmd+F` in a terminal to search its output and scrollback. Matches are highlighted as you type; `Enter` / `Shift+Enter` (or `Cmd+G` / `Cmd+Shift+G`) jump to the next / previous match, and `Esc` closes the find bar. Reopening it keeps your last search.

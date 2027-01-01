@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import { createNoopLogger } from "@/api/log-entry-model";
+import { ScreenReceiver } from "@/terminal-screen/screen-receiver";
+import { rowText } from "@/terminal-screen/screen-text";
 import { until } from "@/test/until";
 
 import type { EndedSessionLimits } from "./in-process-terminal-host";
@@ -97,6 +99,31 @@ describe("InProcessTerminalHost", () => {
     host.write(spawned.id, textEncoder.encode("second\n"));
     await host.attach({ id: spawned.id, attachment: 1 });
     await until(() => outputText(spawned.id).includes("got-first-second"));
+  });
+
+  test("a screen stays readable after its program ended, also for a view that reconnects", async () => {
+    const { host, events } = createHost();
+    const spawned = request("for i in 1 2 3; do echo line-$i; done", { rows: 2 });
+    await host.spawn(spawned);
+    const view = { link: 1, rate: 60, have: null };
+    host.screens.subscribe({ id: spawned.id, subscription: 1, ...view });
+    await until(() => events.some(({ type }) => type === "exit"));
+
+    const query = { text: "line-1", isCaseSensitive: true };
+    expect((await host.screens.search(1, query)).matches).toHaveLength(1);
+    const receiver = new ScreenReceiver();
+    for (const event of events) {
+      if (event.type === "screen") receiver.receive(event.message, () => {});
+    }
+    expect(receiver.screen?.rows.map((row) => rowText(row).text)).toEqual(["line-3", ""]);
+
+    // A renderer that lost its connection comes back to it, and nothing is left once it is closed.
+    host.screens.unsubscribe(1);
+    expect(host.screens.supports(spawned.id)).toBe(true);
+    host.screens.subscribe({ id: spawned.id, subscription: 2, ...view });
+    expect((await host.screens.search(2, query)).matches).toHaveLength(1);
+    host.destroy(spawned.id);
+    expect(host.screens.supports(spawned.id)).toBe(false);
   });
 
   test("states carry the attachment, and output follows the state of the client it is for", async () => {

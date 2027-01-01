@@ -31,6 +31,7 @@
     "test": "n=$(getconf _NPROCESSORS_ONLN); bun test src scripts --parallel=$((n < 6 ? n : 6))",
     "demo": "bun scripts/demo/launch.ts",
     "demo:shots": "bun scripts/demo/capture-shots.ts",
+    "bench:terminal:check": "bun scripts/bench-terminal/check.ts",
     "e2e": "bun --bun node_modules/@playwright/test/cli.js test --config e2e/playwright.config.ts",
     "lint": "pnpm -w run lint",
     "lint:fix": "pnpm -w run lint:fix",

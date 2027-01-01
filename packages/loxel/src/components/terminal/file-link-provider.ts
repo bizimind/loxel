@@ -123,33 +123,73 @@ function lookupBareFile(token: string, index: FileIndex): string | undefined {
   return undefined;
 }
 
-function createLink(
-  startCol: number,
-  endCol: number,
-  bufferLineNumber: number,
-  text: string,
-  getPaths: () => TerminalPaths | null,
-  getServer: () => ServerId,
-  resolvedRelative?: string,
-): ILink {
-  return {
-    range: { start: { x: startCol, y: bufferLineNumber }, end: { x: endCol, y: bufferLineNumber } },
-    text,
-    activate(event: MouseEvent, linkText: string) {
-      if (!event.metaKey) return;
-      const paths = getPaths();
-      if (!paths) return;
+/** A file path found in a line of text. */
+export interface FileLink {
+  /** Where it is in the text, end excluded. */
+  start: number;
+  end: number;
+  text: string;
+  /** The worktree-relative path of a bare name found in the file index. */
+  relativePath?: string;
+}
 
-      const { path: filePath, location } = parseLocationSuffix(linkText);
-      // Bare filenames resolved via the index are worktree-root relative; explicit paths are
-      // relative to where the shell started.
-      const resolved = resolvedRelative
-        ? resolvePath(resolvedRelative, paths.worktreePath ?? paths.cwd)
-        : resolvePath(filePath, paths.cwd);
-      // Folders open in the files panel; everything else in its editor.
-      void openPath(getServer(), resolved, location);
-    },
-  };
+/** The file paths in a line: prefixed ones always, bare names only when the index has them. */
+export function findFileLinks(text: string, fileIndex: FileIndex | null): FileLink[] {
+  const links: FileLink[] = [];
+
+  // Track matched ranges to avoid overlapping links
+  const matched = new Set<number>();
+
+  // Pass 1: prefixed paths (always linked)
+  for (const match of text.matchAll(PREFIXED_PATH_RE)) {
+    let matchText = match[0];
+
+    // Strip trailing punctuation but keep `:line:col` suffix
+    const suffixMatch = matchText.match(/:(\d+)(?::(\d+))?$/);
+    if (suffixMatch) {
+      const suffixStart = suffixMatch.index!;
+      matchText =
+        matchText.slice(0, suffixStart).replace(/[.:,)}\]]+$/, "") + matchText.slice(suffixStart);
+    } else {
+      matchText = matchText.replace(/[.:,)}\]]+$/, "");
+    }
+
+    const end = match.index + matchText.length;
+    for (let i = match.index; i < end; i++) matched.add(i);
+    links.push({ start: match.index, end, text: matchText });
+  }
+
+  // Pass 2: bare filenames (only if file index is available)
+  for (const match of fileIndex ? text.matchAll(BARE_FILE_RE) : []) {
+    const matchText = match[0];
+    // Skip if already covered by a prefixed path
+    if (matched.has(match.index)) continue;
+
+    const { path: barePath } = parseLocationSuffix(matchText);
+    const relativePath = lookupBareFile(barePath, fileIndex!);
+    if (!relativePath) continue;
+    const end = match.index + matchText.length;
+    links.push({ start: match.index, end, text: matchText, relativePath });
+  }
+  return links;
+}
+
+/** Open a link found by {@link findFileLinks}, on Cmd+click. */
+export function openFileLink(
+  event: MouseEvent,
+  link: Pick<FileLink, "text" | "relativePath">,
+  paths: TerminalPaths | null,
+  server: ServerId,
+): void {
+  if (!event.metaKey || !paths) return;
+  const { path: filePath, location } = parseLocationSuffix(link.text);
+  // Bare filenames resolved via the index are worktree-root relative; explicit paths are
+  // relative to where the shell started.
+  const resolved = link.relativePath
+    ? resolvePath(link.relativePath, paths.worktreePath ?? paths.cwd)
+    : resolvePath(filePath, paths.cwd);
+  // Folders open in the files panel; everything else in its editor.
+  void openPath(server, resolved, location);
 }
 
 /** Where a terminal's shell started and which worktree the panel belongs to (none in Home). */
@@ -176,59 +216,18 @@ export function createFilePathLinkProvider(
 
       const rawText = getLineText(line);
       const text = stripAnsi(rawText);
-      const links: ILink[] = [];
-
-      // Track matched ranges to avoid overlapping links
-      const matched = new Set<number>();
-
-      // Pass 1: prefixed paths (always linked)
-      for (const match of text.matchAll(PREFIXED_PATH_RE)) {
-        let matchText = match[0]!;
-
-        // Strip trailing punctuation but keep `:line:col` suffix
-        const suffixMatch = matchText.match(/:(\d+)(?::(\d+))?$/);
-        if (suffixMatch) {
-          const suffixStart = suffixMatch.index!;
-          matchText =
-            matchText.slice(0, suffixStart).replace(/[.:,)}\]]+$/, "") +
-            matchText.slice(suffixStart);
-        } else {
-          matchText = matchText.replace(/[.:,)}\]]+$/, "");
-        }
-
-        for (let i = match.index!; i < match.index! + matchText.length; i++) matched.add(i);
-        const startCol = strippedToRawIndex(rawText, match.index!) + 1;
-        const endCol = strippedToRawIndex(rawText, match.index! + matchText.length - 1) + 1;
-        links.push(createLink(startCol, endCol, bufferLineNumber, matchText, getPaths, getServer));
-      }
-
-      // Pass 2: bare filenames (only if file index is available)
-      const fileIndex = getFileIndex();
-      if (fileIndex) {
-        for (const match of text.matchAll(BARE_FILE_RE)) {
-          const matchText = match[0]!;
-          // Skip if already covered by a prefixed path
-          if (matched.has(match.index!)) continue;
-
-          const { path: barePath } = parseLocationSuffix(matchText);
-          const relativePath = lookupBareFile(barePath, fileIndex);
-          if (!relativePath) continue;
-
-          const startCol = strippedToRawIndex(rawText, match.index!) + 1;
-          const endCol = strippedToRawIndex(rawText, match.index! + matchText.length - 1) + 1;
-          links.push(
-            createLink(
-              startCol,
-              endCol,
-              bufferLineNumber,
-              matchText,
-              getPaths,
-              getServer,
-              relativePath,
-            ),
-          );
-        }
-      }
+      const links = findFileLinks(text, getFileIndex()).map((link): ILink => {
+        const startCol = strippedToRawIndex(rawText, link.start) + 1;
+        const endCol = strippedToRawIndex(rawText, link.end - 1) + 1;
+        return {
+          range: {
+            start: { x: startCol, y: bufferLineNumber },
+            end: { x: endCol, y: bufferLineNumber },
+          },
+          text: link.text,
+          activate: (event) => openFileLink(event, link, getPaths(), getServer()),
+        };
+      });
 
       callback(links.length > 0 ? links : undefined);
     },

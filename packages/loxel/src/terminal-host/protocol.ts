@@ -16,9 +16,16 @@
 import { z } from "zod";
 
 import { protocolMajor } from "@/api/terminal-host-protocol-version";
+import { TerminalColorsSchema } from "@/terminal-screen/palette";
+import {
+  SearchQuerySchema,
+  SearchResultSchema,
+  TextRangeSchema,
+} from "@/terminal-screen/screen-text";
 
 import {
   ForegroundProcessesSchema,
+  ScreenSubscribeRequestSchema,
   TerminalAttachRequestSchema,
   TerminalExitEventSchema,
   TerminalOscEventSchema,
@@ -37,8 +44,14 @@ import {
  *   ends, which `list` reports `ended` and an attach drains before their `exit`. Without it in a
  *   server's `initialize`, the host forgets them when that server connects. (The `osc` events
  *   queued meanwhile, sent after `initialize_result`, go to every server.)
+ * - `screens` (1.4.0): the `screen_*` messages, and the binary frames of
+ *   terminal-screen/screen-frame.ts both ways: sessions' screens, streamed as what changed on them.
  */
-export const TERMINAL_HOST_CAPABILITIES = ["foregroundProcess", "endedSessions"] as const;
+export const TERMINAL_HOST_CAPABILITIES = [
+  "foregroundProcess",
+  "endedSessions",
+  "screens",
+] as const;
 export type TerminalHostCapability = (typeof TERMINAL_HOST_CAPABILITIES)[number];
 
 function isTerminalHostCapability(name: string): name is TerminalHostCapability {
@@ -149,6 +162,57 @@ const ForegroundProcessesRequestSchema = z.object({
   requestId: RequestIdSchema,
 });
 
+// Capability `screens` (see TerminalScreens). Acks are binary.
+
+const SubscriptionSchema = z.number().int().positive();
+const ScreenSubscribeSchema = z.object({
+  type: z.literal("screen_subscribe"),
+  request: ScreenSubscribeRequestSchema,
+});
+const ScreenRateSchema = z.object({
+  type: z.literal("screen_rate"),
+  subscription: SubscriptionSchema,
+  rate: ScreenSubscribeRequestSchema.shape.rate,
+  have: ScreenSubscribeRequestSchema.shape.have,
+});
+const ScreenRestartSchema = z.object({
+  type: z.literal("screen_restart"),
+  subscription: SubscriptionSchema,
+});
+const ScreenUnsubscribeSchema = z.object({
+  type: z.literal("screen_unsubscribe"),
+  subscription: SubscriptionSchema,
+});
+const ScreenHistorySchema = z.object({
+  type: z.literal("screen_history"),
+  subscription: SubscriptionSchema,
+  /** Quoted by the binary answer. */
+  request: z.number().int().nonnegative(),
+  first: z.number().int().nonnegative(),
+  count: z.number().int().positive(),
+});
+const ScreenClearSchema = z.object({
+  type: z.literal("screen_clear"),
+  subscription: SubscriptionSchema,
+});
+const ScreenRepliesSchema = z.object({
+  type: z.literal("screen_replies"),
+  id: IdSchema,
+  colors: TerminalColorsSchema.nullable(),
+});
+const ScreenSearchSchema = z.object({
+  type: z.literal("screen_search"),
+  requestId: RequestIdSchema,
+  subscription: SubscriptionSchema,
+  query: SearchQuerySchema,
+});
+const ScreenTextSchema = z.object({
+  type: z.literal("screen_text"),
+  requestId: RequestIdSchema,
+  subscription: SubscriptionSchema,
+  range: TextRangeSchema,
+});
+
 /** Every JSON message a server sends. */
 export const ServerMessageSchema = z.discriminatedUnion("type", [
   InitializeSchema,
@@ -164,6 +228,15 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   DestroySchema,
   SetMetaSchema,
   ForegroundProcessesRequestSchema,
+  ScreenSubscribeSchema,
+  ScreenRateSchema,
+  ScreenRestartSchema,
+  ScreenUnsubscribeSchema,
+  ScreenHistorySchema,
+  ScreenClearSchema,
+  ScreenRepliesSchema,
+  ScreenSearchSchema,
+  ScreenTextSchema,
 ]);
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 
@@ -176,6 +249,8 @@ export const RESULT_SCHEMAS = {
   list: TerminalSessionInfoSchema.array(),
   attach: z.null(),
   foreground_processes: ForegroundProcessesSchema,
+  screen_search: SearchResultSchema,
+  screen_text: z.string(),
 } as const satisfies Record<Extract<ServerMessage, { requestId: number }>["type"], z.ZodType>;
 
 /** A request's answer; the requester parses `value` with the schema of what it asked for. */

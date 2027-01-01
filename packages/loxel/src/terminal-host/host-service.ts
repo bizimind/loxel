@@ -20,6 +20,7 @@ import { type Server, type Socket, createServer } from "node:net";
 import type { ChildLogger } from "@/api/log-entry-model";
 import { TERMINAL_HOST_PROTOCOL } from "@/api/terminal-host-protocol-version";
 import { BIN_HEADER_SIZE, BIN_MSG_INPUT, parseBinaryHeader } from "@/api/terminal-stream";
+import { SCREEN_HEADER_SIZE, SCREEN_MSG } from "@/terminal-screen/screen-frame";
 
 import type { InProcessTerminalHost } from "./in-process-terminal-host";
 import type {
@@ -178,7 +179,12 @@ export class TerminalHostService {
   }
 
   private onBinary(connection: Connection, bytes: Uint8Array): void {
-    if (!connection.initialized || bytes.byteLength < BIN_HEADER_SIZE) return;
+    if (!connection.initialized) return;
+    if (bytes[0] === SCREEN_MSG.ack && bytes.byteLength > SCREEN_HEADER_SIZE) {
+      this.host.screens.ack(bytes);
+      return;
+    }
+    if (bytes.byteLength < BIN_HEADER_SIZE) return;
     const { type, terminalId } = parseBinaryHeader(bytes);
     if (type !== BIN_MSG_INPUT) {
       this.log.warn(`Ignoring a binary frame of unknown type ${type} from the server`);
@@ -277,6 +283,39 @@ export class TerminalHostService {
       case "foreground_processes":
         this.answer(connection, message.requestId, this.host.foregroundProcesses());
         return;
+      case "screen_subscribe":
+        this.host.screens.subscribe(message.request);
+        return;
+      case "screen_rate":
+        this.host.screens.setRate(message.subscription, message.rate, message.have);
+        return;
+      case "screen_restart":
+        this.host.screens.restart(message.subscription);
+        return;
+      case "screen_unsubscribe":
+        this.host.screens.unsubscribe(message.subscription);
+        return;
+      case "screen_history": {
+        const { subscription, request, first, count } = message;
+        this.host.screens.readHistory(subscription, request, first, count);
+        return;
+      }
+      case "screen_clear":
+        this.host.screens.clear(message.subscription);
+        return;
+      case "screen_replies":
+        this.host.screens.setReplies(message.id, message.colors);
+        return;
+      case "screen_search": {
+        const { requestId, subscription, query } = message;
+        this.answer(connection, requestId, this.host.screens.search(subscription, query));
+        return;
+      }
+      case "screen_text": {
+        const { requestId, subscription, range } = message;
+        this.answer(connection, requestId, this.host.screens.readText(subscription, range));
+        return;
+      }
       default: {
         const unknown: never = message;
         throw new Error(`Unhandled server message ${JSON.stringify(unknown)}`);
@@ -395,6 +434,7 @@ export class TerminalHostService {
     const connection = this.current;
     if (connection) {
       if (event.type === "output") connection.send(encodeFrame(event.frame));
+      else if (event.type === "screen") connection.send(encodeFrame(event.message));
       else connection.sendJson(event);
       return;
     }

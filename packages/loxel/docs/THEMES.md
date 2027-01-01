@@ -24,7 +24,7 @@ Theme colors are written into a stylesheet, so `isThemeColor` admits only hex, c
 
 ## Terminals
 
-[Terminal.tsx](../src/components/terminal/Terminal.tsx) resolves the mode's theme, reads its `editor-surface` with `readThemeTokens` and builds the xterm options with `xtermColorOptions`: the theme's terminal colors over its base's, background and cursor accent on the surface, and a minimum contrast ratio of 4.5 for light themes and 1 for dark ones. Colors xterm does not parse itself (anything but hex and comma `rgba()`) are converted to hex first, which keeps their alpha. See [TERMINALS.md](TERMINALS.md#colors).
+[Terminal.tsx](../src/components/terminal/Terminal.tsx) resolves the mode's theme, reads its `editor-surface` with `readThemeTokens` and builds the xterm options with `xtermColorOptions`: the theme's terminal colors over its base's, background and cursor accent on the surface, and a minimum contrast ratio of 4.5 for light themes and 1 for dark ones. Colors xterm does not parse itself (anything but hex and comma `rgba()`) are converted to hex first, which keeps their alpha. See [TERMINALS.md](TERMINALS.md#colors). Streamed terminals take the same colors through [terminal-panel-look.ts](../src/components/terminal/terminal-panel-look.ts), which reads them once for the window.
 
 ## Highlighted code
 

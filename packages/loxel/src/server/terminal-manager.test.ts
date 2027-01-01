@@ -9,10 +9,12 @@ import type {
   TerminalAttachRequest,
   TerminalHost,
   TerminalHostEvent,
+  TerminalScreens,
   TerminalSessionInfo,
   TerminalSpawnRequest,
 } from "@/terminal-host";
 import { InProcessTerminalHost } from "@/terminal-host";
+import type { TerminalColors } from "@/terminal-screen/palette";
 import { NO_PROCESS } from "@/test/no-process";
 import { until } from "@/test/until";
 
@@ -563,6 +565,22 @@ class FakeTerminalHost implements TerminalHost {
   /** When set, spawns wait for `answerSpawns()` instead of succeeding at once. */
   holdSpawns = false;
   private held: { resolve: () => void; reject: (err: Error) => void }[] = [];
+  /** Streams no screens unless a test says so. */
+  streams = false;
+  readonly replies: (TerminalColors | null)[] = [];
+  readonly screens: TerminalScreens = {
+    supports: () => this.streams,
+    setReplies: (_id, colors) => this.replies.push(colors),
+    subscribe: () => {},
+    setRate: () => {},
+    restart: () => {},
+    unsubscribe: () => {},
+    ack: () => {},
+    readHistory: () => {},
+    search: () => Promise.resolve({ generation: 0, matches: [] }),
+    readText: () => Promise.resolve(""),
+    clear: () => {},
+  };
   private listener: (event: TerminalHostEvent) => void = () => {};
 
   spawn(request: TerminalSpawnRequest): Promise<TerminalSessionInfo> {
@@ -1269,6 +1287,146 @@ describe("TerminalManager with several clients of a real shell", () => {
     await until(() => shows(second).includes("still-here\r\n"));
     expect(shows(first)).not.toContain("still-here");
     expect(manager.get(id)?.attached).toBe(true);
+  });
+});
+
+describe("TerminalManager with clients that get screens", () => {
+  const originalShell = process.env.SHELL;
+  afterEach(() => {
+    process.env.SHELL = originalShell;
+  });
+  const COLORS: TerminalColors = {
+    foreground: 0xd4d4d4,
+    background: 0x141414,
+    cursor: 0xffffff,
+    ansi: Array.from({ length: 16 }, () => 0),
+  };
+  const withScreens = { ...attachOptions, colors: COLORS };
+  /** Has the shell ask for the background, and print what it is told. */
+  const ASK =
+    "stty raw -echo; printf '\\033]11;?\\033\\\\'; IFS= read -r -d '\\' answer; stty sane; " +
+    'echo "told ${answer#?}"\n';
+
+  test("they set the size and hear of the exit, and get no output", async () => {
+    process.env.SHELL = "/bin/sh";
+    const host = createHost();
+    const manager = createManager([], host);
+    const id = crypto.randomUUID();
+    const client = createRecordingSink();
+    await manager.attach(id, client.sink, withScreens);
+    expect(await manager.streamsScreens(id)).toBe(true);
+    manager.resize(id, client.sink, 100, 30);
+    expect((await host.list())[0]).toMatchObject({ cols: 100, rows: 30 });
+    manager.write(id, client.sink, new TextEncoder().encode("echo seen; exit 3\n"));
+    await until(() => client.exits.length > 0);
+    expect(client.exits).toMatchObject([{ reason: "exited", exitCode: 3 }]);
+    expect(client.states).toEqual([]);
+    expect(client.outputText()).toBe("");
+  });
+
+  test("one that parses the output itself gets it beside them, for as long as it stays", async () => {
+    process.env.SHELL = "/bin/sh";
+    const manager = createManager();
+    const id = crypto.randomUUID();
+    const [streamed, parsing] = [createRecordingSink(), createRecordingSink()];
+    await manager.attach(id, streamed.sink, withScreens);
+    await manager.attach(id, parsing.sink, attachOptions);
+    expect(parsing.states).toHaveLength(1);
+    const typeLine = (line: string) =>
+      manager.write(id, streamed.sink, new TextEncoder().encode(`${line}\n`));
+    typeLine('echo fr""om-streamed');
+    await until(() => parsing.outputText().includes("from-streamed"));
+    manager.detach(id, parsing.sink);
+    const before = parsing.outputText();
+    typeLine("exit");
+    await until(() => streamed.exits.length > 0);
+    expect(parsing.outputText()).toBe(before);
+    expect(streamed.states).toEqual([]);
+  });
+
+  test("the host answers the program for them, and a client that parses does for itself", async () => {
+    process.env.SHELL = "/bin/bash";
+    const replies: (TerminalColors | null)[] = [];
+    const host = createHost();
+    const { screens } = host;
+    const setReplies = screens.setReplies.bind(screens);
+    screens.setReplies = (id, colors) => {
+      replies.push(colors);
+      setReplies(id, colors);
+    };
+    const manager = createManager([], host);
+    const id = crypto.randomUUID();
+    const [streamed, parsing] = [createRecordingSink(), createRecordingSink()];
+    await manager.attach(id, streamed.sink, withScreens);
+    await manager.attach(id, parsing.sink, attachOptions);
+    manager.write(id, streamed.sink, new TextEncoder().encode(ASK));
+    await until(() => parsing.outputText().includes("told ]11;rgb:1414/1414/1414"));
+    // The window with the parser is used: it answers from now on.
+    manager.resize(id, parsing.sink, attachOptions.cols, attachOptions.rows);
+    const other = { ...COLORS, background: 0xffffff };
+    manager.resize(id, streamed.sink, attachOptions.cols, attachOptions.rows);
+    manager.setColors(id, streamed.sink, other);
+    expect(replies).toEqual([COLORS, null, COLORS, other]);
+  });
+
+  test("a host that streams none gives them a state and output like any other", async () => {
+    process.env.SHELL = "/bin/sh";
+    const host = createHost();
+    host.screens.supports = () => false;
+    const manager = createManager([], host);
+    const id = crypto.randomUUID();
+    const client = createRecordingSink();
+    await manager.attach(id, client.sink, withScreens);
+    expect(await manager.streamsScreens(id)).toBe(false);
+    expect(client.states).toHaveLength(1);
+    manager.write(id, client.sink, new TextEncoder().encode('echo st""ill-output\n'));
+    await until(() => client.outputText().includes("still-output"));
+  });
+
+  test("they hear how a session ended that ended while no server ran", async () => {
+    const host = createHost();
+    const id = crypto.randomUUID();
+    await host.spawn({
+      id,
+      epoch: crypto.randomUUID(),
+      argv: ["/bin/sh", "-c", "echo last words; exit 4"],
+      cwd: "/tmp",
+      env: { PATH: "/usr/bin:/bin" },
+      cols: 80,
+      rows: 24,
+      scrollbackLines: 1000,
+      meta: { worktreePath: "/wt", cwd: "/tmp" },
+    });
+    const ended = Promise.withResolvers<void>();
+    host.keepEndedSessions(() => ended.resolve());
+    await ended.promise;
+    host.stopKeepingEndedSessions();
+
+    const manager = createManager([], host);
+    manager.adopt(await host.list());
+    const client = createRecordingSink();
+    await manager.attach(id, client.sink, withScreens);
+    expect(client.exits).toMatchObject([{ reason: "exited", exitCode: 4 }]);
+    expect(client.states).toEqual([]);
+    expect(host.endedSessionCount).toBe(0);
+    // What it printed is there for the window's renderer, which subscribes on its own.
+    expect(host.screens.supports(id)).toBe(true);
+  });
+
+  test("a server that leaves takes the host's answers with it", async () => {
+    process.env.SHELL = "/bin/sh";
+    const host = createHost();
+    const id = crypto.randomUUID();
+    await createManager([], host).attach(id, createRecordingSink().sink, withScreens);
+    const replies: unknown[] = [];
+    const { screens } = host;
+    const setReplies = screens.setReplies.bind(screens);
+    screens.setReplies = (session, colors) => {
+      replies.push([session, colors]);
+      setReplies(session, colors);
+    };
+    host.detachAll();
+    expect(replies).toEqual([[id, null]]);
   });
 });
 
