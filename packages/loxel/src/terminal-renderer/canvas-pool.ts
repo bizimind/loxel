@@ -10,12 +10,13 @@ import type { CanvasSize } from "./renderer-messages";
 /** Made ahead, for a switch to a worktree with this many terminals on screen. */
 const SPARE = 8;
 /**
- * How many are kept ready at the last size asked for, and at the one before it. Another is as large
- * as the window, for a panel that grows to any size. Each holds as much of the GPU's memory as one on
- * display.
+ * How many are kept ready at the last size asked for, and at the one before it. Others are as large
+ * as the window, for panels that grow to any size: two, since a tab that moves to another group makes
+ * the one it hides there grow too. Each holds as much of the GPU's memory as one on display.
  */
 const READY = [2, 1] as const;
-const MAX_READY = 5;
+const READY_LARGEST = 2;
+const MAX_READY = 6;
 /** How long the worker has to blank a canvas before another terminal shows on it. */
 const SETTLE_MS = 200;
 
@@ -47,11 +48,15 @@ const isSame = (one: CanvasSize | null, other: CanvasSize): boolean =>
   one?.width === other.width && one.height === other.height;
 
 export class CanvasPool {
-  /** The one given back or made last at the end. */
+  /** The one given back or made last at the end, and since when the worker is busy with it. */
   private free: { canvas: PooledCanvas; since: number }[] = [];
   private sizes: CanvasSize[] = [];
   private lastId = 0;
   private fillRequest = 0;
+  /** Made, and not yet shown in the corner. */
+  private unprepared: PooledCanvas[] = [];
+  /** Where canvases are on display before a terminal needs them, without being seen. */
+  private corner: HTMLElement | null = null;
 
   constructor(private readonly options: CanvasPoolOptions) {}
 
@@ -81,14 +86,40 @@ export class CanvasPool {
     canvas.element.style.clipPath = "";
     this.free.push({ canvas, since: performance.now() });
     this.dropOld();
+    this.fillSoon();
   }
 
+  /** Let go of the oldest that are ready, those at sizes in use last. */
   private dropOld(): void {
     const ready = this.free.filter(({ canvas }) => canvas.size);
-    for (const { canvas } of ready.slice(0, Math.max(0, ready.length - MAX_READY))) {
+    const needed = new Set(
+      this.needs().flatMap(({ count, isMet }) =>
+        ready.filter(({ canvas }) => isMet(canvas)).slice(-count),
+      ),
+    );
+    const byNeed = [
+      ...ready.filter((one) => !needed.has(one)),
+      ...ready.filter((one) => needed.has(one)),
+    ];
+    for (const { canvas } of byNeed.slice(0, Math.max(0, ready.length - MAX_READY))) {
       this.free = this.free.filter((one) => one.canvas !== canvas);
+      canvas.element.remove();
       this.options.drop(canvas.id);
     }
+  }
+
+  /** The sizes to have canvases ready at, and how many of each. */
+  private needs(): { size: CanvasSize; count: number; isMet: (canvas: PooledCanvas) => boolean }[] {
+    if (this.sizes.length === 0) return [];
+    const largest = this.options.largest();
+    return [
+      ...this.sizes.map((size, index) => ({
+        size,
+        count: READY[index]!,
+        isMet: (canvas: PooledCanvas) => isSame(canvas.size, size),
+      })),
+      { size: largest, count: READY_LARGEST, isMet: (canvas) => covers(canvas.size, largest) },
+    ];
   }
 
   /** Make what is missing one at a time, whenever the window has nothing to do. */
@@ -97,48 +128,54 @@ export class CanvasPool {
     this.fillRequest = requestIdleCallback(() => {
       this.fillRequest = 0;
       const missing = this.missing();
-      if (!missing) return;
-      const canvas = this.create();
-      canvas.size = missing.size;
-      if (missing.size) this.prepare(canvas, missing.size);
-      this.free.push({ canvas, since: missing.size ? performance.now() : -Infinity });
-      this.dropOld();
+      if (missing) {
+        const canvas = this.create();
+        canvas.size = missing.size;
+        if (missing.size) this.unprepared.push(canvas);
+        this.free.push({ canvas, since: missing.size ? Infinity : -Infinity });
+        this.dropOld();
+      }
+      if (!this.missing()?.size) this.prepare();
       this.fillSoon();
     });
   }
 
   /** What to make next: one ready at a size, or a spare. */
   private missing(): { size: CanvasSize | null } | null {
-    const has = (isOne: (canvas: PooledCanvas) => boolean) =>
+    const count = (isOne: (canvas: PooledCanvas) => boolean) =>
       this.free.filter(({ canvas }) => isOne(canvas)).length;
-    const size = this.sizes.find(
-      (used, index) => has((canvas) => isSame(canvas.size, used)) < READY[index]!,
-    );
-    if (size) return { size };
-    const largest = this.options.largest();
-    if (this.sizes.length > 0 && has((canvas) => covers(canvas.size, largest)) === 0) {
-      return { size: largest };
-    }
-    return has((canvas) => canvas.size === null) < SPARE ? { size: null } : null;
+    const need = this.needs().find((one) => count(one.isMet) < one.count);
+    if (need) return need;
+    return count((canvas) => canvas.size === null) < SPARE ? { size: null } : null;
   }
 
   /**
-   * Draw on a canvas, and have the page show it in a corner of no size: only what was on display
-   * once is there at once the next time.
+   * Draw on the canvases just made, and have the page show them in a corner of no size: only what
+   * was on display once is there at once the next time. All of them in one step, and for as long as
+   * they are free, since each change has the browser lay out the page.
    */
-  private prepare({ id, element }: PooledCanvas, size: CanvasSize): void {
-    Object.assign(element.style, { width: `${size.width}px`, height: `${size.height}px` });
-    const corner = document.createElement("div");
-    corner.className = "pointer-events-none fixed top-0 left-0 -z-10 h-px w-px overflow-hidden";
-    corner.append(element);
-    document.body.append(corner);
-    this.options.prepare(id, size);
-    setTimeout(() => corner.remove(), SETTLE_MS);
+  private prepare(): void {
+    if (this.unprepared.length === 0) return;
+    this.corner ??= document.createElement("div");
+    this.corner.className =
+      "pointer-events-none fixed top-0 left-0 -z-10 h-px w-px overflow-hidden";
+    for (const { id, element, size } of this.unprepared) {
+      const free = this.free.find(({ canvas }) => canvas.id === id);
+      if (!size || !free) continue;
+      free.since = performance.now();
+      Object.assign(element.style, { width: `${size.width}px`, height: `${size.height}px` });
+      this.corner.append(element);
+      this.options.prepare(id, size);
+    }
+    this.unprepared = [];
+    if (!this.corner.isConnected) document.body.append(this.corner);
   }
 
   /** The worker is gone, and every canvas with it. */
   clear(): void {
     this.free = [];
+    this.unprepared = [];
+    this.corner?.replaceChildren();
   }
 
   private create(): PooledCanvas {

@@ -56,7 +56,7 @@ describe("CanvasPool", () => {
     pool.take(SMALL);
     pool.take(LARGE);
     rest();
-    expect(prepared.map(([, size]) => size)).toEqual([LARGE, LARGE, SMALL, WINDOW]);
+    expect(prepared.map(([, size]) => size)).toEqual([LARGE, LARGE, SMALL, WINDOW, WINDOW]);
     const small = pool.take(SMALL);
     expect(small).toMatchObject({ id: prepared[2]![0], isReady: true });
     expect([prepared[0]![0], prepared[1]![0]]).toContain(pool.take(LARGE).id);
@@ -80,10 +80,37 @@ describe("CanvasPool", () => {
     expect(pool.take(SMALL).id).toBe(canvas.id);
   });
 
+  test("keeps window-sized ones, and makes what is missing, when others are given back", () => {
+    const { pool, prepared } = createPool();
+    pool.take(SMALL);
+    rest();
+    const sizes = [256, 512, 768, 1024, 1280].map((height) => ({ width: 512, height }));
+    const taken = sizes.map((size) => pool.take(size, true));
+    rest();
+    for (const canvas of taken) pool.give(canvas);
+    for (let terminal = 0; terminal < 2; terminal++) {
+      const canvas = pool.take({ width: 2000, height: 1200 });
+      expect(canvas).toMatchObject({ size: WINDOW, isReady: true });
+    }
+    // Nothing is taken from here on, and still there is one again.
+    const before = prepared.length;
+    rest();
+    expect(prepared.slice(before).map(([, size]) => size)).toContainEqual(WINDOW);
+  });
+
+  test("gives one as ready only once it was drawn on", () => {
+    const { pool, prepared } = createPool();
+    pool.take(SMALL);
+    idle.shift()!();
+    now += 1000;
+    expect(prepared).toEqual([]);
+    expect(pool.take(SMALL).isReady).toBe(false);
+  });
+
   test("keeps only a few of those given back", () => {
     const { pool, dropped } = createPool();
     const canvases = Array.from({ length: 8 }, () => pool.take(LARGE));
     for (const canvas of canvases) pool.give(canvas);
-    expect(dropped).toEqual(canvases.slice(0, 3).map(({ id }) => id));
+    expect(dropped).toEqual(canvases.slice(0, 2).map(({ id }) => id));
   });
 });

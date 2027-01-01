@@ -162,7 +162,8 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
     const ws = wsClientOf(server);
     let isDisposed = false;
     let resizeFrame = 0;
-    let windowSize = `${innerWidth}x${innerHeight}`;
+    /** The window's size in the last frame of `resizeFrame`. */
+    let windowSize = "";
     let changedAt = 0;
     let resizedAt = -Infinity;
     /** The last size the program was given. */
@@ -276,14 +277,16 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
         return;
       }
       changedAt = performance.now();
-      if (resizeFrame === 0) resizeFrame = requestAnimationFrame(sendLast);
+      if (resizeFrame !== 0) return;
+      windowSize = sizeOfWindow();
+      resizeFrame = requestAnimationFrame(sendLast);
     };
     /**
      * Each frame after a size that had to wait, until one brings no other. What the pointer does in
      * a frame is known by now, and so is the window's size, which the panels only follow later.
      */
     const sendLast = (frameStart: number) => {
-      const window = `${innerWidth}x${innerHeight}`;
+      const window = sizeOfWindow();
       const isChanging = changedAt >= frameStart || window !== windowSize;
       windowSize = window;
       resizeFrame = isChanging ? requestAnimationFrame(sendLast) : 0;
@@ -726,6 +729,8 @@ function afterLayout(run: () => void): void {
     port2.postMessage(null);
   });
 }
+
+const sizeOfWindow = (): string => `${innerWidth}x${innerHeight}`;
 
 const cssColor = (color: number): string => `#${color.toString(16).padStart(6, "0")}`;
 
