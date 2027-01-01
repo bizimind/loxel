@@ -34,7 +34,9 @@ function createRecorder() {
         return;
       case "osc":
         osc.push({ code: event.code, data: event.data });
-        return;
+        break;
+      case "screen_frame":
+        break;
       default: {
         const unknownEvent: never = event;
         throw new Error(`Unexpected event ${JSON.stringify(unknownEvent)}`);

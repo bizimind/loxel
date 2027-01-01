@@ -18,6 +18,11 @@ import { join } from "node:path";
 
 import type { ChildLogger } from "@/api/log-entry-model";
 import { TERMINAL_HOST_PROTOCOL } from "@/api/terminal-host-protocol-version";
+import type {
+  SerializedScrollbackPage,
+  SubscriptionTier,
+  TerminalSearchResult,
+} from "@/api/terminal-screen-protocol";
 import { ensurePrivateDir } from "@/socket-paths";
 
 import type { HostConnection } from "./host-connection";
@@ -294,6 +299,44 @@ export class TerminalHostPool implements TerminalHost {
       }
     }
     return programs;
+  }
+
+  subscribeScreen(id: string, tier: SubscriptionTier, maxFps?: number): void {
+    this.owners.get(id)?.host.subscribeScreen(id, tier, maxFps);
+  }
+
+  ackScreen(id: string, rev: number): void {
+    this.owners.get(id)?.host.ackScreen(id, rev);
+  }
+
+  resyncScreen(id: string): void {
+    this.owners.get(id)?.host.resyncScreen(id);
+  }
+
+  supportsScreenStream(id?: string): boolean {
+    if (id !== undefined) {
+      const owner = this.owners.get(id)?.host;
+      return owner ? owner.supportsScreenStream() : true;
+    }
+    return true;
+  }
+
+  getScrollbackPage(
+    id: string,
+    startLine: number,
+    count: number,
+  ): Promise<SerializedScrollbackPage | null> {
+    const host = this.owners.get(id)?.host;
+    return host ? host.getScrollbackPage(id, startLine, count) : Promise.resolve(null);
+  }
+
+  searchHistory(
+    id: string,
+    query: string,
+    options?: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean },
+  ): Promise<TerminalSearchResult | null> {
+    const host = this.owners.get(id)?.host;
+    return host ? host.searchHistory(id, query, options) : Promise.resolve(null);
   }
 
   /**

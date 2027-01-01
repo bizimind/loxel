@@ -1,6 +1,6 @@
 {
-  "protocol": "1.3.0",
-  "capabilities": ["foregroundProcess", "endedSessions"],
+  "protocol": "1.4.0",
+  "capabilities": ["foregroundProcess", "endedSessions", "screenStream"],
   "bootstrap": {
     "initialize": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -256,6 +256,73 @@
         }
       },
       "required": ["type", "requestId"]
+    },
+    "screen_subscribe": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "screen_subscribe" },
+        "id": { "type": "string" },
+        "tier": {
+          "type": "string",
+          "enum": ["focused", "visible", "recently_hidden", "long_hidden"]
+        },
+        "maxFps": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["type", "id", "tier"]
+    },
+    "screen_ack": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "screen_ack" },
+        "id": { "type": "string" },
+        "rev": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["type", "id", "rev"]
+    },
+    "screen_resync": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "screen_resync" },
+        "id": { "type": "string" }
+      },
+      "required": ["type", "id"]
+    },
+    "screen_scrollback": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "screen_scrollback" },
+        "requestId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "id": { "type": "string" },
+        "startLine": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "required": ["type", "requestId", "id", "startLine", "count"]
+    },
+    "screen_search": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "const": "screen_search" },
+        "requestId": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "id": { "type": "string" },
+        "query": { "type": "string" },
+        "caseSensitive": { "type": "boolean" },
+        "regex": { "type": "boolean" },
+        "wholeWord": { "type": "boolean" }
+      },
+      "required": ["type", "requestId", "id", "query"]
     }
   },
   "host": {
@@ -456,6 +523,54 @@
       "type": "object",
       "propertyNames": { "type": "string", "minLength": 36, "maxLength": 36 },
       "additionalProperties": { "type": ["string", "null"] }
+    },
+    "screen_scrollback": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 36, "maxLength": 36 },
+            "startLine": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "totalScrollbackLines": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cols": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "rowsBase64": { "type": "string" }
+          },
+          "required": ["id", "startLine", "totalScrollbackLines", "cols", "rowsBase64"]
+        },
+        { "type": "null" }
+      ]
+    },
+    "screen_search": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string", "minLength": 36, "maxLength": 36 },
+            "query": { "type": "string" },
+            "matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "line": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                  "col": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                  "length": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+                },
+                "required": ["line", "col", "length"]
+              }
+            },
+            "truncated": { "type": "boolean" }
+          },
+          "required": ["id", "query", "matches", "truncated"]
+        },
+        { "type": "null" }
+      ]
     }
   }
 }

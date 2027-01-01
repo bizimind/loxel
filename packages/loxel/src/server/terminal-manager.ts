@@ -9,7 +9,12 @@
 import { z } from "zod";
 
 import { DEFAULT_SCROLLBACK_LINES } from "@/api/terminal-limits";
-import type { NotificationSequence, TerminalEnd } from "@/api/ws-protocol";
+import type {
+  SerializedScrollbackPage,
+  SubscriptionTier,
+  TerminalSearchResult,
+} from "@/api/terminal-screen-protocol";
+import type { NotificationSequence, TerminalEnd, TerminalNotice } from "@/api/ws-protocol";
 import { CODING_AGENT_ENV_VARS } from "@/coding-agent-env";
 import type { OscPayload } from "@/lib/osc-notification-parser";
 import { parseOsc777, parseOsc9, parseOsc99 } from "@/lib/osc-notification-parser";
@@ -112,6 +117,10 @@ export interface TerminalManagerHooks {
   toolchainEnvs: readonly ToolchainEnvContributor[];
   /** A session was added (spawned or adopted) or removed, for whoever lists them. */
   onSessionsChanged?: () => void;
+  /** Binary screen frame (`0x03`) from a host with capability `screenStream`. */
+  onScreenFrame?: (id: string, frame: Uint8Array) => void;
+  /** Terminal notice (e.g. unresponsive host) forwarded to screen-stream viewers. */
+  onNotice?: (id: string, notice: TerminalNotice) => void;
 }
 
 /** The setting that enables each notification sequence, and how its payload is read. */
@@ -304,6 +313,67 @@ export class TerminalManager {
   hasClients(id: string): boolean {
     const clients = this.sessions.get(id)?.clients ?? this.starting.get(id)?.clients;
     return clients?.attached ?? false;
+  }
+
+  // --- Screen-stream methods (capability `screenStream`) ---
+
+  supportsScreenStream(id: string): boolean {
+    return this.host.supportsScreenStream?.(id) ?? true;
+  }
+
+  subscribeScreen(id: string, tier: SubscriptionTier, maxFps?: number): void {
+    this.host.subscribeScreen(id, tier, maxFps);
+  }
+
+  setScrollback(id: string, lines: number): void {
+    if (this.sessions.has(id)) {
+      this.host.setScrollback(id, lines);
+    }
+  }
+
+  ackScreen(id: string, rev: number): void {
+    this.host.ackScreen(id, rev);
+  }
+
+  resyncScreen(id: string): void {
+    this.host.resyncScreen(id);
+  }
+
+  getScrollbackPage(
+    id: string,
+    startLine: number,
+    count: number,
+  ): Promise<SerializedScrollbackPage | null> {
+    return this.host.getScrollbackPage(id, startLine, count);
+  }
+
+  searchHistory(
+    id: string,
+    query: string,
+    options?: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean },
+  ): Promise<TerminalSearchResult | null> {
+    return this.host.searchHistory(id, query, options);
+  }
+
+  /** Write keyboard/mouse input from a screen-stream viewer (if the terminal is not frozen). */
+  writeScreenInput(id: string, data: Uint8Array): void {
+    const session = this.sessions.get(id);
+    if (session) {
+      if (!session.frozen) this.host.write(id, data);
+      return;
+    }
+    const pending = this.starting.get(id);
+    if (pending) pending.input.push(data);
+  }
+
+  /** Resize a terminal from a screen-stream viewer, keeping fanout `ptySize` authoritative. */
+  resizeScreen(id: string, cols: number, rows: number): void {
+    const session = this.sessions.get(id);
+    if (session) {
+      if (session.clients.setPtySize({ cols, rows })) this.resizeHost(id, session);
+      return;
+    }
+    this.starting.get(id)?.clients.setPtySize({ cols, rows });
   }
 
   /**
@@ -533,6 +603,10 @@ export class TerminalManager {
         session.clients.forward(event);
         return;
       }
+      case "screen_frame": {
+        this.hooks.onScreenFrame?.(event.id, event.frame);
+        return;
+      }
       case "exit": {
         const outputLost = this.sessions.get(event.id)?.ended?.outputKept === false;
         this.onEnded(event.id, event.epoch, {
@@ -575,6 +649,7 @@ export class TerminalManager {
         const session = this.sessions.get(event.id);
         if (session?.epoch !== event.epoch) return;
         session.clients.sendNotice({ notice: "host_unresponsive" });
+        this.hooks.onNotice?.(event.id, { notice: "host_unresponsive" });
         return;
       }
       default: {
@@ -815,9 +890,11 @@ export class TerminalManager {
     return changed;
   }
 
-  /** True if any running session has no client attached. */
-  hasOrphanSessions(): boolean {
-    return [...this.sessions.values()].some((s) => !s.clients.attached && !s.ended);
+  /** True if any running session has no client attached (raw or screen-stream). */
+  hasOrphanSessions(hasScreenViewer?: (id: string) => boolean): boolean {
+    return [...this.sessions.entries()].some(
+      ([id, s]) => !s.clients.attached && !s.ended && !hasScreenViewer?.(id),
+    );
   }
 
   destroyAll(): void {

@@ -17,6 +17,13 @@
  *   it answers again. Nothing ends its sessions but the server leaving it with `end`.
  */
 import type { ChildLogger } from "@/api/log-entry-model";
+import {
+  BIN_MSG_SCREEN_FRAME,
+  SCREEN_FRAME_HEADER_SIZE,
+  type SerializedScrollbackPage,
+  type SubscriptionTier,
+  type TerminalSearchResult,
+} from "@/api/terminal-screen-protocol";
 import { encodeInputFrame, parseOutputFrame } from "@/api/terminal-stream";
 import { awakeTimeout } from "@/lib/awake-timer";
 
@@ -73,6 +80,8 @@ export const REQUEST_TIMEOUTS_MS = {
    * it.
    */
   foreground_processes: 5000,
+  screen_scrollback: 10_000,
+  screen_search: 10_000,
 } as const satisfies Record<RequestType, number>;
 
 /** Delays between attempts to restore a connection to a host that is still running. */
@@ -148,6 +157,11 @@ export class SocketTerminalHost implements TerminalHost {
   private outbox: Uint8Array[] = [];
   private readonly pending = new Map<number, PendingRequest>();
   private readonly sessions = new Map<string, KnownSession>();
+  /** Active screen-stream subscriptions replayed on reconnect (`reconcile()`). */
+  private readonly screenSubscriptions = new Map<
+    string,
+    { tier: SubscriptionTier; maxFps?: number }
+  >();
   private readonly listeners = new Set<(event: TerminalHostEvent) => void>();
   private readonly goneListeners = new Set<() => void>();
   private lastRequestId = 0;
@@ -352,6 +366,77 @@ export class SocketTerminalHost implements TerminalHost {
     );
   }
 
+  supportsScreenStream(): boolean {
+    return this.supports("screenStream");
+  }
+
+  subscribeScreen(id: string, tier: SubscriptionTier, maxFps?: number): void {
+    if (tier === "long_hidden" || maxFps === 0) {
+      this.screenSubscriptions.delete(id);
+    } else {
+      this.screenSubscriptions.set(id, { tier, maxFps });
+    }
+    if (!this.supports("screenStream")) return;
+    this.sendJson({
+      type: "screen_subscribe",
+      id,
+      tier,
+      ...(maxFps === undefined ? {} : { maxFps }),
+    });
+  }
+
+  ackScreen(id: string, rev: number): void {
+    if (!this.supports("screenStream")) return;
+    this.sendJson({ type: "screen_ack", id, rev });
+  }
+
+  resyncScreen(id: string): void {
+    if (!this.supports("screenStream")) return;
+    this.sendJson({ type: "screen_resync", id });
+  }
+
+  getScrollbackPage(
+    id: string,
+    startLine: number,
+    count: number,
+  ): Promise<SerializedScrollbackPage | null> {
+    if (
+      this.state !== "connected" ||
+      this.unresponsiveSince !== null ||
+      !this.supports("screenStream")
+    ) {
+      return Promise.resolve(null);
+    }
+    return this.request("screen_scrollback", { id, startLine, count }, (value) =>
+      RESULT_SCHEMAS.screen_scrollback.parse(value),
+    );
+  }
+
+  searchHistory(
+    id: string,
+    query: string,
+    options?: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean },
+  ): Promise<TerminalSearchResult | null> {
+    if (
+      this.state !== "connected" ||
+      this.unresponsiveSince !== null ||
+      !this.supports("screenStream")
+    ) {
+      return Promise.resolve(null);
+    }
+    return this.request(
+      "screen_search",
+      {
+        id,
+        query,
+        ...(options?.caseSensitive === undefined ? {} : { caseSensitive: options.caseSensitive }),
+        ...(options?.regex === undefined ? {} : { regex: options.regex }),
+        ...(options?.wholeWord === undefined ? {} : { wholeWord: options.wholeWord }),
+      },
+      (value) => RESULT_SCHEMAS.screen_search.parse(value),
+    );
+  }
+
   onEvent(listener: (event: TerminalHostEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -528,7 +613,12 @@ export class SocketTerminalHost implements TerminalHost {
     }
     this.settle(requestId);
     // Restoring a connection counts it as one failed attempt, logged as such.
-    if (request.type !== "foreground_processes" && !request.internal) {
+    // Non-critical optional queries fail alone without marking the entire host unresponsive.
+    const optionalQuery =
+      request.type === "foreground_processes" ||
+      request.type === "screen_search" ||
+      request.type === "screen_scrollback";
+    if (!optionalQuery && !request.internal) {
       if (this.unresponsiveSince === null) this.markUnresponsive(`it ${failure}`);
       else this.log.warn(`The terminal host ${failure}`, { hostBuildId: this.hello?.hostBuildId });
     }
@@ -596,6 +686,11 @@ export class SocketTerminalHost implements TerminalHost {
   }
 
   private onOutput(frame: Uint8Array): void {
+    if (frame.byteLength >= SCREEN_FRAME_HEADER_SIZE && frame[0] === BIN_MSG_SCREEN_FRAME) {
+      const id = String.fromCharCode(...frame.subarray(1, SCREEN_FRAME_HEADER_SIZE));
+      this.emit({ type: "screen_frame", id, frame });
+      return;
+    }
     const output = parseOutputFrame(frame);
     if (!output) return;
     const { terminalId: id, offset, payload } = output;
@@ -891,6 +986,23 @@ export class SocketTerminalHost implements TerminalHost {
       connection.send(
         encodeJsonFrame({ type: "attach", requestId: ++this.lastRequestId, request }),
       );
+    }
+    // Re-subscribe active GPU screen-stream sessions after host reconnect (`detachAll` reset them).
+    if (this.supports("screenStream")) {
+      for (const [id, sub] of this.screenSubscriptions) {
+        if (!this.sessions.has(id)) {
+          this.screenSubscriptions.delete(id);
+          continue;
+        }
+        connection.send(
+          encodeJsonFrame({
+            type: "screen_subscribe",
+            id,
+            tier: sub.tier,
+            ...(sub.maxFps === undefined ? {} : { maxFps: sub.maxFps }),
+          }),
+        );
+      }
     }
   }
 

@@ -8,6 +8,11 @@
  */
 import { z } from "zod";
 
+import type {
+  SerializedScrollbackPage,
+  SubscriptionTier,
+  TerminalSearchResult,
+} from "@/api/terminal-screen-protocol";
 import type { TerminalState } from "@/api/terminal-stream";
 
 /** A JSON value: what can be stored in a session's {@link TerminalSessionMeta}. */
@@ -112,6 +117,34 @@ export type TerminalSessionInfo = z.infer<typeof TerminalSessionInfoSchema>;
 export const ForegroundProcessesSchema = z.record(TerminalIdSchema, z.string().nullable());
 export type ForegroundProcesses = z.infer<typeof ForegroundProcessesSchema>;
 
+export const ScreenSubscriptionTierSchema = z.enum([
+  "focused",
+  "visible",
+  "recently_hidden",
+  "long_hidden",
+]) satisfies z.ZodType<SubscriptionTier>;
+
+export const TerminalScrollbackPageSchema = z.object({
+  id: TerminalIdSchema,
+  startLine: SizeSchema,
+  totalScrollbackLines: SizeSchema,
+  cols: SizeSchema,
+  rowsBase64: z.string(),
+}) satisfies z.ZodType<SerializedScrollbackPage>;
+
+export const TerminalSearchMatchSchema = z.object({
+  line: SizeSchema,
+  col: SizeSchema,
+  length: SizeSchema,
+});
+
+export const TerminalSearchResultSchema = z.object({
+  id: TerminalIdSchema,
+  query: z.string(),
+  matches: z.array(TerminalSearchMatchSchema),
+  truncated: z.boolean(),
+}) satisfies z.ZodType<TerminalSearchResult>;
+
 export const TerminalAttachRequestSchema = z.object({
   id: TerminalIdSchema,
   /**
@@ -210,9 +243,20 @@ export interface TerminalOutputEvent {
   frame: Uint8Array;
 }
 
+/**
+ * Screen snapshot or delta frame for a subscriber using capability `screenStream` (1.4.0).
+ * Binary layout: `[0x03][terminalId: 36 ASCII][payload]` (terminal-screen-protocol.ts).
+ */
+export interface TerminalScreenFrameEvent {
+  type: "screen_frame";
+  id: string;
+  frame: Uint8Array;
+}
+
 export type TerminalHostEvent =
   | z.infer<typeof TerminalStateEventSchema>
   | TerminalOutputEvent
+  | TerminalScreenFrameEvent
   | z.infer<typeof TerminalExitEventSchema>
   | TerminalEndedEvent
   | TerminalLostEvent
@@ -259,6 +303,29 @@ export interface TerminalHost {
    * knows without it.
    */
   foregroundProcesses(): Promise<ForegroundProcesses>;
+  /** Whether the host (or the host owning session `id`) advertises capability `screenStream`. */
+  supportsScreenStream?(id?: string): boolean;
+  /**
+   * Capability `screenStream` (1.4.0): subscribe to coalesced screen deltas for session `id` at
+   * `tier` (`long_hidden` unsubscribes so the host sends 0 bytes). No-op on hosts without it.
+   */
+  subscribeScreen(id: string, tier: SubscriptionTier, maxFps?: number): void;
+  /** Capability `screenStream`: acknowledge screen frame revision `rev` (state-sync pacing). */
+  ackScreen(id: string, rev: number): void;
+  /** Capability `screenStream`: force a full screen-only snapshot on the next flush. */
+  resyncScreen(id: string): void;
+  /** Capability `screenStream`: fetch a page of scrollback rows on demand. */
+  getScrollbackPage(
+    id: string,
+    startLine: number,
+    count: number,
+  ): Promise<SerializedScrollbackPage | null>;
+  /** Capability `screenStream`: search across all scrollback + active screen lines. */
+  searchHistory(
+    id: string,
+    query: string,
+    options?: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean },
+  ): Promise<TerminalSearchResult | null>;
   /** Receive every event from now on. Returns the unsubscribe function. */
   onEvent(listener: (event: TerminalHostEvent) => void): () => void;
 }

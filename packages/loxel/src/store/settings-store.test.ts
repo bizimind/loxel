@@ -548,6 +548,31 @@ describe("withValidSettings: terminal bidirectional text", () => {
   });
 });
 
+describe("withValidSettings: terminal GPU worker renderer", () => {
+  const gpuSettings = (terminal: Record<string, unknown>) => {
+    const parsed = withValidSettings({ terminal }).terminal;
+    return { gpuRenderer: parsed.gpuRenderer, gpuForceWebGL2: parsed.gpuForceWebGL2 };
+  };
+
+  test("is off by default and ignores non-boolean values", () => {
+    expect(gpuSettings({ scrollbackLines: 10000 })).toEqual({
+      gpuRenderer: false,
+      gpuForceWebGL2: false,
+    });
+    expect(gpuSettings({ gpuRenderer: "yes", gpuForceWebGL2: 1 })).toEqual({
+      gpuRenderer: false,
+      gpuForceWebGL2: false,
+    });
+  });
+
+  test("keeps explicit boolean settings", () => {
+    expect(gpuSettings({ gpuRenderer: true, gpuForceWebGL2: true })).toEqual({
+      gpuRenderer: true,
+      gpuForceWebGL2: true,
+    });
+  });
+});
+
 describe("browser notification mutes", () => {
   const site = "https://chat.example";
   const backgroundTabs = DEFAULT_BACKGROUND_TABS;

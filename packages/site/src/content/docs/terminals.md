@@ -122,6 +122,14 @@ With it on, each line shows right-to-left words in reading order, mirrors bracke
 
 ---
 
+## GPU worker renderer (experimental)
+
+To render many busy terminals smoothly in one window, turn on **GPU Worker Renderer** in **Settings > Terminal**. It is off by default.
+
+With it on, Loxel draws every visible terminal in a window on a single shared GPU device off the main UI thread, and pauses updates to hidden terminals until you switch back to them. Turning the toggle on or off takes effect right away without restarting your shells. If a terminal was kept running from an older version of Loxel that predates this option, its panel tells you so — restart that terminal or turn the setting off to use it.
+
+---
+
 ## Theme and font
 
 Terminal colors come from the theme of the current mode, which you choose in **Settings > Appearance > Color Themes**: its 16 ANSI colors, text, cursor and selection, on the theme's editor surface. Open terminals switch at once when you change themes or the mode switches between light and dark. To use other terminal colors, make a theme of your own and take its ANSI colors from an iTerm2, Windows Terminal or VS Code file. See [Themes](/docs/themes).

@@ -94,6 +94,11 @@ export class TerminalFanout {
     return this.size;
   }
 
+  /** Record the authoritative PTY size from a screen-stream viewer (notifying any passive sinks). */
+  setPtySize(size: TerminalSize): boolean {
+    return this.setSize(size, false);
+  }
+
   get attached(): boolean {
     return this.clients.size > 0;
   }

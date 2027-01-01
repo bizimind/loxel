@@ -22,6 +22,7 @@ export function TerminalSection() {
   const activatePythonEnv = useSettingsStore((s) => s.terminal.activatePythonEnv);
   const whenQuitting = useSettingsStore((s) => s.terminal.whenQuitting);
   const bidiText = useSettingsStore((s) => s.terminal.bidiText);
+  const gpuRenderer = useSettingsStore((s) => s.terminal.gpuRenderer);
   const updateTerminal = useSettingsStore((s) => s.updateTerminal);
 
   // Local string state allows free typing; commit to store on blur.
@@ -160,6 +161,23 @@ export function TerminalSection() {
         <p className="text-muted-foreground text-[10px]">
           Show right-to-left text, such as Hebrew and Arabic, in reading order. Copied text is
           unchanged. Turn off for programs that already reorder it themselves, such as Emacs.
+        </p>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2">
+          <label className="text-muted-foreground text-xs">
+            GPU Worker Renderer (Experimental)
+          </label>
+          <Switch
+            checked={gpuRenderer}
+            onCheckedChange={(checked) => updateTerminal({ gpuRenderer: checked })}
+            className="ml-auto"
+          />
+        </div>
+        <p className="text-muted-foreground text-[10px]">
+          Stream terminal screens from the host and render them off the main thread on one shared
+          GPU device per window.
         </p>
       </div>
     </div>

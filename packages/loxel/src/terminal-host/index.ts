@@ -1,6 +1,8 @@
 export { currentHostBuildId } from "./host-build-id";
 export { InProcessTerminalHost } from "./in-process-terminal-host";
 export type { DisconnectMode } from "./protocol";
+export { SessionScreenDeltaEncoder } from "./screen-delta-encoder";
+export type { ScreenEngine } from "./screen-engine";
 export type {
   ForegroundProcesses,
   JsonValue,

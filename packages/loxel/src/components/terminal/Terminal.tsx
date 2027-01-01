@@ -35,6 +35,7 @@ import {
   createFilePathLinkProvider,
 } from "./file-link-provider";
 import { FrozenTerminalBanner } from "./FrozenTerminalBanner";
+import { GpuTerminal } from "./gpu";
 import { SEARCH_DECORATIONS } from "./search-decorations";
 import { terminalEndMessage, terminalNoticeMessage } from "./terminal-end-message";
 import { createWebglRenderer } from "./webgl-renderer";
@@ -272,7 +273,15 @@ interface TerminalProps {
   panelApi: DockviewPanelApi;
 }
 
-export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: TerminalProps) {
+export function Terminal(props: TerminalProps) {
+  const gpuRenderer = useSettingsStore((s) => s.terminal.gpuRenderer);
+  if (gpuRenderer) {
+    return <GpuTerminal terminalId={props.terminalId} cwd={props.cwd} panelApi={props.panelApi} />;
+  }
+  return <XtermTerminal {...props} />;
+}
+
+function XtermTerminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: TerminalProps) {
   const panelWorktree = usePanelWorktree();
   const panelWorktreePath = panelWorktree?.path ?? null;
   const server = usePanelServer();
