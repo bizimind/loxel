@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 
-import { commandProblem, fillCommand } from "./commands";
 import {
   PermissionsSchema,
   covers,
@@ -11,61 +10,17 @@ import {
 
 const parse = (value: unknown) => PermissionsSchema.parse(value);
 
-describe("commandProblem", () => {
-  test.each([
-    "gh pr list --json number,title --limit 50 --state open",
-    "gh pr view {number} --json title,body",
-    "gh pr view --json number",
-    "gh issue list --json number",
-    "gh issue view {number} --json body",
-  ])("accepts %s", (command) => {
-    expect(commandProblem(command.split(" "))).toBeNull();
+describe("programs", () => {
+  test.each(["gh", "node", "python3.12", "g++"])("accepts %s", (program) => {
+    expect(parse({ programs: [program] }).programs).toEqual([program]);
   });
 
-  test.each([
-    ["another program", "rm -rf /"],
-    ["a shell", "sh -c gh"],
-    ["a program by path", "/tmp/gh pr list --json number"],
-    ["a command that writes", "gh pr merge {number} --json number"],
-    ["the API, which can write", "gh api graphql --json number"],
-    ["a command that prints the token", "gh auth token --json x"],
-    ["the user's own aliases", "gh co list --json number"],
-    ["--jq, which reads the environment", "gh pr list --json number --jq env"],
-    ["--jq in one word", "gh pr list --json number --jq=env"],
-    ["-q", "gh pr list --json number -q env"],
-    ["--template", "gh pr list --json number --template x"],
-    ["--web", "gh pr view {number} --web true --json number"],
-    ["another repository", "gh pr list --repo other/repo --json number"],
-    ["an option as a value", "gh pr list --json --web"],
-    ["a number where a list takes none", "gh pr list {number} --json number"],
-    ["the placeholder inside an option", "gh pr list --limit {number} --json number"],
-    ["two numbers", "gh pr view {number} {number} --json number"],
-    ["the same option twice", "gh pr list --json number --json title"],
-    ["no --json", "gh pr list --limit 5"],
-    ["nothing", ""],
-    ["a name from Object's prototype", "constructor"],
-  ])("refuses %s", (_case, command) => {
-    expect(commandProblem(command.split(" "))).not.toBeNull();
-  });
-});
-
-describe("fillCommand", () => {
-  const view = ["gh", "pr", "view", "{number}", "--json", "title"];
-
-  test("puts the number in its place", () => {
-    expect(fillCommand(view, 12)).toEqual(["gh", "pr", "view", "12", "--json", "title"]);
-  });
-
-  test.each([undefined, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1e21])(
+  test.each(["/tmp/gh", "./gh", "../gh", "gh pr list", "-gh", "", "gh\n"])(
     "refuses %p",
-    (number) => {
-      expect(() => fillCommand(view, number)).toThrow();
+    (program) => {
+      expect(PermissionsSchema.safeParse({ programs: [program] }).success).toBe(false);
     },
   );
-
-  test("refuses a number the command has no place for", () => {
-    expect(() => fillCommand(["gh", "pr", "list", "--json", "title"], 1)).toThrow();
-  });
 });
 
 describe("hosts", () => {
@@ -96,11 +51,7 @@ describe("hosts", () => {
 });
 
 describe("covers", () => {
-  const approved = parse({
-    read: ["git"],
-    hosts: ["a.example.com"],
-    commands: { list: ["gh", "pr", "list", "--json", "number"] },
-  });
+  const approved = parse({ read: ["git"], hosts: ["a.example.com"], programs: ["gh"] });
 
   test("the same and less", () => {
     expect(covers(approved, approved)).toBe(true);
@@ -112,10 +63,7 @@ describe("covers", () => {
     ["one more thing to read", { read: ["git", "files"] }],
     ["another host", { hosts: ["b.example.com"] }],
     ["an approved host as a link", { links: ["a.example.com"] }],
-    [
-      "a command changed under its name",
-      { commands: { list: ["gh", "issue", "list", "--json", "body"] } },
-    ],
+    ["another program", { programs: ["gh", "git"] }],
   ])("not %s", (_case, asked) => {
     expect(covers(approved, parse(asked))).toBe(false);
   });
@@ -126,19 +74,19 @@ describe("covers", () => {
 });
 
 describe("the approval question", () => {
-  test("shows a command in full, and marks what is new", () => {
-    const asked = parse({
-      read: ["git"],
-      commands: { view: ["gh", "pr", "view", "{number}", "--json", "title"] },
-    });
+  test("marks what is new", () => {
+    const asked = parse({ read: ["git"], programs: ["gh"] });
     expect(describePermissions(asked, parse({ read: ["git"] }))).toEqual([
-      {
-        text: "Read the Git status and history of the worktree it is shown for",
-        isCommand: false,
-        isNew: false,
-      },
-      { text: "gh pr view {number} --json title", isCommand: true, isNew: true },
+      { text: "Read the Git status and history of the worktree it is shown for", isNew: false },
+      { text: "Run gh on your computer, outside the plugin's sandbox", isNew: true },
     ]);
+  });
+
+  test("a plugin that runs programs gets one warning, which covers the others", () => {
+    const asked = parse({ read: ["files"], hosts: ["a.example.com"], programs: ["gh", "git"] });
+    const warnings = permissionWarnings(asked);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toStartWith("With gh and git, this plugin can do anything you can");
   });
 
   test("warns when a plugin can both read and send", () => {

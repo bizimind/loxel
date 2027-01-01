@@ -64,6 +64,12 @@ declare namespace Loxel {
     body: string;
   }
 
+  interface RunResult {
+    exitCode: number;
+    stdout: string;
+    stderr: string;
+  }
+
   /**
    * Calls that need a permission say which. Without it in the manifest they are refused. Every call
    * rejects with an error that says what went wrong.
@@ -104,10 +110,11 @@ declare namespace Loxel {
     openLink(url: string): Promise<void>;
 
     /**
-     * Runs a command from the manifest's `commands` in this panel's worktree, and returns the JSON
-     * it prints. `number` goes where the command says `{number}`.
+     * Runs a program in this panel's worktree and waits for it to end. Needs its name in `programs`.
+     * There is no shell: each argument reaches the program as it is. Rejects when the program isn't
+     * installed or takes over 30 seconds, but not when it fails: check `exitCode`.
      */
-    readonly commands: { run(name: string, values?: { number?: number }): Promise<unknown> };
+    run(program: string, args?: string[]): Promise<RunResult>;
 
     /** The plugin's own storage, shared by its panels and kept until the plugin is removed. */
     readonly storage: {

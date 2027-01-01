@@ -150,7 +150,7 @@ async function main(): Promise<Record<string, unknown>> {
   const inWindow = (expression: string) => host.executeJavaScript(expression) as Promise<unknown>;
   const request = (body: PluginRequest) =>
     inWindow(`electronAPI.requestPlugins(${JSON.stringify(body)})`);
-  const none = { read: [], hosts: [], links: [], commands: {} };
+  const none = { read: [], hosts: [], links: [], programs: [] };
 
   const results: Record<string, unknown> = {};
   for (const name of ["victim", "evil"]) {
@@ -265,7 +265,7 @@ async function main(): Promise<Record<string, unknown>> {
     "files.list": "loxel.files.list()",
     request: `loxel.request("https://api.example.com/")`,
     openLink: `loxel.openLink("https://example.com/")`,
-    "commands.run": `loxel.commands.run("anything")`,
+    run: `loxel.run("gh")`,
   };
   for (const [name, source] of Object.entries(refused)) {
     results[`refused ${name}`] = await probe(evil, `() => ${source}`);

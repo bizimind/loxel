@@ -1,15 +1,13 @@
 /**
- * Reads for plugins (`POST /api/plugin-data`), asked by Electron main after it checked the plugin's
+ * Reads and program runs for plugins (`POST /api/plugin-data`), asked by Electron main after it checked the plugin's
  * permissions (src/electron/plugin-calls.ts). Answers hold no absolute paths, since those give away
  * the user's name. See docs/PLUGINS.md.
  */
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 
 import { type PluginDataRequest, PluginDataRequestSchema } from "@/api/plugin-data-model";
 import type { Project } from "@/api/project-model";
-import { commandProblem, fillCommand } from "@/plugins/commands";
 import { PluginError, pluginErrorMessage } from "@/plugins/plugin-error";
 
 import { getLog, getStatus, listWorktrees } from "./git-commands";
@@ -24,12 +22,12 @@ const log = logger.child("server");
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
-const COMMAND_TIMEOUT_MS = 30_000;
+const PROGRAM_TIMEOUT_MS = 30_000;
 
 export interface PluginDataContext {
   findProjectForPath: (path: string) => Pick<ProjectState, "cwd" | "worktreesDir"> | undefined;
   listProjects: () => Promise<Pick<Project, "name" | "path">[]>;
-  /** The environment commands run with. */
+  /** The environment programs run with. */
   spawnEnv?: () => Env;
 }
 
@@ -70,13 +68,8 @@ async function read(request: PluginDataRequest, ctx: PluginDataContext): Promise
       return readText(await containedPath(worktree, request.path, project.worktreesDir));
     case "list-files":
       return list(await containedPath(worktree, request.path, project.worktreesDir));
-    case "run-command":
-      return runCommand(
-        worktree,
-        request.command,
-        request.number,
-        (ctx.spawnEnv ?? buildSpawnEnv)(),
-      );
+    case "run-program":
+      return runProgram(worktree, request.program, request.args, (ctx.spawnEnv ?? buildSpawnEnv)());
     default: {
       const exhaustive: never = request;
       throw new Error(`Unknown request: ${String(exhaustive)}`);
@@ -145,57 +138,32 @@ async function list(directory: string) {
     }));
 }
 
-/**
- * Run a declared command, without a shell. It is checked here again, so nothing else can be run
- * through this route, whatever main lets through.
- */
-async function runCommand(
-  worktree: string,
-  declared: readonly string[],
-  number: number | undefined,
-  env: Env,
-): Promise<unknown> {
-  const problem = commandProblem(declared);
-  if (problem !== null) throw new PluginError(problem);
-  const [name, ...args] = fillCommand(declared, number);
-  // Never a program the repository ships under the same name.
+/** Run a program the user allowed, without a shell. It can do whatever the user can with it. */
+async function runProgram(worktree: string, name: string, args: readonly string[], env: Env) {
+  // The user allowed the program they have, not one the repository ships under the same name.
   const PATH = pathOutsideWorktree(env.PATH ?? "", worktree);
-  const program = Bun.which(name!, { PATH });
+  const program = Bun.which(name, { PATH });
   if (!program || isInside(await realpath(program), await realpath(worktree))) {
     throw new PluginError(`"${name}" is not installed`);
   }
-  const child = measureSpawn("plugin-command", () =>
+  const child = measureSpawn("plugin-program", () =>
     Bun.spawn([program, ...args], {
       cwd: worktree,
-      env: {
-        ...env,
-        PATH,
-        GH_PROMPT_DISABLED: "1",
-        GH_NO_UPDATE_NOTIFIER: "1",
-        NO_COLOR: "1",
-        // Debug output holds request headers.
-        GH_DEBUG: "",
-        DEBUG: "",
-      },
+      env: { ...env, PATH, NO_COLOR: "1" },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      timeout: COMMAND_TIMEOUT_MS,
+      timeout: PROGRAM_TIMEOUT_MS,
       maxBuffer: MAX_OUTPUT_BYTES,
     }),
   );
-  const [stdout, stderr, exitCode] = await Promise.all([
+  const [stdout, stderr] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  if (exitCode !== 0) {
-    const [said] = stderr.replaceAll(homedir(), "~").trim().split("\n");
-    throw new PluginError(said || `"${name}" failed (${exitCode})`);
+  if (child.exitCode === null) {
+    throw new PluginError(`"${name}" was stopped: it ran over 30 seconds or printed over 5 MB`);
   }
-  try {
-    return JSON.parse(stdout);
-  } catch (err) {
-    throw new PluginError(`"${name}" did not print JSON`, { cause: err });
-  }
+  return { exitCode: child.exitCode, stdout, stderr };
 }

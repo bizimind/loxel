@@ -1,6 +1,7 @@
 // @ts-check
 /// <reference path="../../../src/plugins/loxel-plugin.d.ts" />
 /** The side panel: the repository's open pull requests and issues, this branch's first. */
+import { openIssues, openPulls } from "./github.js";
 import {
   ago,
   checkMark,
@@ -14,7 +15,6 @@ import {
 } from "./ui.js";
 
 const REFRESH_MS = 60_000;
-const COMMANDS = { pulls: "pull-requests", issues: "issues" };
 
 /** @type {"pulls" | "issues"} */
 let tab = (await loxel.storage.get("tab")) === "issues" ? "issues" : "pulls";
@@ -35,7 +35,7 @@ async function load({ quiet = false } = {}) {
   }
   if (!quiet) show(message("Loading…"));
   try {
-    const items = await loxel.commands.run(COMMANDS[tab]);
+    const items = await (tab === "pulls" ? openPulls() : openIssues());
     if (current === latest) render(/** @type {any[]} */ (items));
   } catch (error) {
     if (current === latest) show(failure(error));

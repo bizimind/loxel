@@ -31,7 +31,7 @@ function open(): PluginRegistry {
   });
 }
 
-const NONE: Permissions = { read: [], hosts: [], links: [], commands: {} };
+const NONE: Permissions = { read: [], hosts: [], links: [], programs: [] };
 
 /** Add a plugin and approve what it asks for, as the user would. */
 function addApproved(registry: PluginRegistry, folder: string): void {

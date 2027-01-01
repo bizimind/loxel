@@ -78,7 +78,7 @@ function exposeSdk() {
       list: (path = ".") => call("files.list", { path }),
     },
     request: (url, options = {}) => call("request", { ...options, url }),
-    commands: { run: (name, values = {}) => call("commands.run", { ...values, name }) },
+    run: (program, args = []) => call("run", { program, args }),
     storage: {
       get: (key) => call("storage.get", { key }),
       set: (key, value) => call("storage.set", { key, value: toJson(value) }),

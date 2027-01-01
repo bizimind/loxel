@@ -30,7 +30,7 @@ export interface PluginCaller {
   /** Use up the user's last click or key press in the page. False when there was none just now. */
   consumeActivation: () => boolean;
   open: (request: PluginOpenRequest) => void;
-  /** Have the server read something. */
+  /** Have the server read something, or run a program. */
   readData: (request: PluginDataRequest) => Promise<unknown>;
   fetch?: typeof pluginFetch;
 }
@@ -159,16 +159,22 @@ export const PLUGIN_CALLS: Record<string, PluginCall> = {
       open({ type: "link", url: link.href });
     },
   }),
-  "commands.run": call({
-    args: z.strictObject({ name: z.string(), number: z.number().optional() }),
-    allows: ({ commands }, { name }) => Object.hasOwn(commands, name),
-    run: ({ name, number }, caller) =>
-      caller.readData({
-        type: "run-command",
-        worktree: worktreeOf(caller),
-        command: caller.plugin.manifest.permissions.commands[name]!,
-        number,
-      }),
+  run: call({
+    args: z.strictObject({
+      program: z.string().max(64),
+      args: z
+        .array(
+          z
+            .string()
+            .max(32_768)
+            .refine((arg) => !arg.includes("\0"), "has a null character"),
+        )
+        .max(200)
+        .default([]),
+    }),
+    allows: ({ programs }, { program }) => programs.includes(program),
+    run: ({ program, args }, caller) =>
+      caller.readData({ type: "run-program", worktree: worktreeOf(caller), program, args }),
   }),
 };
 

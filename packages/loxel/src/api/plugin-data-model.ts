@@ -17,11 +17,10 @@ export const PluginDataRequestSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("read-file"), worktree: WorktreeSchema, path: z.string() }),
   z.strictObject({ type: z.literal("list-files"), worktree: WorktreeSchema, path: z.string() }),
   z.strictObject({
-    type: z.literal("run-command"),
+    type: z.literal("run-program"),
     worktree: WorktreeSchema,
-    /** As declared in the manifest, with its placeholder. */
-    command: z.array(z.string()),
-    number: z.number().optional(),
+    program: z.string(),
+    args: z.array(z.string()),
   }),
 ]);
 export type PluginDataRequest = z.infer<typeof PluginDataRequestSchema>;

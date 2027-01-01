@@ -1,6 +1,7 @@
 // @ts-check
 /// <reference path="../../../src/plugins/loxel-plugin.d.ts" />
 /** The editor-area tab: one pull request or issue in full. */
+import { issue, pull } from "./github.js";
 import { ago, checkMark, checksOf, el, failure, message, reviewText, show } from "./ui.js";
 
 /** Counts loads, so a slow answer never replaces a newer one. */
@@ -11,7 +12,7 @@ async function load({ kind, number }) {
   const current = ++latest;
   show(message("Loading…"));
   try {
-    const item = /** @type {any} */ (await loxel.commands.run(kind, { number }));
+    const item = await (kind === "issue" ? issue(number) : pull(number));
     if (current === latest) render(kind, item);
   } catch (error) {
     if (current === latest) show(failure(error));

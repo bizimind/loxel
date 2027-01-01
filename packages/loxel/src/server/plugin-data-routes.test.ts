@@ -30,10 +30,7 @@ beforeAll(async () => {
   await symlink(base, path.join(root, "link-folder"));
   await symlink(path.join(root, ".git"), path.join(root, "git-link"));
   await symlink("src/app.ts", path.join(root, "inside-link.ts"));
-  await writeExecutable(
-    path.join(tools, "gh"),
-    `#!/bin/sh\nprintf '{"args":"%s","debug":"%s"}' "$*" "$GH_DEBUG"\n`,
-  );
+  await writeExecutable(path.join(tools, "gh"), `#!/bin/sh\nprintf '%s|' "$PWD" "$@"\n`);
 });
 afterAll(() => rm(base, { recursive: true, force: true }));
 
@@ -44,7 +41,7 @@ function ask(request: PluginDataRequest, changes: Partial<PluginDataContext> = {
       findProjectForPath: (wt) =>
         wt === root ? { cwd: root, worktreesDir: path.join(root, ".worktrees") } : undefined,
       listProjects: async () => [{ name: "shop", path: root }],
-      spawnEnv: () => ({ PATH: `${tools}:${process.env.PATH}`, GH_DEBUG: "api" }),
+      spawnEnv: () => ({ PATH: `${tools}:${process.env.PATH}` }),
       ...changes,
     },
   );
@@ -110,41 +107,48 @@ describe("files", () => {
   });
 });
 
-describe("commands", () => {
-  const view = ["gh", "pr", "view", "{number}", "--json", "title"];
-  const run = (command: string[], number?: number, env?: PluginDataContext["spawnEnv"]) =>
+describe("programs", () => {
+  const run = (args: string[], env?: PluginDataContext["spawnEnv"]) =>
     ask(
-      { type: "run-command", worktree: root, command, number },
+      { type: "run-program", worktree: root, program: "gh", args },
       env === undefined ? {} : { spawnEnv: env },
     );
 
-  test("runs a declared command with the number in place, and debug output off", async () => {
-    expect(await value(run(view, 12))).toEqual({ args: "pr view 12 --json title", debug: "" });
+  test("runs in the worktree, each argument as it is", async () => {
+    const result = await value(run(["pr", "a b", "$(touch x); `id`"]));
+    expect(result).toEqual({
+      exitCode: 0,
+      stdout: `${root}|pr|a b|$(touch x); \`id\`|`,
+      stderr: "",
+    });
   });
 
-  test("checks the command again, whatever main let through", async () => {
-    expect(await failure(run(["gh", "auth", "token"]))).toContain("not a command plugins can run");
-    expect(await failure(run(view))).toContain("needs a number");
-  });
-
-  test("never runs a gh the repository ships", async () => {
-    await writeExecutable(path.join(root, "bin/gh"), `#!/bin/sh\necho '"repository"'\n`);
-    const shipped = () => ({ PATH: `${path.join(root, "bin")}:./bin:/nonexistent` });
-    expect(await failure(run(view, 1, shipped))).toContain("is not installed");
-    const linked = path.join(base, "linked");
-    await mkdir(linked);
-    await symlink(path.join(root, "bin/gh"), path.join(linked, "gh"));
-    expect(await failure(run(view, 1, () => ({ PATH: linked })))).toContain("is not installed");
-  });
-
-  test("passes on what gh says went wrong", async () => {
+  test("gives back the output of a program that fails", async () => {
     const failing = path.join(base, "failing");
     await writeExecutable(
       path.join(failing, "gh"),
-      "#!/bin/sh\necho 'To get started, run: gh auth login' >&2\nexit 4\n",
+      "#!/bin/sh\necho 'not signed in' >&2\nexit 4\n",
     );
-    expect(await failure(run(view, 1, () => ({ PATH: `${failing}:/bin` })))).toBe(
-      "To get started, run: gh auth login",
-    );
+    expect(await value(run([], () => ({ PATH: `${failing}:/bin` })))).toEqual({
+      exitCode: 4,
+      stdout: "",
+      stderr: "not signed in\n",
+    });
+  });
+
+  test("stops a program that prints too much", async () => {
+    const endless = path.join(base, "endless");
+    await writeExecutable(path.join(endless, "gh"), "#!/bin/sh\nexec /usr/bin/yes\n");
+    expect(await failure(run([], () => ({ PATH: `${endless}:/bin` })))).toContain("was stopped");
+  });
+
+  test("never runs a program the repository ships", async () => {
+    await writeExecutable(path.join(root, "bin/gh"), "#!/bin/sh\necho repository\n");
+    const shipped = () => ({ PATH: `${path.join(root, "bin")}:./bin:/nonexistent` });
+    expect(await failure(run([], shipped))).toContain("is not installed");
+    const linked = path.join(base, "linked");
+    await mkdir(linked);
+    await symlink(path.join(root, "bin/gh"), path.join(linked, "gh"));
+    expect(await failure(run([], () => ({ PATH: linked })))).toContain("is not installed");
   });
 });

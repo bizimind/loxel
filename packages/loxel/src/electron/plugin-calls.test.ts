@@ -5,8 +5,6 @@ import { type Permissions, PermissionsSchema } from "../plugins/permissions";
 import { PLUGIN_CALLS, type PluginCaller, callPlugin } from "./plugin-calls";
 import { PluginStorage } from "./plugin-storage";
 
-const LIST = ["gh", "pr", "list", "--json", "number"];
-
 /** What each call needs, or null for one every plugin has. The list must name every call. */
 const CASES: Record<string, { args: unknown; needs: Partial<Permissions> | null }> = {
   "storage.get": { args: { key: "k" }, needs: null },
@@ -20,7 +18,7 @@ const CASES: Record<string, { args: unknown; needs: Partial<Permissions> | null 
   "files.list": { args: { path: "." }, needs: { read: ["files"] } },
   request: { args: { url: "https://api.example.com/" }, needs: { hosts: ["api.example.com"] } },
   openLink: { args: { url: "https://example.com/x" }, needs: { links: ["example.com"] } },
-  "commands.run": { args: { name: "list" }, needs: { commands: { list: LIST } } },
+  run: { args: { program: "gh", args: ["pr", "list"] }, needs: { programs: ["gh"] } },
 };
 
 /** Everything a plugin can be given, for finding out that one missing permission is enough. */
@@ -28,7 +26,7 @@ const EVERYTHING: Permissions = {
   read: ["worktrees", "git", "files"],
   hosts: ["api.example.com"],
   links: ["example.com"],
-  commands: { list: LIST },
+  programs: ["gh"],
 };
 
 function without(needs: Partial<Permissions>): Permissions {
@@ -36,7 +34,7 @@ function without(needs: Partial<Permissions>): Permissions {
     ...EVERYTHING,
     ...(needs.hosts && { hosts: [] }),
     ...(needs.links && { links: [] }),
-    ...(needs.commands && { commands: {} }),
+    ...(needs.programs && { programs: [] }),
     ...(needs.read && { read: EVERYTHING.read.filter((what) => !needs.read!.includes(what)) }),
   };
 }
@@ -113,16 +111,13 @@ describe("calls", () => {
     expect(plugin.readData.mock.calls).toEqual([[{ type: "git-status", worktree: "/wt" }]]);
   });
 
-  test("a plugin sends a command's name and number, never the command", async () => {
-    const plugin = caller({ commands: { list: LIST } });
-    expect(
-      callPlugin("commands.run", { name: "list", command: ["gh", "api"] }, plugin),
-    ).rejects.toThrow("Invalid");
-    expect(callPlugin("commands.run", { name: "constructor" }, plugin)).rejects.toThrow(
-      "Not allowed",
-    );
-    await callPlugin("commands.run", { name: "list" }, plugin);
-    expect(plugin.readData.mock.calls[0]).toMatchObject([{ command: LIST }]);
+  test("a plugin runs only the programs it was allowed", async () => {
+    const plugin = caller({ programs: ["gh"] });
+    for (const program of ["git", "/usr/bin/gh", "gh ", "GH", "sh"]) {
+      expect(callPlugin("run", { program, args: [] }, plugin)).rejects.toThrow("Not allowed");
+    }
+    expect(callPlugin("run", { program: "gh", args: ["a\0b"] }, plugin)).rejects.toThrow("Invalid");
+    expect(plugin.readData).not.toHaveBeenCalled();
   });
 
   test("a link opens only on an approved host, and only after a click", async () => {

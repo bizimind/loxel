@@ -1,8 +1,6 @@
 /** What a plugin can ask for, whether an approval covers it, and how to say it to the user. */
 import { z } from "zod";
 
-import { commandProblem } from "./commands";
-
 /** Names of this machine or the local network, which a plugin must not reach. */
 const LOCAL_NAME = /(^|\.)(localhost|local|localdomain|internal|intranet|lan|home|corp|arpa)$/;
 
@@ -16,10 +14,10 @@ const HostSchema = z
   )
   .refine((host) => !LOCAL_NAME.test(host), "must be a host on the internet");
 
-const CommandSchema = z.array(z.string()).superRefine((command, context) => {
-  const problem = commandProblem(command);
-  if (problem !== null) context.addIssue({ code: "custom", message: problem });
-});
+/** A program by name, never by path, so the user knows what it is. */
+const ProgramSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/, "must be the name of a program, such as gh");
 
 export const READABLE = ["worktrees", "git", "files"] as const;
 export type Readable = (typeof READABLE)[number];
@@ -30,19 +28,22 @@ export const PermissionsSchema = z.strictObject({
   hosts: z.array(HostSchema).max(20).default([]),
   /** Hosts `loxel.openLink` can open. */
   links: z.array(HostSchema).max(20).default([]),
-  /** Commands `loxel.commands.run` can run, by name. */
-  commands: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/), CommandSchema).default({}),
+  /**
+   * Programs `loxel.run` can run, with any arguments. They run outside the sandbox, so this is the
+   * one permission that lets a plugin do what the others don't list.
+   */
+  programs: z.array(ProgramSchema).max(20).default([]),
 });
 export type Permissions = z.infer<typeof PermissionsSchema>;
 
 /** Each thing asked for, as text that is the same only for the same thing. */
 function grants(permissions: Permissions): Set<string> {
-  const { read, hosts, links, commands } = permissions;
+  const { read, hosts, links, programs } = permissions;
   return new Set([
     ...read.map((what) => `read ${what}`),
     ...hosts.map((host) => `host ${host}`),
     ...links.map((host) => `link ${host}`),
-    ...Object.entries(commands).map((command) => `command ${JSON.stringify(command)}`),
+    ...programs.map((program) => `program ${program}`),
   ]);
 }
 
@@ -63,19 +64,13 @@ export function stillAsked(approved: Permissions, asked: Permissions): Permissio
     read: approved.read.filter((what) => isKept(`read ${what}`)),
     hosts: approved.hosts.filter((host) => isKept(`host ${host}`)),
     links: approved.links.filter((host) => isKept(`link ${host}`)),
-    commands: Object.fromEntries(
-      Object.entries(approved.commands).filter((command) =>
-        isKept(`command ${JSON.stringify(command)}`),
-      ),
-    ),
+    programs: approved.programs.filter((program) => isKept(`program ${program}`)),
   };
 }
 
 /** One line of the approval question. */
 export interface PermissionLine {
   text: string;
-  /** Whether `text` is a command, to show exactly as it runs. */
-  isCommand: boolean;
   /** Not in the last approval. */
   isNew: boolean;
 }
@@ -92,9 +87,8 @@ export function describePermissions(
   approved: Permissions | null,
 ): PermissionLine[] {
   const before = approved ? grants(approved) : new Set<string>();
-  const line = (grant: string, text: string, isCommand = false): PermissionLine => ({
+  const line = (grant: string, text: string): PermissionLine => ({
     text,
-    isCommand,
     isNew: !before.has(grant),
   });
   return [
@@ -106,22 +100,27 @@ export function describePermissions(
         `Open pages on ${host} in a browser tab right after you click or type in the panel`,
       ),
     ),
-    ...Object.entries(asked.commands).map((entry) =>
-      line(`command ${JSON.stringify(entry)}`, entry[1].join(" "), true),
+    ...asked.programs.map((program) =>
+      line(`program ${program}`, `Run ${program} on your computer, outside the plugin's sandbox`),
     ),
   ];
 }
 
-/** Combinations that let a plugin send what it reads to someone else. */
-export function permissionWarnings({ read, hosts, links, commands }: Permissions): string[] {
+/** What the user should think about before allowing a plugin. */
+export function permissionWarnings({ read, hosts, links, programs }: Permissions): string[] {
+  const list = (names: string[]) => new Intl.ListFormat("en").format(names);
+  // This covers whatever the other combinations could do.
+  if (programs.length > 0) {
+    return [
+      `With ${list(programs)}, this plugin can do anything you can do with it, such as reading, changing or sending your data. Allow it only if you trust the plugin.`,
+    ];
+  }
   const reads = [
     ...(read.includes("files") ? ["your files"] : []),
     ...(read.includes("git") ? ["your Git history"] : []),
-    ...(Object.keys(commands).length > 0 ? ["what its commands print"] : []),
   ];
   if (reads.length === 0) return [];
-  const what = new Intl.ListFormat("en").format(reads);
-  const list = (names: string[]) => new Intl.ListFormat("en").format(names);
+  const what = list(reads);
   return [
     ...(hosts.length > 0 ? [`It can read ${what} and send them to ${list(hosts)}.`] : []),
     ...(links.length > 0

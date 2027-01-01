@@ -19,9 +19,10 @@ After you change its files, use the reload button next to it in Settings > Plugi
 | `loxel-plugin.json`   | The manifest: its two panels, and everything it asks the user for    |
 | `list.html`, `.js`    | The side panel. A click opens the other panel with `loxel.openPanel` |
 | `details.html`, `.js` | The tab. It gets what to show as the `input` of `loxel.onContext`    |
+| `github.js`           | The `gh` commands it runs                                            |
 | `ui.js`               | Helpers both share                                                   |
 | `style.css`           | Uses the `--loxel-*` variables, so it follows Loxel's theme          |
 
-It gets GitHub's data from four `gh` commands declared in the manifest. Loxel runs them signed in as you, shows them to you in full first, and lets the plugin fill in only the number. The plugin never sees your GitHub token and can't reach the network.
+It gets GitHub's data by running `gh`, which is already signed in as you, so it needs no token of its own. It asks for permission to run `gh`, not for each command, and all the commands it runs are in `github.js`. They only read. A program runs outside the plugin's sandbox, so allow a plugin like this only if you trust it.
 
 The SDK it uses is described in [`loxel-plugin.d.ts`](../../../src/plugins/loxel-plugin.d.ts).

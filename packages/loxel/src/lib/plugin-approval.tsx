@@ -17,8 +17,11 @@ export async function reviewPlugin(id: string): Promise<void> {
         <p className="break-all">{folder}</p>
         <PluginPermissions asked={asked} approved={approved} />
         <p>
-          It can also see the name, branch and project of the worktree it is shown for. Everything
-          else is refused. Loxel asks again if it wants more.
+          It can also see the name, branch and project of the worktree it is shown for.{" "}
+          {asked.programs.length > 0
+            ? "Its panels run in a sandbox, but the programs it runs do not."
+            : "It runs in a sandbox, and everything else is refused."}{" "}
+          Loxel asks again if it wants more.
         </p>
       </div>
     ),

@@ -17,7 +17,7 @@ How Loxel runs panels from folders on the user's computer without trusting them.
 1. The page calls the SDK, which its preload ([plugin-preload.cjs](../src/electron/plugin-preload.cjs)) sends to main. The preload is not trusted.
 2. Main finds the plugin by the page's **session**, never by anything the page says, and only answers the page's main frame.
 3. Main asks the registry whether the plugin runs now, then checks the call's permission against what the user approved. Turning a plugin off or revoking its access therefore works on pages already open.
-4. Main does the work, or asks the server. It names the worktree from what the **window** said the panel is about. A plugin can't name one, and never gets an absolute path, which would give away the user's name. Errors it may see are `PluginError`s ([plugin-error.ts](../src/plugins/plugin-error.ts)), and any other reaches it only as a vague one.
+4. Main does the work, or asks the server. It names the worktree from what the **window** said the panel is about. A plugin can't name one, and the SDK never gives it an absolute path, which would give away the user's name. Errors it may see are `PluginError`s ([plugin-error.ts](../src/plugins/plugin-error.ts)), and any other reaches it only as a vague one.
 
 A new SDK call is an entry in `PLUGIN_CALLS`. `plugin-calls.test.ts` fails until the entry has a case for when it is granted and one for when it is refused.
 
@@ -50,11 +50,13 @@ A page without an origin has no `localStorage` or IndexedDB, which is why the SD
 - **Hosts** are exact names, over https on the standard port. Every redirect is checked too ([plugin-request.ts](../src/electron/plugin-request.ts)).
 - **Links** are a permission because an address can carry data out. They open only right after the user clicked or typed in the page.
 
-### Commands
+### Programs
 
-A plugin that needs the user's sign-in declares exact commands, and Loxel runs them without a shell. The plugin can fill in one value, `{number}`, which must be a positive whole number.
+`programs` names programs the plugin can run, with any arguments, in the panel's worktree (`loxel.run`). This is the line between two kinds of plugin: one without it stays in the sandbox, and one with it can do whatever the user can with those programs. The approval question says so, in one warning that replaces the others.
 
-Approval alone would not make these safe. `gh pr list --jq env` prints the user's tokens, and `gh api` can write. So [commands.ts](../src/plugins/commands.ts) also lists the read-only commands and options a manifest can hold, and anything else is an invalid manifest. To allow another command, read its documentation for options that write, open a browser, print credentials or read the environment, and leave those out.
+The permission is per program and not per command on purpose. A list of exact commands grows with the plugin until nobody can judge it, and arguments are rarely a real limit: `gh` alone can write, print tokens and run other programs.
+
+Loxel runs a program by name without a shell, never one from the worktree, and stops it after 30 seconds or 5 MB of output. These limits keep Loxel working. They don't make a program safe.
 
 ## Panels
 
