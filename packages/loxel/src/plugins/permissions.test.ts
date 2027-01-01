@@ -132,12 +132,12 @@ describe("the approval question", () => {
       commands: { view: ["gh", "pr", "view", "{number}", "--json", "title"] },
     });
     expect(describePermissions(asked, parse({ read: ["git"] }))).toEqual([
-      { text: "Read the Git status and history of the worktree it is shown for", isNew: false },
       {
-        text: "Run this command in the worktree, signed in as you",
-        command: "gh pr view {number} --json title",
-        isNew: true,
+        text: "Read the Git status and history of the worktree it is shown for",
+        isCommand: false,
+        isNew: false,
       },
+      { text: "gh pr view {number} --json title", isCommand: true, isNew: true },
     ]);
   });
 

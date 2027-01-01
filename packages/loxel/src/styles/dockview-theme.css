@@ -858,6 +858,11 @@
   pointer-events: none;
 }
 
+/* A tab's page is its group's whole card, not what is below a panel's header. */
+.plugin-page-host[data-place="editor"] {
+  border-radius: var(--card-radius);
+}
+
 /* A plugin's page (PluginPagePool.tsx), over its panel's slot. */
 .plugin-page-host {
   outline: none;

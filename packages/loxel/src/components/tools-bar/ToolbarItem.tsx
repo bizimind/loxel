@@ -6,9 +6,12 @@ import { appPanelToggleProps, openAppItem } from "@/lib/app-panels";
 import { focusActiveCenterPanel } from "@/lib/focus-navigation";
 import { toolbarItemProps } from "@/lib/focus-targets";
 import { cn } from "@/lib/utils";
+import { type PluginPanelKey, isPluginPanelKey } from "@/plugins/plugin-state";
 import { useAppPanelsStore } from "@/store/app-panels";
 import type { ToolbarAppItemId, ToolbarItemId } from "@/store/panel-config";
 import { isToolbarAppItem } from "@/store/panel-config";
+import { pluginIcon } from "@/store/plugin-icons";
+import { usePluginPanel } from "@/store/plugins";
 import { useResourceMonitorStore } from "@/store/resource-monitor";
 import { useSettingsStore } from "@/store/settings-store";
 
@@ -30,7 +33,9 @@ export function ToolbarItem({ id }: { id: ToolbarItemId }) {
   if (!isToolbarAppItem(id)) return <ToolsBarIcon panelId={id} />;
   return (
     <AppItemSlot id={id}>
-      {id === "notifications" ? (
+      {isPluginPanelKey(id) ? (
+        <PluginAppButton id={id} />
+      ) : id === "notifications" ? (
         <NotificationBell className={IDLE_BUTTON} />
       ) : id === "settings" ? (
         <AppItemButton id="settings" Icon={SettingsIcon} label="Settings" />
@@ -39,6 +44,12 @@ export function ToolbarItem({ id }: { id: ToolbarItemId }) {
       )}
     </AppItemSlot>
   );
+}
+
+/** The button of a plugin's app-wide panel. */
+function PluginAppButton({ id }: { id: PluginPanelKey }) {
+  const panel = usePluginPanel(id)?.panel;
+  return <AppItemButton id={id} Icon={pluginIcon(panel?.icon)} label={panel?.title ?? "Plugin"} />;
 }
 
 /** An app-wide button's slot in the right toolbar: dragged by it like a panel's toggle. */
@@ -65,10 +76,13 @@ function AppItemSlot({ id, children }: { id: ToolbarAppItemId; children: ReactNo
   );
 }
 
+type ButtonItemId = Exclude<ToolbarAppItemId, "notifications">;
+
 /** Whether the dialog of an app-wide button with one (Settings, the Resource Monitor) is open. */
-function useDialogOpen(id: "settings" | "resourceMonitor"): boolean {
+function useDialogOpen(id: ButtonItemId): boolean {
   const settingsOpen = useSettingsStore((s) => s.isOpen);
   const monitorOpen = useResourceMonitorStore((s) => s.isOpen);
+  if (isPluginPanelKey(id)) return false;
   return id === "settings" ? settingsOpen : monitorOpen;
 }
 
@@ -77,16 +91,8 @@ function useDialogOpen(id: "settings" | "resourceMonitor"): boolean {
  * either is open. Pressed for its panel, its background is the toolbar's app panel pill, which
  * slides between the app panels' buttons; for its dialog it paints its own.
  */
-function AppItemButton({
-  id,
-  Icon,
-  label,
-}: {
-  id: "settings" | "resourceMonitor";
-  Icon: LucideIcon;
-  label: string;
-}) {
-  const asPanel = useAppPanelsStore((s) => s.modes[id] === "panel");
+function AppItemButton({ id, Icon, label }: { id: ButtonItemId; Icon: LucideIcon; label: string }) {
+  const asPanel = useAppPanelsStore((s) => isPluginPanelKey(id) || s.modes[id] === "panel");
   const panelOpen = useAppPanelsStore((s) => s.open === id);
   const dialogOpen = useDialogOpen(id);
   return (

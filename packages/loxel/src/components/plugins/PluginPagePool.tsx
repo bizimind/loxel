@@ -12,7 +12,14 @@ import { notifyPanelReady, registerPanelFocus } from "@/lib/panel-focus";
 import { openForPlugin, pluginWorktree } from "@/lib/plugin-panels";
 import { readPluginTheme } from "@/lib/plugin-theme";
 import { onWebviewFocus } from "@/lib/webview-focus";
-import { type PluginPageEntry, setPluginPageContents, usePluginPages } from "@/store/plugin-pages";
+import { REVIEW_INTERVAL_MS, reviewHiddenPluginPages } from "@/store/plugin-page-budget";
+import {
+  PLUGIN_PAGE_ATTR,
+  type PluginPageEntry,
+  setPluginPageContents,
+  setPluginPageShown,
+  usePluginPages,
+} from "@/store/plugin-pages";
 import { usePluginPanel, usePluginsStore } from "@/store/plugins";
 import { useProjectStore } from "@/store/projects";
 import { useSettingsStore } from "@/store/settings-store";
@@ -39,6 +46,16 @@ export function PluginPagePool() {
 
   useEffect(() => window.electronAPI?.onPluginOpen(openForPlugin), []);
 
+  // Keep hidden pages within their memory budget.
+  useEffect(() => {
+    const review = () =>
+      void reviewHiddenPluginPages().catch((error: unknown) => {
+        log.warn("Could not review hidden plugin pages", { error: String(error) });
+      });
+    const timer = setInterval(review, REVIEW_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   return Object.values(pages).map((page) => <PluginPageHost key={page.key} page={page} />);
 }
 
@@ -49,14 +66,19 @@ interface PluginWebview extends HTMLElement {
 
 const PluginPageHost = memo(function PluginPageHost({ page }: { page: PluginPageEntry }) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const { slot } = page;
+  const { slot, key } = page;
+  const isTab = usePluginPanel(page.panel)?.panel.place === "editor";
 
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    if (slot) return followSlot(slot.element, host);
-    setShown(host, false);
-  }, [slot]);
+    const show = (shown: boolean) => {
+      setShown(host, shown);
+      setPluginPageShown(key, shown);
+    };
+    if (slot) return followSlot(slot.element, host, show);
+    show(false);
+  }, [slot, key]);
 
   // Focus moving into a webview fires no focus event in the window.
   useEffect(() => {
@@ -79,10 +101,12 @@ const PluginPageHost = memo(function PluginPageHost({ page }: { page: PluginPage
       ref={hostRef}
       className="plugin-page-host"
       tabIndex={-1}
-      {...focusAreaProps("center")}
+      data-place={isTab ? "editor" : undefined}
+      {...{ [PLUGIN_PAGE_ATTR]: key }}
+      {...(isTab ? focusAreaProps("center") : {})}
       {...(slot ? { [PANEL_OWNER_ATTR]: slot.panelId } : {})}
     >
-      <PluginPageView page={page} />
+      {page.loaded && <PluginPageView page={page} />}
     </div>
   );
 });
@@ -146,7 +170,9 @@ function PluginWebviewElement({
   const { key, input } = page;
   const worktreePath = (page.worktree ?? active)?.path ?? null;
 
-  // Main reads this as the webview attaches, which is after this commit's layout effects.
+  // A webview attaches as soon as it is in the page, and main must know the page by then. So it is
+  // rendered only once main was told.
+  const [announced, setAnnounced] = useState(false);
   useLayoutEffect(() => {
     window.electronAPI?.setPluginPage({
       key,
@@ -156,6 +182,7 @@ function PluginWebviewElement({
       worktreePath,
       input,
     });
+    setAnnounced(true);
   }, [key, pluginId, panelId, worktree, worktreePath, input]);
 
   const onCrashRef = useRef(onCrash);
@@ -184,8 +211,9 @@ function PluginWebviewElement({
       view.removeEventListener("render-process-gone", onGone);
       view.removeEventListener("console-message", onConsole);
     };
-  }, [key, pluginId]);
+  }, [key, pluginId, announced]);
 
+  if (!announced) return null;
   return (
     <webview
       ref={ref}
@@ -203,7 +231,11 @@ let anchorCount = 0;
  * Keep `host` over `slot`, and shown only while the slot is. A slot that isn't shown has no size.
  * The host then keeps its last box, so the page doesn't lay out again. Returns a stop function.
  */
-function followSlot(slot: HTMLElement, host: HTMLElement): () => void {
+function followSlot(
+  slot: HTMLElement,
+  host: HTMLElement,
+  show: (shown: boolean) => void,
+): () => void {
   const anchor = `--plugin-slot-${anchorCount++}`;
   slot.style.setProperty("anchor-name", anchor);
   let box: DOMRect | null = null;
@@ -221,7 +253,7 @@ function followSlot(slot: HTMLElement, host: HTMLElement): () => void {
       host.style.setProperty("position-anchor", anchor);
       for (const side of sides) host.style[side] = "";
     } else hold();
-    setShown(host, isShown);
+    show(isShown);
   };
   const observer = new ResizeObserver(follow);
   observer.observe(slot);

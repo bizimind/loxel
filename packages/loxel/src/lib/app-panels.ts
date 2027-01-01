@@ -3,11 +3,14 @@
  * its shortcut and the header toggle between its popover or dialog and its panel mode all come
  * here, and move keyboard focus with the panel as the tool panels' toggles do.
  */
+import { isPluginPanelKey } from "@/plugins/plugin-state";
 import { type AppPanelId, opensAsPanel, useAppPanelsStore } from "@/store/app-panels";
+import type { OwnAppItemId } from "@/store/panel-config";
 import { useResourceMonitorStore } from "@/store/resource-monitor";
 import { useSettingsStore } from "@/store/settings-store";
 import { useUIStore } from "@/store/ui";
 
+import { panelHost } from "./focus-targets";
 import { requestPanelFocus } from "./panel-focus";
 
 /** On the element holding an app panel's content in the column; the value is its id. */
@@ -28,7 +31,7 @@ export function appPanelToggleProps(pressed: boolean) {
 
 /** The element holding `id`'s content, while the column shows it. */
 export function appPanelElement(id: AppPanelId): HTMLElement | null {
-  return document.querySelector<HTMLElement>(`[${APP_PANEL_ATTR}="${id}"]`);
+  return document.querySelector<HTMLElement>(`[${APP_PANEL_ATTR}="${CSS.escape(id)}"]`);
 }
 
 /** Run after React commits and lays out the change that preceded this call. */
@@ -57,7 +60,10 @@ export function hideAppPanel(
   { fromPointer = false }: { fromPointer?: boolean } = {},
 ): void {
   const { open, setOpen } = useAppPanelsStore.getState();
-  const hadFocus = open !== null && !!appPanelElement(open)?.contains(document.activeElement);
+  const focused = document.activeElement;
+  const hadFocus =
+    open !== null &&
+    (!!appPanelElement(open)?.contains(focused) || !!panelHost(open)?.contains(focused));
   setOpen(null);
   if (hadFocus || fromPointer) onFocusLeft?.();
 }
@@ -72,7 +78,7 @@ export function toggleAppPanel(
 }
 
 /** Whether `id`'s popover or dialog is open. */
-export function isAppItemDialogOpen(id: AppPanelId): boolean {
+export function isAppItemDialogOpen(id: OwnAppItemId): boolean {
   switch (id) {
     case "settings":
       return useSettingsStore.getState().isOpen;
@@ -89,7 +95,7 @@ export function isAppItemDialogOpen(id: AppPanelId): boolean {
 }
 
 /** Open (or, for the bell, toggle) `id`'s popover or dialog. */
-function openAppItemDialog(id: AppPanelId): void {
+function openAppItemDialog(id: OwnAppItemId): void {
   switch (id) {
     case "settings":
       useSettingsStore.getState().openSettings();
@@ -107,7 +113,7 @@ function openAppItemDialog(id: AppPanelId): void {
   }
 }
 
-function closeAppItemDialog(id: AppPanelId): void {
+function closeAppItemDialog(id: OwnAppItemId): void {
   if (id === "settings") useSettingsStore.getState().closeSettings();
   else if (id === "resourceMonitor") useResourceMonitorStore.getState().close();
 }
@@ -120,7 +126,7 @@ export function openAppItem(
   id: AppPanelId,
   options: { fromPointer?: boolean; onFocusLeft?: () => void } = {},
 ): void {
-  if (opensAsPanel(id)) toggleAppPanel(id, options);
+  if (isPluginPanelKey(id) || opensAsPanel(id)) toggleAppPanel(id, options);
   else openAppItemDialog(id);
 }
 
@@ -128,7 +134,7 @@ export function openAppItem(
  * Switch how `id` opens, carrying it over: to its panel mode the popover or dialog closes and the
  * panel opens, focused; back, the panel closes and the popover or dialog opens.
  */
-export function switchAppPanelMode(id: AppPanelId, mode: "popover" | "panel"): void {
+export function switchAppPanelMode(id: OwnAppItemId, mode: "popover" | "panel"): void {
   const store = useAppPanelsStore.getState();
   store.setMode(id, mode);
   if (mode === "panel") {

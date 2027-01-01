@@ -28,7 +28,7 @@ import { dispatchLoxelEvent } from "@/lib/loxel-events";
 import { restartLanguageServers } from "@/lib/lsp-client";
 import { navigateToNotification } from "@/lib/notification-navigation";
 import { reopenClosedTab } from "@/lib/panel-creators";
-import { openPluginPanel } from "@/lib/plugin-panels";
+import { togglePluginPanel } from "@/lib/plugin-panels";
 import { manageRepoTrust } from "@/lib/repo-trust-dialog";
 import { getActiveEditorFile, getActiveEditorFilePath } from "@/lib/reveal-in-explorer";
 import { renameActiveTab } from "@/lib/tab-rename";
@@ -139,7 +139,7 @@ export function useActionHandler(): (actionId: ActionId) => void {
     releasePanelFocus();
 
     if (isPluginPanelKey(actionId)) {
-      openPluginPanel(actionId);
+      togglePluginPanel(actionId);
       return;
     }
 

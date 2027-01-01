@@ -1,17 +1,58 @@
 import type { DockviewApi } from "dockview-react";
+import { useMemo } from "react";
+
+import { type PluginsState, isPluginPanelKey } from "@/plugins/plugin-state";
 
 import type { LayoutKey } from "./active-worktree";
-import { useAppPanelsStore } from "./app-panels";
+import { appItemsNow, useAppPanelsStore } from "./app-panels";
 import { usePanelBadgeStore } from "./panel-badges";
 import type { PanelId, SideToolbar, SidebarZone, ToolbarItemId } from "./panel-config";
-import { getSidebarPanelDef, isToolbarAppItem, itemToolbar } from "./panel-config";
-import { getCurrentWorktreeToolsBar, useWorktreeToolsBar } from "./worktree-tools-bar";
+import {
+  getSidebarPanelDef,
+  isSidebarPanel,
+  isToolbarAppItem,
+  itemToolbar,
+  pluginPanelsIn,
+} from "./panel-config";
+import { usePluginsStore } from "./plugins";
+import {
+  type ToolsBarEntry,
+  getCurrentWorktreeToolsBar,
+  useWorktreeToolsBar,
+} from "./worktree-tools-bar";
 
 /** Maps zone -> the state key for its active panel. */
 export const ACTIVE_PANEL_KEY = { left: "activeLeftPanel", bottom: "activeBottomPanel" } as const;
 
 /** Maps zone -> the state key for its entries array. */
 export const ENTRIES_KEY = { left: "leftEntries", bottom: "bottomEntries" } as const;
+
+/**
+ * The panels a zone has now, in order: of those stored, the ones that exist, then the plugins' that
+ * are not stored yet. A removed plugin's stay stored, so they come back in their place.
+ */
+function panelsNow(
+  zone: SidebarZone,
+  entries: readonly ToolsBarEntry[],
+  plugins: PluginsState,
+): PanelId[] {
+  const added = pluginPanelsIn(zone, plugins);
+  const isHere = (id: PanelId) => (isPluginPanelKey(id) ? added.includes(id) : true);
+  return [...new Set([...entries.map((entry) => entry.panelId).filter(isHere), ...added])];
+}
+
+/** The panels of the shown worktree's zone, in order. */
+export function useZonePanels(zone: SidebarZone): PanelId[] {
+  const entries = useWorktreeToolsBar((s) => s[ENTRIES_KEY[zone]]);
+  const plugins = usePluginsStore();
+  return useMemo(() => panelsNow(zone, entries, plugins), [zone, entries, plugins]);
+}
+
+/** The open panel of the shown worktree's zone. Null also when its plugin is gone. */
+export function useActiveZonePanel(zone: SidebarZone): PanelId | null {
+  const active = useWorktreeToolsBar((s) => s[ACTIVE_PANEL_KEY[zone]]);
+  return useZonePanels(zone).find((id) => id === active) ?? null;
+}
 
 /** Whether a tool panel is shown: the open panel of its zone. */
 export function useSidebarPanelShown(panelId: PanelId): boolean {
@@ -24,15 +65,15 @@ export function useSidebarPanelShown(panelId: PanelId): boolean {
  * app-wide buttons (the same in every worktree).
  */
 export function getToolbarItems(toolbar: SideToolbar): ToolbarItemId[] {
-  if (toolbar === "right") return [...useAppPanelsStore.getState().order];
-  return getCurrentWorktreeToolsBar()
-    .getState()
-    .leftEntries.map((e) => e.panelId);
+  const plugins = usePluginsStore.getState();
+  if (toolbar === "right") return appItemsNow(useAppPanelsStore.getState().order, plugins);
+  return panelsNow("left", getCurrentWorktreeToolsBar().getState().leftEntries, plugins);
 }
 
 /** The visible panel of a sidebar zone, or null when the zone is collapsed. */
 export function getActiveSidebarPanel(zone: SidebarZone): PanelId | null {
-  return getCurrentWorktreeToolsBar().getState()[ACTIVE_PANEL_KEY[zone]];
+  const active = getCurrentWorktreeToolsBar().getState()[ACTIVE_PANEL_KEY[zone]];
+  return active !== null && isSidebarPanel(active) ? active : null;
 }
 
 /** Whether a tool panel is the open panel of its zone. */
@@ -101,10 +142,16 @@ export function subscribeCenterApi(listener: (api: DockviewApi | null) => void):
  */
 export function togglePanel(panelId: PanelId): void {
   const scoped = getCurrentWorktreeToolsBar();
-  const key = ACTIVE_PANEL_KEY[getSidebarPanelDef(panelId).zone];
-  const current = scoped.getState()[key];
-  const nowActive = current !== panelId;
-  scoped.setState({ [key]: nowActive ? panelId : null });
+  const { zone } = getSidebarPanelDef(panelId);
+  const key = ACTIVE_PANEL_KEY[zone];
+  const nowActive = scoped.getState()[key] !== panelId;
+  const entries = scoped.getState()[ENTRIES_KEY[zone]];
+  // A plugin's panel is stored once it is used. The open panel must be among the zone's.
+  const isStored = entries.some((entry) => entry.panelId === panelId);
+  scoped.setState({
+    [key]: nowActive ? panelId : null,
+    ...(isStored ? {} : { [ENTRIES_KEY[zone]]: [...entries, { panelId }] }),
+  });
 
   if (nowActive) {
     const badges = usePanelBadgeStore.getState();
@@ -156,7 +203,11 @@ export function reorderToolbarItem(id: ToolbarItemId, before: ToolbarItemId | nu
     return;
   }
   const scoped = getCurrentWorktreeToolsBar();
-  const entries = scoped.getState().leftEntries.filter((e) => e.panelId !== id);
+  const stored = scoped.getState().leftEntries.map((entry) => entry.panelId);
+  // As shown, then the stored ones of plugins that are gone.
+  const entries = [...new Set([...getToolbarItems("left"), ...stored])]
+    .filter((panelId): panelId is PanelId => panelId !== id && !isToolbarAppItem(panelId))
+    .map((panelId) => ({ panelId }));
   const at = before ? entries.findIndex((e) => e.panelId === before) : -1;
   entries.splice(at === -1 ? entries.length : at, 0, { panelId: id });
   scoped.setState({ leftEntries: entries });

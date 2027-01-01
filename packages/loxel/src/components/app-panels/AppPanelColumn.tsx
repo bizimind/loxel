@@ -1,20 +1,24 @@
-import { ActivityIcon, BellIcon, type LucideIcon, SettingsIcon } from "lucide-react";
+import { ActivityIcon, BellIcon, type LucideIcon, PuzzleIcon, SettingsIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { PanelErrorBoundary } from "@/components/dockview/panel-error-boundary";
 import { NotificationList } from "@/components/notifications/NotificationList";
+import { PluginAppPanel } from "@/components/plugins/PluginPanel";
 import { ResourceMonitorPanel } from "@/components/resource-monitor/ResourceMonitorPanel";
 import { SettingsPanel } from "@/components/settings/SettingsPanel";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { appPanelProps } from "@/lib/app-panels";
 import { registerPanelFocus } from "@/lib/panel-focus";
 import { cn } from "@/lib/utils";
+import { isPluginPanelKey } from "@/plugins/plugin-state";
 import {
-  APP_PANEL_WIDTHS,
   type AppPanelId,
   appPanelWidth,
+  appPanelWidths,
   useAppPanelsStore,
+  useShownAppPanel,
 } from "@/store/app-panels";
+import type { OwnAppItemId } from "@/store/panel-config";
 
 /** How long the column takes to slide shut (app-panels.css `--zone-slide`), keeping its panel meanwhile. */
 const SLIDE_MS = 220;
@@ -25,11 +29,21 @@ const FADE_MS = 160;
 /** The least the rest of the window keeps beside the column. */
 const REST_MIN_PX = 480;
 
-const APP_PANELS: Record<AppPanelId, { Icon: LucideIcon; content: () => ReactNode }> = {
+interface AppPanelView {
+  Icon: LucideIcon;
+  content: () => ReactNode;
+}
+
+const OWN_PANELS: Record<OwnAppItemId, AppPanelView> = {
   notifications: { Icon: BellIcon, content: () => <NotificationList mode="panel" /> },
   settings: { Icon: SettingsIcon, content: () => <SettingsPanel /> },
   resourceMonitor: { Icon: ActivityIcon, content: () => <ResourceMonitorPanel /> },
 };
+
+function appPanelView(id: AppPanelId): AppPanelView {
+  if (!isPluginPanelKey(id)) return OWN_PANELS[id];
+  return { Icon: PuzzleIcon, content: () => <PluginAppPanel panelKey={id} /> };
+}
 
 /**
  * The app panel column at the window's right edge (store/app-panels.ts): beside the right toolbar,
@@ -39,7 +53,7 @@ const APP_PANELS: Record<AppPanelId, { Icon: LucideIcon; content: () => ReactNod
  * while the column slides shut, inert): the Resource Monitor collects data only while it is open.
  */
 export function AppPanelColumn() {
-  const shown = useAppPanelsStore((s) => s.open);
+  const shown = useShownAppPanel();
   // The panel shown last, kept while the column slides shut. Set as it renders, so the panel stays
   // mounted from the first render without it (remounting would focus what mounts with focus).
   const [rendered, setRendered] = useState<AppPanelId | null>(shown);
@@ -64,7 +78,7 @@ export function AppPanelColumn() {
   const savedWidth = useAppPanelsStore((s) => (id ? appPanelWidth(s, id) : 0));
   // The width while the handle is dragged, written to the store once the drag ends.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
-  const min = id ? APP_PANEL_WIDTHS[id].min : 0;
+  const min = id ? appPanelWidths(id).min : 0;
   const width = clampWidth(dragWidth ?? savedWidth, min);
 
   const saveWidth = (next: number) => {
@@ -76,7 +90,8 @@ export function AppPanelColumn() {
   // header does; Tab goes on into it.
   const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!shown) return;
+    // A plugin's page registers its own.
+    if (!shown || isPluginPanelKey(shown)) return;
     return registerPanelFocus(shown, () => {
       contentRef.current?.focus({ preventScroll: true });
       return document.activeElement === contentRef.current;
@@ -105,7 +120,7 @@ export function AppPanelColumn() {
                 out over the next, which fades in */}
             {[leaving, id].map((layerId) => {
               if (!layerId || (layerId === leaving && layerId === id)) return null;
-              const layer = APP_PANELS[layerId];
+              const layer = appPanelView(layerId);
               // Not while the column slides shut
               const isCurrent = shown !== null && layerId === shown;
               return (
@@ -145,7 +160,7 @@ export function AppPanelColumn() {
           className="absolute top-0 -left-[3px] h-full w-1.5"
           onResize={setDragWidth}
           onResizeEnd={saveWidth}
-          onReset={() => saveWidth(APP_PANEL_WIDTHS[shown].initial)}
+          onReset={() => saveWidth(appPanelWidths(shown).initial)}
         />
       )}
     </div>

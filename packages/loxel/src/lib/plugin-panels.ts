@@ -12,15 +12,33 @@ import type {
 } from "@/plugins/plugin-state";
 import { findPluginPanel, requestPlugins } from "@/store/plugins";
 import { type ListedProject, projectOf, projectRef } from "@/store/projects";
+import { isSidebarPanelOpen } from "@/store/tools-bar";
 import type { useWorktreeStore } from "@/store/worktrees";
 
+import { showAppPanel, toggleAppPanel } from "./app-panels";
+import { focusActiveCenterPanel, focusSidebarPanel, toggleSidebarPanel } from "./focus-navigation";
 import { createBrowser, openPluginTab } from "./panel-creators";
 
-/** Open a plugin's panel where it lives. `input` is what the plugin opened it with. */
+/**
+ * Open a plugin's panel where it lives. `input` is what the plugin opened it with, which a tab
+ * gets and keeps.
+ */
 export function openPluginPanel(key: PluginPanelKey, input?: unknown): void {
   const known = findPluginPanel(key);
   if (!known) return;
-  openPluginTab(key, known.panel.title, input);
+  const { place, title } = known.panel;
+  if (place === "editor") openPluginTab(key, title, input);
+  else if (place === "right") showAppPanel(key);
+  else if (isSidebarPanelOpen(key)) focusSidebarPanel(key);
+  else toggleSidebarPanel(key);
+}
+
+/** What a plugin panel's shortcut does: a side panel closes if it is open, as Loxel's own do. */
+export function togglePluginPanel(key: PluginPanelKey): void {
+  const place = findPluginPanel(key)?.panel.place;
+  if (place === "right") toggleAppPanel(key, { onFocusLeft: focusActiveCenterPanel });
+  else if (place === "left" || place === "bottom") toggleSidebarPanel(key);
+  else openPluginPanel(key);
 }
 
 /** Open what a plugin's page asked for. Main has checked that it may. */

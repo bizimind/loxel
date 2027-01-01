@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { focusAreaProps } from "@/lib/focus-targets";
 import { usePanelBadgeStore } from "@/store/panel-badges";
-import { useWorktreeToolsBar } from "@/store/worktree-tools-bar";
+import { useActiveZonePanel, useZonePanels } from "@/store/tools-bar";
 
 import { ToolbarItem } from "./ToolbarItem";
 import { ToolbarActivePill, ToolbarDropSlot, ToolbarZone } from "./ToolbarZone";
@@ -41,10 +41,10 @@ function usePointerIntent() {
  * panel has a badge, since the toggles' own dots are hidden with them.
  */
 export function SidePanelsNotch() {
-  const leftEntries = useWorktreeToolsBar((s) => s.leftEntries);
-  const activeLeft = useWorktreeToolsBar((s) => s.activeLeftPanel);
+  const panels = useZonePanels("left");
+  const activeLeft = useActiveZonePanel("left");
   const hasBadge = usePanelBadgeStore((s) =>
-    leftEntries.some(({ panelId }) => panelId !== activeLeft && (s.counts[panelId] ?? 0) > 0),
+    panels.some((panelId) => panelId !== activeLeft && (s.counts[panelId] ?? 0) > 0),
   );
   const { open, ...pointer } = usePointerIntent();
 
@@ -53,7 +53,7 @@ export function SidePanelsNotch() {
       toolbar="left"
       className="side-notch"
       // The notch's open height fits its items (toolbars.css)
-      style={{ "--notch-items": leftEntries.length } as React.CSSProperties}
+      style={{ "--notch-items": panels.length } as React.CSSProperties}
       data-open={open || undefined}
       {...pointer}
       {...focusAreaProps("left-bar")}
@@ -63,8 +63,8 @@ export function SidePanelsNotch() {
       <span className="side-notch-grip" data-badge={hasBadge || undefined} aria-hidden />
       <div className="side-notch-tools toolbar-drop-area toolbar-active-scope">
         <ToolbarActivePill kind="zone" />
-        {leftEntries.map((e) => (
-          <ToolbarItem key={e.panelId} id={e.panelId} />
+        {panels.map((panelId) => (
+          <ToolbarItem key={panelId} id={panelId} />
         ))}
         <ToolbarDropSlot />
       </div>

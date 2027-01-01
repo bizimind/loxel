@@ -1,7 +1,7 @@
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 
-import { pluginIcon } from "@/components/plugins/plugin-icons";
 import type { PluginTabParams } from "@/lib/panel-creators";
+import { pluginIcon } from "@/store/plugin-icons";
 import { usePluginPanel } from "@/store/plugins";
 
 import { Tab, usePanelTitle } from "./tab";

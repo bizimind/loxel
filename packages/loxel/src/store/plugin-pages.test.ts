@@ -5,6 +5,8 @@ import { testPlugin } from "@/test/plugins";
 
 import {
   attachPluginPage,
+  setPluginPageShown,
+  unloadPluginPage,
   closePluginPages,
   detachPluginPage,
   usePluginPages,
@@ -58,5 +60,20 @@ describe("plugin pages", () => {
     attachPluginPage({ ...page, key: "other" }, slot());
     closePluginPages(({ key }) => key === page.key);
     expect(Object.keys(pages())).toEqual(["other"]);
+  });
+
+  test("loads when first shown, and again after it was unloaded while hidden", () => {
+    attachPluginPage(page, slot());
+    expect(pages()[page.key]?.loaded).toBe(false);
+    setPluginPageShown(page.key, true);
+    expect(pages()[page.key]).toMatchObject({ loaded: true, hiddenSince: null });
+
+    unloadPluginPage(page.key);
+    expect(pages()[page.key]?.loaded).toBe(true);
+    setPluginPageShown(page.key, false);
+    unloadPluginPage(page.key);
+    expect(pages()[page.key]?.loaded).toBe(false);
+    setPluginPageShown(page.key, true);
+    expect(pages()[page.key]).toMatchObject({ loaded: true, hiddenSince: null });
   });
 });

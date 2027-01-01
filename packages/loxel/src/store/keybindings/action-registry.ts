@@ -504,13 +504,14 @@ export const ACTIONS: readonly ActionDef[] = [
 
 const actionDefMap = new Map<ActionId, ActionDef>(ACTIONS.map((a) => [a.id, a]));
 
-/** An action per plugin panel, which opens it. They come and go with the plugins. */
+/** An action per plugin panel, which opens it (or closes an open side panel). They come and go with the plugins. */
 function pluginActions(): ActionDef[] {
   return pluginPanels(usePluginsStore.getState()).map(({ key, plugin, panel }) => ({
     id: key,
     label: plugin.name === panel.title ? `Open ${panel.title}` : `${plugin.name}: ${panel.title}`,
     category: "plugin",
-    isEnabled: hasActiveWorktree,
+    // The app-wide ones also work on Home.
+    isEnabled: () => panel.place === "right" || hasActiveWorktree(),
   }));
 }
 

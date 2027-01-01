@@ -34,7 +34,7 @@ import { PluginPlaceholder } from "@/components/plugins/PluginPlaceholder";
 import { Terminal } from "@/components/terminal/Terminal";
 import type { PatchDiffParams, PluginTabParams } from "@/lib/panel-creators";
 import { activeLayoutKey, layoutWorktree } from "@/store/active-worktree";
-import { CENTER_PANELS, SIDEBAR_PANELS, type PanelId } from "@/store/panel-config";
+import { CENTER_PANELS, SIDEBAR_PANELS, type OwnPanelId } from "@/store/panel-config";
 import { pluginTabPageKey } from "@/store/plugin-pages";
 import { usePluginPanel } from "@/store/plugins";
 
@@ -277,7 +277,7 @@ export interface ZonePanelDef {
 }
 
 /** Wraps a tool panel in its error boundary and the standard layout div. */
-function zonePanel(id: PanelId, Panel: React.FunctionComponent): React.FunctionComponent {
+function zonePanel(id: OwnPanelId, Panel: React.FunctionComponent): React.FunctionComponent {
   const Icon = getPanelIcon(id);
   return function ZonePanel() {
     return (
@@ -290,8 +290,8 @@ function zonePanel(id: PanelId, Panel: React.FunctionComponent): React.FunctionC
   };
 }
 
-/** The tool panels, by id. */
-export const zonePanels: Partial<Record<PanelId, ZonePanelDef>> = {
+/** Loxel's own tool panels, by id. */
+export const zonePanels: Record<OwnPanelId, ZonePanelDef> = {
   changes: { Component: zonePanel("changes", FileTreePanel) },
   projectFiles: { Component: zonePanel("projectFiles", ProjectFilesPanel) },
   git: { Component: zonePanel("git", GraphPanel) },

@@ -74,8 +74,8 @@ export function stillAsked(approved: Permissions, asked: Permissions): Permissio
 /** One line of the approval question. */
 export interface PermissionLine {
   text: string;
-  /** Shown exactly as it runs. */
-  command?: string;
+  /** Whether `text` is a command, to show exactly as it runs. */
+  isCommand: boolean;
   /** Not in the last approval. */
   isNew: boolean;
 }
@@ -92,9 +92,9 @@ export function describePermissions(
   approved: Permissions | null,
 ): PermissionLine[] {
   const before = approved ? grants(approved) : new Set<string>();
-  const line = (grant: string, text: string, command?: string): PermissionLine => ({
+  const line = (grant: string, text: string, isCommand = false): PermissionLine => ({
     text,
-    ...(command === undefined ? {} : { command }),
+    isCommand,
     isNew: !before.has(grant),
   });
   return [
@@ -104,11 +104,7 @@ export function describePermissions(
       line(`link ${host}`, `Open pages on ${host} in a browser tab when you click`),
     ),
     ...Object.entries(asked.commands).map((entry) =>
-      line(
-        `command ${JSON.stringify(entry)}`,
-        "Run this command in the worktree, signed in as you",
-        entry[1].join(" "),
-      ),
+      line(`command ${JSON.stringify(entry)}`, entry[1].join(" "), true),
     ),
   ];
 }

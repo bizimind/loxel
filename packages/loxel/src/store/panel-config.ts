@@ -15,13 +15,20 @@ import {
   SquareTerminalIcon,
 } from "lucide-react";
 
+import type { PanelPlace } from "@/plugins/manifest";
+import { type PluginPanelKey, isPluginPanelKey } from "@/plugins/plugin-state";
+
 import type { ActionId } from "./keybindings/action-registry";
+import { pluginIcon } from "./plugin-icons";
+import { findPluginPanel, pluginPanels, usePluginsStore } from "./plugins";
 
 /** A tool zone: the left one beside the editor area, or the bottom one under it. */
 export type SidebarZone = "left" | "bottom";
 
-/** The sidebar panels' IDs; SIDEBAR_PANELS below describes them. */
-export type PanelId = "changes" | "projectFiles" | "git" | "comments" | "logs";
+/** Loxel's own sidebar panels' IDs; SIDEBAR_PANELS below describes them. */
+export type OwnPanelId = "changes" | "projectFiles" | "git" | "comments" | "logs";
+/** A sidebar panel's ID: one of Loxel's own, or a plugin's. */
+export type PanelId = OwnPanelId | PluginPanelKey;
 
 export interface SidebarPanelDef {
   id: PanelId;
@@ -344,9 +351,11 @@ const panelDefMap = new Map<PanelId, SidebarPanelDef>(SIDEBAR_PANELS.map((def) =
  * worktree. Each opens as a popover or dialog, or, in its panel mode, as an app panel: a column at
  * the window's right edge beside the toolbar.
  */
-export type ToolbarAppItemId = "resourceMonitor" | "notifications" | "settings";
-/** Their default order. */
-export const TOOLBAR_APP_ITEMS: readonly ToolbarAppItemId[] = [
+export type OwnAppItemId = "resourceMonitor" | "notifications" | "settings";
+/** An app-wide button: one of Loxel's own, or a plugin's, which always opens as an app panel. */
+export type ToolbarAppItemId = OwnAppItemId | PluginPanelKey;
+/** The default order of Loxel's own. */
+export const TOOLBAR_APP_ITEMS: readonly OwnAppItemId[] = [
   "resourceMonitor",
   "notifications",
   "settings",
@@ -363,8 +372,21 @@ export type Toolbar = "left" | "right" | "bottom";
 /** A side toolbar: one whose items reorder. */
 export type SideToolbar = Exclude<Toolbar, "bottom">;
 
+/** The place of a plugin's panel, or null for one no plugin has now. */
+function pluginPlace(id: string): PanelPlace | null {
+  return isPluginPanelKey(id) ? (findPluginPanel(id)?.panel.place ?? null) : null;
+}
+
+/** The keys of every plugin's panels in `place`. */
+export function pluginPanelsIn(
+  place: PanelPlace,
+  plugins = usePluginsStore.getState(),
+): PluginPanelKey[] {
+  return pluginPanels(plugins).flatMap(({ key, panel }) => (panel.place === place ? [key] : []));
+}
+
 export function isToolbarAppItem(id: string): id is ToolbarAppItemId {
-  return (TOOLBAR_APP_ITEMS as readonly string[]).includes(id);
+  return (TOOLBAR_APP_ITEMS as readonly string[]).includes(id) || pluginPlace(id) === "right";
 }
 
 /** Whether `id` names a toolbar item: a tool panel or an app-wide button. */
@@ -403,24 +425,32 @@ export const ZONE_INITIAL_SIZES = { left: 250, bottom: 300 } as const;
 /** The smallest an open zone can be dragged: the left zone's width, the bottom zone's height. */
 export const ZONE_MIN_SIZES = { left: 220, bottom: 120 } as const;
 
-/** Whether `id` names a tool panel (one of SIDEBAR_PANELS). */
+/** Whether `id` names a tool panel there is now: one of SIDEBAR_PANELS, or a plugin's. */
 export function isSidebarPanel(id: string): id is PanelId {
-  return panelDefMap.has(id as PanelId);
+  const place = pluginPlace(id);
+  return panelDefMap.has(id as PanelId) || place === "left" || place === "bottom";
+}
+
+function pluginPanelDef(id: PanelId): SidebarPanelDef | undefined {
+  const panel = findPluginPanel(id)?.panel;
+  if (panel?.place !== "left" && panel?.place !== "bottom") return undefined;
+  const { title, icon, place } = panel;
+  return { id, label: title, icon: pluginIcon(icon), zone: place, defaultActive: false };
 }
 
 /** A sidebar panel's definition. */
 export function getSidebarPanelDef(panelId: PanelId): SidebarPanelDef {
-  const def = panelDefMap.get(panelId);
+  const def = panelDefMap.get(panelId) ?? pluginPanelDef(panelId);
   if (!def) throw new Error(`Unknown sidebar panel: ${panelId}`);
   return def;
 }
 
 /** Icon for a sidebar panel. */
 export function getPanelIcon(panelId: PanelId): LucideIcon | undefined {
-  return panelDefMap.get(panelId)?.icon;
+  return (panelDefMap.get(panelId) ?? pluginPanelDef(panelId))?.icon;
 }
 
 /** Label for a sidebar panel. */
 export function getPanelLabel(panelId: PanelId): string | undefined {
-  return panelDefMap.get(panelId)?.label;
+  return (panelDefMap.get(panelId) ?? pluginPanelDef(panelId))?.label;
 }

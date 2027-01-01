@@ -31,8 +31,11 @@ export const PLUGIN_ICONS = [
 ] as const;
 export type PluginIcon = (typeof PLUGIN_ICONS)[number];
 
-/** Where a panel lives: a tab of the editor area. */
-export const PANEL_PLACES = ["editor"] as const;
+/**
+ * Where a panel lives: a tab of the editor area (`editor`), beside it for a worktree (`left`), under
+ * it for a project (`bottom`), or at the window's edge for the whole app (`right`).
+ */
+export const PANEL_PLACES = ["editor", "left", "bottom", "right"] as const;
 export type PanelPlace = (typeof PANEL_PLACES)[number];
 
 const PanelSchema = z.strictObject({
