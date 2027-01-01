@@ -9,8 +9,7 @@ export function TabKindBadge({ kind }: { kind: "terminal" | "browser" }) {
     <svg
       viewBox="0 0 24 24"
       className={cn(
-        // `overflow-hidden` and the radius cut the globe's lines off at its edge.
-        "absolute -right-1 -bottom-0.75 size-2.25 overflow-hidden",
+        "absolute -right-1 -bottom-0.75 size-2.25",
         kind === "terminal" ? "bg-foreground rounded-xs" : "bg-link rounded-full",
       )}
       data-kind={kind}
@@ -26,8 +25,14 @@ export function TabKindBadge({ kind }: { kind: "terminal" | "browser" }) {
           strokeLinejoin="round"
         />
       ) : (
-        // The badge itself is the globe, which leaves the lines the most room.
-        <path d="M12 0a5 12 0 0 0 0 24a5 12 0 0 0 0-24M0 12h24" stroke="white" strokeWidth="2.3" />
+        <>
+          <circle cx="12" cy="12" r="9.4" fill="white" />
+          <path
+            d="M12 2.6a4 9.4 0 0 0 0 18.8a4 9.4 0 0 0 0-18.8M2.6 12h18.8"
+            className="stroke-link"
+            strokeWidth="2.1"
+          />
+        </>
       )}
     </svg>
   );
