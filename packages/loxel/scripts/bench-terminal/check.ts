@@ -20,7 +20,7 @@ import { $ } from "bun";
 import { LOXEL_ROOT } from "../demo/demo-app";
 import { BUDGETS } from "./budgets";
 import { type ScenarioResult, powerSource, ScenarioResultSchema, SCENARIOS } from "./run-scenario";
-import { median } from "./statistics";
+import { median, standardErrorsOver } from "./statistics";
 
 const { values } = parseArgs({
   options: {
@@ -117,9 +117,15 @@ const baseline: Record<string, number> = existsSync(BASELINE_FILE)
   ? JSON.parse(readFileSync(BASELINE_FILE, "utf8"))
   : {};
 const table = BUDGETS.map((budget) => {
-  const measured = valuesOf(budget.id);
-  const complete = measured.length === runs;
-  const value = median(measured);
+  const counts = results.flatMap((result) => {
+    const counted = result.counts?.[budget.id];
+    return counted ? [counted] : [];
+  });
+  const measured = budget.isPooled ? [] : valuesOf(budget.id);
+  const all = budget.isPooled ? counts.length : measured.length;
+  const complete = all === runs;
+  const sum = (side: 0 | 1) => counts.reduce((total, counted) => total + counted[side], 0);
+  const value = budget.isPooled ? standardErrorsOver(sum(0), sum(1)) : median(measured);
   // One run that misses is a miss that users meet too.
   const missed = measured.filter((result) => !budget.passes(result)).length;
   const verdict = !complete || !budget.passes(value) ? "FAIL" : missed > 0 ? "unstable" : "pass";
@@ -132,8 +138,10 @@ const table = BUDGETS.map((budget) => {
       budget.metric,
       `${budget.target} ${budget.unit}`.trim(),
       budget.id in baseline ? format(baseline[budget.id]!) : "not applicable",
-      complete ? format(value) : `not measured (${measured.length} of ${runs} runs)`,
-      measured.map(format).join(" "),
+      complete ? format(value) : `not measured (${all} of ${runs} runs)`,
+      budget.isPooled
+        ? counts.map(([counted, expected]) => `${counted}:${expected}`).join(" ")
+        : measured.map(format).join(" "),
       verdict,
     ],
   };

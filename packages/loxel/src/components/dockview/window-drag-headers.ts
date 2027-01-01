@@ -33,7 +33,9 @@ export function useWindowDragHeaders(
     const container = containerRef.current;
     if (!api || !container) return;
     const update = () => {
-      for (const group of api.groups) markHeader(group, insetPx);
+      // All measured before any is marked, or the page would be laid out again for each.
+      const places = api.groups.map((group) => group.element.getBoundingClientRect());
+      for (const [index, group] of api.groups.entries()) markHeader(group, places[index]!, insetPx);
     };
     update();
     const layoutChange = api.onDidLayoutChange(update);
@@ -47,8 +49,7 @@ export function useWindowDragHeaders(
   }, [api, containerRef, insetPx]);
 }
 
-function markHeader(group: DockviewGroupPanel, insetPx: number): void {
-  const rect = group.element.getBoundingClientRect();
+function markHeader(group: DockviewGroupPanel, rect: DOMRect, insetPx: number): void {
   // A maximized layout's hidden groups have no height.
   const atTop = rect.height > 0 && rect.top < 1;
   group.element.toggleAttribute(WINDOW_TOP_ATTR, atTop);

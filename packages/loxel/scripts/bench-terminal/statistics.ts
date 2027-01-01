@@ -9,6 +9,15 @@ export function percentile(samples: readonly number[], p: number): number {
 
 export const median = (samples: readonly number[]): number => percentile(samples, 50);
 
+/**
+ * How far `counted` events are above the `expected` ones, both of them counts that vary by chance, in
+ * standard errors of the difference.
+ */
+export const standardErrorsOver = (counted: number, expected: number): number =>
+  counted === expected ? 0 : (counted - expected) / Math.sqrt(counted + expected);
+/** What chance alone exceeds once in twenty times. */
+export const CHANCE = 1.645;
+
 /** The rate of `times` in each full second of `ms` from `start`. */
 export function ratesPerSecond(times: readonly number[], start: number, ms: number): number[] {
   const rates = new Array<number>(Math.floor(ms / 1000)).fill(0);

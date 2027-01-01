@@ -31,7 +31,7 @@ import {
   switchLatencies,
   transitions,
 } from "./scenarios";
-import { median, percentile, ratesPerSecond } from "./statistics";
+import { CHANCE, median, percentile, ratesPerSecond, standardErrorsOver } from "./statistics";
 
 declare const benchProbe: PageProbe;
 
@@ -40,6 +40,8 @@ export const ScenarioResultSchema = z.object({
   path: z.enum(["xterm", "screens"]),
   /** Values by budget row. */
   rows: z.record(z.string(), z.number()),
+  /** What a pooled row counted, and how many to expect without terminals. */
+  counts: z.record(z.string(), z.tuple([z.number(), z.number()])).optional(),
   /** Whatever else helps to read them. */
   detail: z.record(z.string(), z.unknown()),
   load: z.number(),
@@ -47,7 +49,7 @@ export const ScenarioResultSchema = z.object({
 });
 export type ScenarioResult = z.infer<typeof ScenarioResultSchema>;
 
-type Values = Pick<ScenarioResult, "rows" | "detail">;
+type Values = Pick<ScenarioResult, "rows" | "detail" | "counts">;
 type Scenario = (
   start: (options?: Partial<RigOptions>) => Promise<Rig>,
   path: TerminalPath,
@@ -238,6 +240,7 @@ const fallback: Scenario = async (start, path): Promise<Values> => {
       "B17-B10-gpu": rows["B10-gpu"]!,
       "B17-B10-fallbacks": rows["B10-fallbacks"]!,
     },
+    counts: { "B17-B5-page": changes.counts!["B5-page"]! },
     detail: { ...detail, rows, changes: changes.detail, idle: idle.detail },
   };
 };
@@ -245,7 +248,9 @@ const fallback: Scenario = async (start, path): Promise<Values> => {
 /**
  * The tasks that terminals made too long in each kind of layout change, counted two ways, of which
  * the worse stands: by the time their code took, which leaves out what the browser does for them, and
- * by how many more there are than in the same changes of panels with nothing in them.
+ * by how many more there are than in the same changes of panels with nothing in them. Empty panels
+ * have such tasks too, a third more or fewer from one run to the next, so only a difference beyond
+ * chance counts in one run. All runs together (`counts`) then show a smaller one.
  */
 async function transitionValues(start: () => Promise<Rig>): Promise<Values> {
   const run = async (options: Parameters<typeof transitions>[1]) => {
@@ -270,8 +275,11 @@ async function transitionValues(start: () => Promise<Rig>): Promise<Values> {
     (n, report) => n + overBudget(report).length,
     0,
   );
+  const isBeyondChance = standardErrorsOver(count(filled), count(empty)) > CHANCE;
+  const excess = isBeyondChance ? count(filled) - count(empty) : 0;
   return {
-    rows: { B5: Math.max(attributed, count(filled) - count(empty)) },
+    rows: { B5: Math.max(attributed, excess) },
+    counts: { "B5-page": [count(filled), count(empty)] },
     detail: {
       attributed,
       long: count(filled),
@@ -466,13 +474,18 @@ if (import.meta.main) {
     void Promise.race([rigs.at(-1)?.stop(), Bun.sleep(20_000)]).finally(() => process.exit(1));
   }, MAX_MINUTES * 60_000);
   const load = median(loadavg().slice(0, 1));
-  const { rows, detail } = await SCENARIOS[name as ScenarioName](start, path, Number(instance));
+  const { rows, counts, detail } = await SCENARIOS[name as ScenarioName](
+    start,
+    path,
+    Number(instance),
+  );
   clearTimeout(late);
   awake?.kill();
   const result: ScenarioResult = {
     scenario: name,
     path,
     rows,
+    counts,
     detail,
     load,
     power: await powerSource(),

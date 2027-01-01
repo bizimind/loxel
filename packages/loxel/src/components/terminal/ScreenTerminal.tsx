@@ -68,6 +68,8 @@ const panelFrame = { width: PADDING * 2 + 10, height: PADDING * 2 + 5 };
 const ANSWER_GRACE_MS = 2000;
 /** How long a panel keeps its size before that counts: layout changes are animated. */
 const SETTLED_MS = 200;
+/** How long a panel that became smaller keeps its canvas: the browser lays out the page for another. */
+const TOO_LARGE_MS = 3000;
 /** The size of a terminal whose panel has none yet, as xterm.js's. */
 const UNKNOWN_SIZE = { cols: 80, rows: 24 };
 /** How often a panel being resized gives the program its new size. */
@@ -169,6 +171,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
     /** The last size the program was given. */
     let sentSize: typeof link.size = null;
     let answerTimer: ReturnType<typeof setTimeout> | null = null;
+    let shrinkTimer: ReturnType<typeof setTimeout> | null = null;
 
     const sendResize = () => {
       if (!link.size || link.size === sentSize) return;
@@ -218,7 +221,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
      * Have a canvas as large as the terminal needs, which the panel's size says before an animation
      * gets there. One on display never changes its size, and another takes its place.
      */
-    const keepCanvasFit = () => {
+    const keepCanvasFit = (isSettled = false) => {
       const { canvas, canvasSize, view } = link;
       if (!canvas || !view || !link.isShown) return;
       const { devicePixelRatio } = latestRef.current.look;
@@ -230,6 +233,12 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       const misfit = canvasMisfit(canvasSize, room, devicePixelRatio);
       if (!misfit && link.devicePixelRatio === devicePixelRatio) return;
       // One that is too large is no hurry, and is not to be replaced by another such.
+      if (shrinkTimer !== null) clearTimeout(shrinkTimer);
+      shrinkTimer = null;
+      if (misfit === "large" && !isSettled && link.devicePixelRatio === devicePixelRatio) {
+        shrinkTimer = setTimeout(() => keepCanvasFit(true), TOO_LARGE_MS);
+        return;
+      }
       const size = canvasSizeFor(room, devicePixelRatio);
       const other = view.changeCanvas(size, misfit === "large");
       if (other) link.place(other, devicePixelRatio);
@@ -430,6 +439,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       isDisposed = true;
       cancelAnimationFrame(resizeFrame);
       if (answerTimer !== null) clearTimeout(answerTimer);
+      if (shrinkTimer !== null) clearTimeout(shrinkTimer);
       if (link.isAttached && !link.hasExited) ws.send({ type: "terminal_detach", id: terminalId });
       visibility.dispose();
       dimensions.dispose();

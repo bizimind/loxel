@@ -111,6 +111,10 @@ describe("CanvasPool", () => {
     const { pool, dropped } = createPool();
     const canvases = Array.from({ length: 8 }, () => pool.take(LARGE));
     for (const canvas of canvases) pool.give(canvas);
-    expect(dropped).toEqual(canvases.slice(0, 2).map(({ id }) => id));
+    // Not in the middle of a change of the layout.
+    expect(dropped).toEqual([]);
+    rest();
+    // Two of them, and two more for those of the window's size made meanwhile.
+    expect(dropped).toEqual(canvases.slice(0, 4).map(({ id }) => id));
   });
 });

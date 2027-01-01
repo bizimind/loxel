@@ -85,12 +85,17 @@ export class CanvasPool {
     canvas.element.remove();
     canvas.element.style.clipPath = "";
     this.free.push({ canvas, since: performance.now() });
-    this.dropOld();
     this.fillSoon();
+  }
+
+  private surplus(): number {
+    return Math.max(0, this.free.filter(({ canvas }) => canvas.size).length - MAX_READY);
   }
 
   /** Let go of the oldest that are ready, those at sizes in use last. */
   private dropOld(): void {
+    const surplus = this.surplus();
+    if (surplus === 0) return;
     const ready = this.free.filter(({ canvas }) => canvas.size);
     const needed = new Set(
       this.needs().flatMap(({ count, isMet }) =>
@@ -101,7 +106,7 @@ export class CanvasPool {
       ...ready.filter((one) => !needed.has(one)),
       ...ready.filter((one) => needed.has(one)),
     ];
-    for (const { canvas } of byNeed.slice(0, Math.max(0, ready.length - MAX_READY))) {
+    for (const { canvas } of byNeed.slice(0, surplus)) {
       this.free = this.free.filter((one) => one.canvas !== canvas);
       canvas.element.remove();
       this.options.drop(canvas.id);
@@ -122,9 +127,12 @@ export class CanvasPool {
     ];
   }
 
-  /** Make what is missing one at a time, whenever the window has nothing to do. */
+  /**
+   * Make what is missing one at a time, and let go of what is too many, whenever the window has
+   * nothing to do: either takes milliseconds.
+   */
   fillSoon(): void {
-    if (this.fillRequest || !this.missing()) return;
+    if (this.fillRequest || (!this.missing() && this.surplus() === 0)) return;
     this.fillRequest = requestIdleCallback(() => {
       this.fillRequest = 0;
       const missing = this.missing();
@@ -133,8 +141,8 @@ export class CanvasPool {
         canvas.size = missing.size;
         if (missing.size) this.unprepared.push(canvas);
         this.free.push({ canvas, since: missing.size ? Infinity : -Infinity });
-        this.dropOld();
       }
+      this.dropOld();
       if (!this.missing()?.size) this.prepare();
       this.fillSoon();
     });
