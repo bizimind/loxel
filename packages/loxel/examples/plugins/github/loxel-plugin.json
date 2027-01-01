@@ -1,0 +1,61 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "version": "0.1.0",
+  "minLoxelVersion": "0.1.451",
+  "panels": [
+    {
+      "id": "list",
+      "title": "GitHub",
+      "icon": "git-pull-request",
+      "place": "left",
+      "page": "list.html"
+    },
+    {
+      "id": "details",
+      "title": "GitHub Details",
+      "icon": "git-pull-request",
+      "place": "editor",
+      "page": "details.html"
+    }
+  ],
+  "permissions": {
+    "links": ["github.com"],
+    "commands": {
+      "pull-requests": [
+        "gh",
+        "pr",
+        "list",
+        "--json",
+        "number,title,author,headRefName,isDraft,reviewDecision,statusCheckRollup,updatedAt",
+        "--limit",
+        "30"
+      ],
+      "issues": [
+        "gh",
+        "issue",
+        "list",
+        "--json",
+        "number,title,author,labels,updatedAt",
+        "--limit",
+        "50"
+      ],
+      "pull-request": [
+        "gh",
+        "pr",
+        "view",
+        "{number}",
+        "--json",
+        "number,title,url,state,isDraft,author,body,headRefName,baseRefName,additions,deletions,files,reviewDecision,statusCheckRollup,comments,createdAt"
+      ],
+      "issue": [
+        "gh",
+        "issue",
+        "view",
+        "{number}",
+        "--json",
+        "number,title,url,state,author,body,labels,comments,createdAt"
+      ]
+    }
+  }
+}
