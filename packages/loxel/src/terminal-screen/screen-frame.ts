@@ -7,7 +7,11 @@
  * places, so the server passes messages on without reading more. Bytes 0x01 and 0x02 are the
  * terminal's raw output and input (api/terminal-stream.ts).
  */
-import { MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS } from "@/api/terminal-limits";
+import {
+  MAX_HISTORY_PAGE_LINES,
+  MAX_TERMINAL_COLS,
+  MAX_TERMINAL_ROWS,
+} from "@/api/terminal-limits";
 
 import { ByteReader, ByteWriter } from "./byte-stream";
 import { RowDecoder, RowEncoder } from "./row-codec";
@@ -315,6 +319,9 @@ export function decodeHistoryPage(message: Uint8Array): HistoryPage {
     input.varint(),
     input.varint(),
   ];
+  if (cols > MAX_TERMINAL_COLS || count > MAX_HISTORY_PAGE_LINES) {
+    throw new Error(`A page of ${count} lines of ${cols} columns came`);
+  }
   const decoder = new RowDecoder(input);
   const rows = Array.from({ length: count }, () => {
     const isWrapped = input.byte() === 1;

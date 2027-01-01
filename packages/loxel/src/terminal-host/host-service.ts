@@ -343,7 +343,10 @@ export class TerminalHostService {
     const own = { protocol: TERMINAL_HOST_PROTOCOL, capabilities: TERMINAL_HOST_CAPABILITIES };
     // A server that would take an ended session for a running one, as before the capability. The
     // queued notifications are `osc` events, which every server reads, so it still gets them.
-    if (!sharedCapabilities(initialize, own).has("endedSessions")) this.host.forgetEndedSessions();
+    const shared = sharedCapabilities(initialize, own);
+    if (!shared.has("endedSessions")) this.host.forgetEndedSessions();
+    // The host answers programs while no server is there. An older server's clients do so themselves.
+    if (!shared.has("screens")) this.host.stopReplies();
     const previous = this.current;
     this.current = connection;
     if (previous) {

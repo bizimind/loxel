@@ -9,7 +9,7 @@
 import { z } from "zod";
 
 import type { TerminalState } from "@/api/terminal-stream";
-import type { TerminalColors } from "@/terminal-screen/palette";
+import { type TerminalColors, TerminalColorsSchema } from "@/terminal-screen/palette";
 import type { SearchQuery, SearchResult, TextRange } from "@/terminal-screen/screen-text";
 
 /** A JSON value: what can be stored in a session's {@link TerminalSessionMeta}. */
@@ -66,6 +66,8 @@ export const TerminalSpawnSpecSchema = z.object({
   rows: SizeSchema,
   scrollbackLines: SizeSchema,
   meta: TerminalSessionMetaSchema,
+  /** As `setReplies` (capability `screens`), for what the program asks before that can arrive. */
+  replyColors: TerminalColorsSchema.optional(),
 });
 
 export type TerminalSpawnRequest = z.infer<typeof TerminalSpawnSpecSchema> & {

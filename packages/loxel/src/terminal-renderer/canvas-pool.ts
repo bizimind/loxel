@@ -57,8 +57,7 @@ export class CanvasPool {
 
   private create(): PooledCanvas {
     const element = document.createElement("canvas");
-    element.className =
-      "pointer-events-none absolute top-0 left-0 origin-top-left object-none object-left-top";
+    element.className = "pointer-events-none absolute top-0 left-0 max-w-none origin-top-left";
     element.width = 1;
     element.height = 1;
     const id = ++this.lastId;

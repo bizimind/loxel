@@ -7,13 +7,15 @@ import { ScreenSource } from "@/terminal-host/screen-source";
 import {
   addressTo,
   decodeFrame,
+  decodeHistoryPage,
   encodeFrame,
+  encodeHistoryPage,
   isSameScreen,
   ScreenMismatchError,
   subscriptionOf,
 } from "./screen-frame";
 import type { ScreenState } from "./screen-model";
-import { cellText } from "./screen-row";
+import { blankRow, cellText } from "./screen-row";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -138,5 +140,13 @@ describe("screen frames", () => {
     addressTo(frame, 4_000_000_000);
     expect(subscriptionOf(frame)).toBe(4_000_000_000);
     decodeFrame(frame, null);
+  });
+
+  test("a page of more than a terminal can have is refused before memory is taken for it", () => {
+    const page = { request: 1, generation: 1, historyStart: 0, first: 0, rows: [] };
+    expect(decodeHistoryPage(encodeHistoryPage(page, 80))).toEqual(page);
+    expect(() => decodeHistoryPage(encodeHistoryPage(page, 2 ** 30))).toThrow("columns");
+    const rows = Array.from({ length: 2001 }, () => blankRow(2));
+    expect(() => decodeHistoryPage(encodeHistoryPage({ ...page, rows }, 2))).toThrow("2001 lines");
   });
 });

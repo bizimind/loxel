@@ -218,8 +218,11 @@ interface ManagedSession {
   ended: TerminalSessionEnd | null;
   /** When the shell started, while the terminal is frozen. The number alone could be reused. */
   frozen: { started: number } | null;
-  /** The colors the host answers the program's queries with; see `TerminalScreens.setReplies`. */
-  replyColors: TerminalColors | null;
+  /**
+   * The colors the host answers the program's queries with; see `TerminalScreens.setReplies`.
+   * Undefined while that is not known: the host was told by an earlier server.
+   */
+  replyColors: TerminalColors | null | undefined;
   /** When it was last frozen or resumed here, on `performance.now()`'s clock. */
   frozenChangedAt: number | null;
 }
@@ -244,6 +247,11 @@ export class TerminalManager {
   private starting = new Map<string, PendingStart>();
   /** Source of attachment numbers, unique across every session of this manager. */
   private lastAttachment = 0;
+  /**
+   * The colors of the client that attached last, if it only gets screens: a session with no client
+   * yet is answered as its panel will show it.
+   */
+  private latestColors: TerminalColors | null = null;
   private readonly flow: FlowControl;
 
   constructor(
@@ -287,7 +295,7 @@ export class TerminalManager {
         syncing: null,
         ended: info.ended ?? null,
         frozen: null,
-        replyColors: null,
+        replyColors: undefined,
         frozenChangedAt: null,
       });
     }
@@ -334,6 +342,7 @@ export class TerminalManager {
     const scrollbackLines = options.scrollbackLines ?? DEFAULT_SCROLLBACK_LINES;
     const running = this.sessions.get(id);
     const joining = { since, colors: options.colors ?? null };
+    this.latestColors = joining.colors;
     if (running) {
       if (running.clients.attach(sink, size, joining)) this.resizeHost(id, running);
       this.host.setScrollback(id, scrollbackLines);
@@ -405,6 +414,7 @@ export class TerminalManager {
   setColors(id: string, sink: TerminalSink, colors: TerminalColors): void {
     const session = this.sessions.get(id);
     (session ?? this.starting.get(id))?.clients.setColors(sink, colors);
+    if (this.latestColors) this.latestColors = colors;
     if (session) this.syncReplies(id, session);
   }
 
@@ -520,6 +530,8 @@ export class TerminalManager {
     // Typed ahead: the PTY queues the bytes until the shell reads its first line, so the command
     // shows up at the prompt and in shell history exactly as if the user had entered it.
     const typed = command === undefined ? [] : [textEncoder.encode(`${command}\n`)];
+    const { clients } = pending;
+    const replyColors = clients.attached ? clients.replyColors : this.latestColors;
     const spawned = this.host.spawn({
       id,
       epoch,
@@ -530,6 +542,7 @@ export class TerminalManager {
       rows,
       scrollbackLines: options.scrollbackLines ?? DEFAULT_SCROLLBACK_LINES,
       meta,
+      ...(replyColors ? { replyColors } : {}),
       input: new Uint8Array(Bun.concatArrayBuffers([...typed, ...pending.input])),
     });
     const session: ManagedSession = {
@@ -539,12 +552,12 @@ export class TerminalManager {
         session.pid = pid;
       }),
       pid: null,
-      clients: pending.clients,
+      clients,
       attachment: 0,
       syncing: null,
       ended: null,
       frozen: null,
-      replyColors: null,
+      replyColors,
       frozenChangedAt: null,
     };
     this.sessions.set(id, session);

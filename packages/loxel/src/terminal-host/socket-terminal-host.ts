@@ -341,6 +341,7 @@ export class SocketTerminalHost implements TerminalHost {
 
   destroy(id: string): void {
     this.sessions.delete(id);
+    this.screens.forget(id);
     this.sendJson({ type: "destroy", id });
   }
 

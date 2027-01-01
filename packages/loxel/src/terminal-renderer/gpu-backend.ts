@@ -24,29 +24,10 @@ export interface Picture {
 }
 
 /**
- * Canvases come in steps of this many device pixels, and the picture takes their top left part: the
- * browser lays out the whole page when a canvas gets another size, which a panel being resized would
- * have it do all the time.
+ * A panel's canvas, as a backend draws to it: from its top left corner, as much of the picture as
+ * fits, and the background around it.
  */
-const SIZE_STEP = 256;
-
-/** The size for a side of a canvas that is `current` long, to hold a picture `needed` long. */
-const roomFor = (current: number, needed: number): number =>
-  current >= needed && current <= needed + SIZE_STEP * 2
-    ? current
-    : Math.ceil(needed / SIZE_STEP) * SIZE_STEP;
-
-/** Have `canvas` hold a picture of this size. */
-export function makeRoom(canvas: OffscreenCanvas, width: number, height: number): void {
-  const [wide, tall] = [roomFor(canvas.width, width), roomFor(canvas.height, height)];
-  if (canvas.width !== wide) canvas.width = wide;
-  if (canvas.height !== tall) canvas.height = tall;
-}
-
-/** A panel's canvas, as a backend draws to it. */
 export interface GpuSurface {
-  /** The size of the picture in device pixels: a whole number of cells. */
-  resize(width: number, height: number): void;
   dispose(): void;
 }
 

@@ -15,16 +15,22 @@ const AGENTS = ["claude-90x21", "codex-90x21", "codex-120x40", "claude-120x40"];
 /** A recording as a terminal that never idles: sped up, with its pauses cut to two frames. */
 const BUSY = { speed: 4, loop: true, maxGapMs: 33 };
 
+/** Requests to the host at once: a socket queues 128 connections at most on macOS. */
+const AT_ONCE = 50;
+
 export async function playAgents(rig: Rig, ids: readonly string[]): Promise<void> {
-  await Promise.all(
-    ids.map((id, index) =>
-      rig.host.play([id], {
-        ...BUSY,
-        recording: AGENTS[index % AGENTS.length]!,
-        startAt: (index * 0.37) % 1,
+  for (let from = 0; from < ids.length; from += AT_ONCE) {
+    await Promise.all(
+      ids.slice(from, from + AT_ONCE).map((id, offset) => {
+        const index = from + offset;
+        return rig.host.play([id], {
+          ...BUSY,
+          recording: AGENTS[index % AGENTS.length]!,
+          startAt: (index * 0.37) % 1,
+        });
       }),
-    ),
-  );
+    );
+  }
 }
 
 let marks = 0;
@@ -271,7 +277,12 @@ export async function transitions(
  * Put `rttMs` between the window and its server. The connections are made again over it, as those to
  * a far server are.
  */
-async function setDistance(rig: Rig, id: string, rttMs: number, jitter: number): Promise<void> {
+export async function setDistance(
+  rig: Rig,
+  id: string,
+  rttMs: number,
+  jitter: number,
+): Promise<void> {
   const { link, host } = rig;
   if (!link) throw new Error("The rig has no latency proxy");
   link.conditions = { rttMs, jitter };

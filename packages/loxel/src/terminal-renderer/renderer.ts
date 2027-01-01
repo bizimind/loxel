@@ -15,6 +15,7 @@ import type { SearchMatch, TextRange } from "@/terminal-screen/screen-text";
 import { GlyphAtlas } from "./glyph-atlas";
 import type { GpuBackend } from "./gpu-backend";
 import type {
+  CanvasSize,
   FontFaceSource,
   FromRenderer,
   PointerPlace,
@@ -46,6 +47,8 @@ const REPORT_MS = 100;
  */
 const TEXT_QUIET_MS = 300;
 const TEXT_MAX_WAIT_MS = 2000;
+/** How long a terminal prints nothing before the history it scrolled past is asked for. */
+const FILL_QUIET_MS = 300;
 const SCROLL_DRAG_MS = 50;
 /** How long the scrollbar stays after the last scroll. */
 const SCROLLBAR_MS = 800;
@@ -67,6 +70,13 @@ interface MountedView {
   /** Set while it is to be let go once it has been hidden for long enough. */
   releaseTimer: ReturnType<typeof setTimeout> | null;
   scrollbarTimer: ReturnType<typeof setTimeout> | null;
+  /** Set while the lines above its screen may be missing. */
+  fillTimer: ReturnType<typeof setTimeout> | null;
+  lastFrameAt: number;
+  /** When it was last drawn at another size: once for each of the display's frames is enough. */
+  resizedAt: number;
+  /** The canvas it was given and was not drawn on yet. */
+  newCanvas: number | null;
   /** The pointer's place while it drags a selection past an edge. */
   dragTimer: ReturnType<typeof setInterval> | null;
   reported: string;
@@ -89,6 +99,8 @@ export interface RendererStats {
 }
 
 const MAX_FRAME_SAMPLES = 2000;
+/** Less than a frame of any display. */
+const MIN_RESIZE_GAP_MS = 4;
 
 export class TerminalRenderer {
   private readonly views = new Map<number, MountedView>();
@@ -187,10 +199,16 @@ export class TerminalRenderer {
         this.unmount(mounted);
         return;
       case "show":
-        this.show(mounted, message.canvas);
+        this.show(mounted, message.canvas, message.size);
+        return;
+      case "settled":
+        view.dropReplaced();
         return;
       case "hide":
         this.hide(mounted);
+        return;
+      case "size":
+        this.resize(mounted, message.size);
         return;
       case "focus":
         this.focus(mounted, message.isFocused);
@@ -277,6 +295,10 @@ export class TerminalRenderer {
       isAwaited: true,
       releaseTimer: null,
       scrollbarTimer: null,
+      fillTimer: null,
+      lastFrameAt: 0,
+      resizedAt: 0,
+      newCanvas: null,
       dragTimer: null,
       reported: "",
       reportedText: [],
@@ -291,7 +313,7 @@ export class TerminalRenderer {
   private unmount(mounted: MountedView): void {
     const { view, connection, socketUrl } = mounted;
     connection.send({ type: "unsubscribe", channel: view.id });
-    for (const timer of [mounted.releaseTimer, mounted.scrollbarTimer]) {
+    for (const timer of [mounted.releaseTimer, mounted.scrollbarTimer, mounted.fillTimer]) {
       if (timer !== null) clearTimeout(timer);
     }
     this.stopDragging(mounted);
@@ -323,16 +345,20 @@ export class TerminalRenderer {
     }
   }
 
-  private show(mounted: MountedView, id: number): void {
+  private show(mounted: MountedView, id: number, size: CanvasSize): void {
     const { view } = mounted;
     const canvas = this.canvases.get(id);
     if (canvas && canvas !== view.canvas) {
-      view.setCanvas(canvas);
+      view.setCanvas(canvas, size);
+      mounted.newCanvas = id;
       // The panel forgot it with its last canvas.
       mounted.reported = "";
       if (view.selection.range) this.reportSelection(mounted);
     }
-    if (view.isShown) return;
+    if (view.isShown) {
+      view.redraw();
+      return;
+    }
     view.isShown = true;
     mounted.isAwaited = true;
     if (mounted.releaseTimer !== null) clearTimeout(mounted.releaseTimer);
@@ -342,6 +368,19 @@ export class TerminalRenderer {
     this.startBackend();
     view.redraw();
     // What it has may be current, and the next frame of the display is some way off.
+    this.draw([view]);
+  }
+
+  private resize(mounted: MountedView, size: { cols: number; rows: number } | null): void {
+    const { view } = mounted;
+    const wasSelected = view.selection.range !== null;
+    view.setSize(size);
+    if (!view.isDirty || !view.isShown) return;
+    if (wasSelected && !view.selection.range) this.reportSelection(mounted);
+    this.reportState(mounted);
+    const now = performance.now();
+    if (now - mounted.resizedAt < MIN_RESIZE_GAP_MS) return;
+    mounted.resizedAt = now;
     this.draw([view]);
   }
 
@@ -439,11 +478,17 @@ export class TerminalRenderer {
     if (!mounted) return;
     const { view } = mounted;
     if (message[0] === SCREEN_MSG.history) {
-      view.receiveHistory(decodeHistoryPage(message));
+      try {
+        view.receiveHistory(decodeHistoryPage(message));
+      } catch (error) {
+        // Asked for again when the user scrolls: at once could go on without end.
+        view.forgetRequests();
+        this.post({ type: "log", level: "warn", message: `Unusable history: ${String(error)}` });
+      }
       return;
     }
     if (message[0] !== SCREEN_MSG.frame) return;
-    const before = view.screen;
+    const before = view.receiver.screen;
     const frame = view.receiver.receive(message, (error) => {
       this.post({ type: "log", level: "warn", message: error.message });
       connection.send({ type: "restart", channel: view.id });
@@ -458,10 +503,23 @@ export class TerminalRenderer {
       this.reportState(mounted);
     }
     if (view.isFocused) this.reportSoon();
+    mounted.lastFrameAt = performance.now();
+    this.fillSoon(mounted);
     // The one being used is drawn at once, and so is one that was just shown; the others wait for
     // the display's next frame, which draws them together.
     if (view.isShown && (view.isFocused || mounted.isAwaited)) this.draw([view]);
     mounted.isAwaited = false;
+  }
+
+  /** Once the terminal is quiet, have what it printed faster than its screens came. */
+  private fillSoon(mounted: MountedView): void {
+    const { view } = mounted;
+    mounted.fillTimer ??= setTimeout(() => {
+      mounted.fillTimer = null;
+      if (!view.isShown) return;
+      if (performance.now() - mounted.lastFrameAt < FILL_QUIET_MS / 2) this.fillSoon(mounted);
+      else view.fillHistory();
+    }, FILL_QUIET_MS);
   }
 
   private receiveAnswer(message: ScreenServerMessage): void {
@@ -606,9 +664,9 @@ export class TerminalRenderer {
     for (const view of views) {
       this.dirty.delete(view);
       if (!view.isShown) continue;
-      const frame = view.paint(atlas, backend);
-      if (!frame) continue;
-      frames.push(frame);
+      const drawing = view.paint(atlas, backend);
+      if (!drawing) continue;
+      frames.push(...drawing);
       drawn.push(view);
     }
     if (atlas.isFull && this.look) {
@@ -620,6 +678,11 @@ export class TerminalRenderer {
     backend.draw(frames, atlas);
     if (this.frameMs.length >= MAX_FRAME_SAMPLES) this.frameMs.shift();
     this.frameMs.push(performance.now() - startedAt);
+    for (const mounted of this.views.values()) {
+      if (mounted.newCanvas === null || !drawn.includes(mounted.view)) continue;
+      this.post({ type: "drawn", view: mounted.view.id, canvas: mounted.newCanvas });
+      mounted.newCanvas = null;
+    }
     this.onDrawn?.(drawn);
   }
 

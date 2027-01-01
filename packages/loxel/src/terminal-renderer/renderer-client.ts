@@ -5,7 +5,7 @@
 import { frontendLog } from "@/lib/frontend-logger";
 
 import { CanvasPool, type PooledCanvas } from "./canvas-pool";
-import type { FontFaceSource, FromRenderer, ToRenderer } from "./renderer-messages";
+import type { CanvasSize, FontFaceSource, FromRenderer, ToRenderer } from "./renderer-messages";
 import type { TerminalLook } from "./terminal-look";
 
 const log = frontendLog.child("terminal");
@@ -16,8 +16,13 @@ const MAX_MISSED_PINGS = 3;
 /** How often the worker may be started again within `RESTART_WINDOW_MS`. */
 const MAX_RESTARTS = 4;
 const RESTART_WINDOW_MS = 60_000;
+/** How long a canvas stays over the one that replaced it. */
+const REPLACED_MS = 250;
 
-export type ViewMessage = Exclude<Extract<FromRenderer, { view: number }>, { type: "released" }>;
+export type ViewMessage = Exclude<
+  Extract<FromRenderer, { view: number }>,
+  { type: "released" | "drawn" }
+>;
 type ToView = Extract<ToRenderer, { view: number }>;
 /** A message to a view, without its number. */
 export type ViewCommand = ToView extends infer Message
@@ -40,9 +45,14 @@ export interface RendererView {
   send(command: ViewCommand): void;
   /**
    * Have the terminal drawn, and return the canvas that shows it: the one it had, unless it was
-   * hidden for long. It keeps the canvas until `onReleased`.
+   * hidden for long, when a new one gets this size. It keeps the canvas until `onReleased`.
    */
-  show(): HTMLCanvasElement;
+  show(size: CanvasSize): HTMLCanvasElement;
+  /**
+   * Have the terminal drawn on another canvas from now on, of this size, and return that. It is to
+   * lie under the old one, which goes once the new one is sure to have a picture.
+   */
+  changeCanvas(size: CanvasSize): HTMLCanvasElement | null;
   hide(): void;
   unmount(): void;
 }
@@ -66,6 +76,9 @@ function bundledFonts(): FontFaceSource[] {
 interface MountedView {
   listener: ViewListener;
   canvas: PooledCanvas | null;
+  size: CanvasSize;
+  /** The ones it was shown on until it is drawn on `canvas`. */
+  replaced: PooledCanvas[];
   isShown: boolean;
 }
 
@@ -101,15 +114,33 @@ class RendererClient {
     if (this.isUnavailable) return null;
     this.start();
     const view = ++this.lastView;
-    const mounted: MountedView = { listener, canvas: null, isShown: false };
+    const mounted: MountedView = {
+      listener,
+      canvas: null,
+      size: { width: 1, height: 1 },
+      replaced: [],
+      isShown: false,
+    };
     this.views.set(view, mounted);
     this.post({ type: "mount", view, ...options });
     const isMounted = () => this.views.get(view) === mounted;
     return {
-      show: () => {
-        mounted.canvas ??= this.canvases.take();
+      show: (size) => {
+        if (!mounted.canvas) {
+          mounted.canvas = this.canvases.take();
+          mounted.size = size;
+        }
         mounted.isShown = true;
-        if (isMounted()) this.post({ type: "show", view, canvas: mounted.canvas.id });
+        if (isMounted()) this.showOn(view, mounted.canvas, mounted.size);
+        return mounted.canvas.element;
+      },
+      changeCanvas: (size) => {
+        if (!mounted.canvas || !isMounted()) return null;
+        mounted.replaced.push(mounted.canvas);
+        mounted.canvas = this.canvases.take();
+        mounted.size = size;
+        // A hidden one is given it when it is shown.
+        if (mounted.isShown) this.showOn(view, mounted.canvas, size);
         return mounted.canvas.element;
       },
       hide: () => {
@@ -123,8 +154,7 @@ class RendererClient {
         if (!isMounted()) return;
         this.views.delete(view);
         this.post({ type: "unmount", view });
-        if (mounted.canvas) this.canvases.give(mounted.canvas);
-        mounted.canvas = null;
+        this.takeBack(mounted);
       },
     };
   }
@@ -135,12 +165,37 @@ class RendererClient {
     if (!mounted?.canvas) return;
     if (mounted.isShown) {
       // Shown again before it could hear of it: the canvas is still this view's.
-      this.post({ type: "show", view, canvas: mounted.canvas.id });
+      this.showOn(view, mounted.canvas, mounted.size);
       return;
     }
-    this.canvases.give(mounted.canvas);
-    mounted.canvas = null;
+    this.takeBack(mounted);
     mounted.listener.onReleased();
+  }
+
+  private showOn(view: number, canvas: PooledCanvas, size: CanvasSize): void {
+    this.post({ type: "show", view, canvas: canvas.id, size });
+  }
+
+  private takeBack(mounted: MountedView): void {
+    for (const canvas of mounted.replaced) this.canvases.give(canvas);
+    mounted.replaced = [];
+    if (mounted.canvas) this.canvases.give(mounted.canvas);
+    mounted.canvas = null;
+  }
+
+  /**
+   * A view was drawn on a canvas: the ones it had before can go, once the page shows that one. What
+   * a worker draws gets there later than its messages, and nothing says when.
+   */
+  private showCanvas(view: number, canvas: number): void {
+    const mounted = this.views.get(view);
+    if (mounted?.canvas?.id !== canvas || mounted.replaced.length === 0) return;
+    setTimeout(() => {
+      if (mounted.canvas?.id !== canvas) return;
+      this.post({ type: "settled", view });
+      for (const replaced of mounted.replaced) this.canvases.give(replaced);
+      mounted.replaced = [];
+    }, REPLACED_MS);
   }
 
   private post(message: ToRenderer, transfer: Transferable[] = []): void {
@@ -178,6 +233,9 @@ class RendererClient {
         return;
       case "released":
         this.release(message.view);
+        return;
+      case "drawn":
+        this.showCanvas(message.view, message.canvas);
         return;
       case "log":
         log[message.level](message.message);
@@ -225,9 +283,16 @@ class RendererClient {
     log.warn("Terminals are drawn by xterm.js instead", { reason });
     this.isUnavailable = true;
     this.stop();
+    const lost = this.loseViews();
+    for (const { listener } of lost) listener.onUnavailable();
+  }
+
+  /** The worker is gone, with every view and canvas in it. */
+  private loseViews(): MountedView[] {
     const lost = [...this.views.values()];
     this.views.clear();
-    for (const { listener } of lost) listener.onUnavailable();
+    for (const { replaced } of lost) for (const { element } of replaced) element.remove();
+    return lost;
   }
 
   private restart(reason: string): void {
@@ -239,8 +304,7 @@ class RendererClient {
     }
     log.warn("Starting the terminal renderer again", { reason, views: this.views.size });
     this.stop();
-    const lost = [...this.views.values()];
-    this.views.clear();
+    const lost = this.loseViews();
     this.canvases.clear();
     const { look } = this;
     this.look = null;

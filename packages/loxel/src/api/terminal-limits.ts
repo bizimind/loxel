@@ -6,6 +6,9 @@
 /** Default number of scrollback lines. Shared by client settings and server fallback. */
 export const DEFAULT_SCROLLBACK_LINES = 50_000;
 
+/** Lines of the history sent for one request at most. */
+export const MAX_HISTORY_PAGE_LINES = 2000;
+
 /** Bounds for the scrollback setting, enforced on both sides. */
 export const MIN_SCROLLBACK_LINES = 1_000;
 export const MAX_SCROLLBACK_LINES = 100_000;

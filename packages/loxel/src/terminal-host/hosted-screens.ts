@@ -1,4 +1,5 @@
 /** The screen subscriptions of an in-process host's sessions: see `TerminalScreens`. */
+import { MAX_HISTORY_PAGE_LINES } from "@/api/terminal-limits";
 import type { TerminalColors } from "@/terminal-screen/palette";
 import {
   addressTo,
@@ -11,9 +12,6 @@ import type { SearchQuery, SearchResult, TextRange } from "@/terminal-screen/scr
 import { ScreenLink } from "./screen-stream";
 import type { ScreenSubscribeRequest, TerminalScreenEvent, TerminalScreens } from "./terminal-host";
 import type { TerminalSession } from "./terminal-session";
-
-/** Lines sent for one request at most. */
-const MAX_PAGE_LINES = 2000;
 
 export interface HostedScreensOptions {
   /** The session `id`, running or kept after it ended. */
@@ -79,7 +77,7 @@ export class HostedScreens implements TerminalScreens {
   readHistory(subscription: number, request: number, first: number, count: number): void {
     const session = this.sessions.get(subscription);
     if (!session) return;
-    const page = session.source.readLines(first, Math.min(count, MAX_PAGE_LINES));
+    const page = session.source.readLines(first, Math.min(count, MAX_HISTORY_PAGE_LINES));
     const { generation, first: historyStart } = session.source.lines;
     const message = encodeHistoryPage({ request, generation, historyStart, ...page }, session.cols);
     addressTo(message, subscription);

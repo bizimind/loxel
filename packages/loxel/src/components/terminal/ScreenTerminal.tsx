@@ -33,7 +33,7 @@ import {
   type ViewCommand,
   type ViewMessage,
 } from "@/terminal-renderer/renderer-client";
-import type { ViewState } from "@/terminal-renderer/renderer-messages";
+import type { CanvasSize, ViewState } from "@/terminal-renderer/renderer-messages";
 import { updateMirror } from "@/terminal-renderer/screen-mirror";
 import {
   type CellMetrics,
@@ -69,6 +69,8 @@ const SETTLED_MS = 200;
 const UNKNOWN_SIZE = { cols: 80, rows: 24 };
 /** How often a panel being resized gives the program its new size. */
 const RESIZE_INTERVAL_MS = 50;
+/** Less than a frame of any display takes, and more than its layout mostly does. */
+const SAME_FRAME_MS = 6;
 
 interface ScreenTerminalProps {
   terminalId: string;
@@ -79,6 +81,12 @@ interface ScreenTerminalProps {
   onUnavailable: () => void;
 }
 
+/** The room for a terminal, in CSS pixels. */
+interface Room {
+  width: number;
+  height: number;
+}
+
 /** A terminal panel's connection to its session and to the renderer, for as long as it is mounted. */
 class TerminalLink {
   view: RendererView | null = null;
@@ -86,7 +94,12 @@ class TerminalLink {
   isShown = false;
   state: ViewState | null = null;
   metrics: CellMetrics | null = null;
+  /** The size the program has, or is about to be given. */
   size: { cols: number; rows: number } | null = null;
+  /** The room there is for the terminal right now, in CSS pixels, while its panel is laid out. */
+  room: Room | null = null;
+  /** The cells it is shown at, which follow every step of a layout change. */
+  shownSize: { cols: number; rows: number } | null = null;
   isAttached = false;
   hasExited = false;
   /**
@@ -97,7 +110,24 @@ class TerminalLink {
   /** The panel's elements, while it has any. */
   body: TerminalBody | null = null;
 
+  /** The size of `canvas`, and the display's pixels it is for. */
+  canvasSize: CanvasSize = { width: 0, height: 0 };
+  devicePixelRatio = 0;
+
   readonly command = (sent: ViewCommand): void => this.view?.send(sent);
+
+  /** Put a canvas in the panel, under the one it has until that goes. */
+  readonly place = (
+    canvas: HTMLCanvasElement,
+    size: CanvasSize,
+    devicePixelRatio: number,
+  ): void => {
+    fitCanvas(canvas, size, devicePixelRatio);
+    this.body?.container.prepend(canvas);
+    this.canvas = canvas;
+    this.canvasSize = size;
+    this.devicePixelRatio = devicePixelRatio;
+  };
 }
 
 /** What a panel on screen does with what the renderer says. */
@@ -129,38 +159,73 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
   const latestRef = useRef(latest);
   latestRef.current = latest;
   const fitRef = useRef<() => void>(() => {});
+  const showSizeRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const ws = wsClientOf(server);
     let isDisposed = false;
-    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-    let isResizeWaiting = false;
+    let isResizing = false;
+    let changedAt = 0;
+    let resizedAt = -Infinity;
+    /** The last size the program was given. */
+    let sentSize: typeof link.size = null;
     let answerTimer: ReturnType<typeof setTimeout> | null = null;
 
     const sendResize = () => {
-      if (link.size) ws.send({ type: "terminal_resize", id: terminalId, ...link.size });
+      if (!link.size || link.size === sentSize) return;
+      sentSize = link.size;
+      resizedAt = performance.now();
+      ws.send({ type: "terminal_resize", id: terminalId, ...link.size });
     };
-    /**
-     * The size that fills the panel; null while it has none, or the font is not here. A background
-     * tab is not laid out, but its group knows how large it will be.
-     */
-    const fittingSize = () => {
+    /** The size that fills `room`; null while it is none, or the font is not here. */
+    const sizeIn = (room: Room) => {
       const { metrics } = link;
-      const area = areaIn(panelApi);
-      if (!metrics || area.width <= 0 || area.height <= 0) return null;
+      if (!metrics || room.width <= 0 || room.height <= 0) return null;
       const { devicePixelRatio } = latestRef.current.look;
       return clampTerminalSize(
-        Math.floor(((area.width - SCROLLBAR_SPACE) * devicePixelRatio) / metrics.cellWidth),
-        Math.floor((area.height * devicePixelRatio) / metrics.cellHeight),
+        Math.floor(((room.width - SCROLLBAR_SPACE) * devicePixelRatio) / metrics.cellWidth),
+        Math.floor((room.height * devicePixelRatio) / metrics.cellHeight),
       );
     };
-    /** Take the size of the panel, if it changed; whether it did. */
+    /**
+     * Take the size of the panel, if it changed; whether it did. A background tab is not laid out,
+     * but its group knows how large it will be.
+     */
     const fit = (): boolean => {
-      const size = fittingSize();
+      const size = sizeIn(areaIn(panelApi));
       if (!size || (size.cols === link.size?.cols && size.rows === link.size.rows)) return false;
       link.size = size;
       return true;
     };
+    /** Show the terminal at the size of its panel now, whatever the program knows of it yet. */
+    const showSize = () => {
+      const size = link.isActive && link.room ? sizeIn(link.room) : null;
+      const { shownSize } = link;
+      if (size?.cols === shownSize?.cols && size?.rows === shownSize?.rows) return;
+      link.shownSize = size;
+      link.command({ type: "size", size });
+    };
+    showSizeRef.current = showSize;
+    /**
+     * Have a canvas as large as the terminal needs, which the panel's size says before an animation
+     * gets there. One on display never changes its size, and another takes its place.
+     */
+    const keepCanvasFit = () => {
+      const { canvas, canvasSize, view } = link;
+      if (!canvas || !view || !link.isShown) return;
+      const { devicePixelRatio } = latestRef.current.look;
+      const area = areaIn(panelApi);
+      const room = {
+        width: Math.max(area.width, link.room?.width ?? 0),
+        height: Math.max(area.height, link.room?.height ?? 0),
+      };
+      const isForDisplay = link.devicePixelRatio === devicePixelRatio;
+      if (isForDisplay && isCanvasFit(canvasSize, room, devicePixelRatio)) return;
+      const size = canvasSizeFor(room, devicePixelRatio);
+      const larger = view.changeCanvas(size);
+      if (larger) link.place(larger, size, devicePixelRatio);
+    };
+
     const attach = () => {
       const { paths: target, look: current } = latestRef.current;
       if (!link.size || !target) return;
@@ -176,12 +241,18 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
         screens: replyColors(current),
       });
       log.info("Terminal attach requested", { terminalId, ...link.size, ...target });
+      sentSize = link.size;
       link.isAttached = true;
       link.isActive = true;
+      showSize();
     };
-    /** Fit a terminal in use here to its panel: at once, then at most so often while it changes. */
+    /**
+     * Give the program of a terminal in use here the size of its panel: at once, then at most so
+     * often while it changes, and the last one once a frame brings no other.
+     */
     const fitNow = () => {
       if (isDisposed) return;
+      keepCanvasFit();
       if (!link.isAttached) {
         // The font is still loading.
         if (!link.metrics) return;
@@ -191,19 +262,22 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
         return;
       }
       if (!isOnScreen(panelApi) || !link.isActive) return;
-      if (resizeTimer !== null) {
-        isResizeWaiting = true;
+      if (!fit()) return;
+      if (performance.now() - resizedAt >= RESIZE_INTERVAL_MS) {
+        sendResize();
         return;
       }
-      if (!fit()) return;
-      sendResize();
-      link.command({ type: "scroll", to: "bottom" });
-      resizeTimer = setTimeout(() => {
-        resizeTimer = null;
-        if (!isResizeWaiting) return;
-        isResizeWaiting = false;
-        fitNow();
-      }, RESIZE_INTERVAL_MS);
+      changedAt = performance.now();
+      if (!isResizing) afterLayout(sendLast);
+      isResizing = true;
+    };
+    /** At the end of each frame after a size that had to wait, until one brings no other. */
+    const sendLast = () => {
+      if (isDisposed) return;
+      const now = performance.now();
+      isResizing = now - changedAt < SAME_FRAME_MS;
+      if (isResizing) afterLayout(sendLast);
+      if (!isResizing || now - resizedAt >= RESIZE_INTERVAL_MS) sendResize();
     };
     fitRef.current = fitNow;
 
@@ -239,6 +313,8 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       if (link.body?.container.contains(document.activeElement)) {
         link.command({ type: "focus", isFocused: true });
       }
+      link.shownSize = null;
+      showSize();
       setShown(isOnScreen(panelApi));
     };
     /**
@@ -252,12 +328,11 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
         link.view.hide();
         return;
       }
-      const canvas = link.view.show();
-      if (canvas !== link.canvas) {
-        fitCanvas(canvas, latestRef.current.look.devicePixelRatio);
-        link.canvas = canvas;
-        link.body?.container.prepend(canvas);
-      }
+      const { devicePixelRatio } = latestRef.current.look;
+      const size = canvasSizeFor(areaIn(panelApi), devicePixelRatio);
+      const canvas = link.view.show(size);
+      if (canvas !== link.canvas) link.place(canvas, size, devicePixelRatio);
+      else keepCanvasFit();
       setHasBody(true);
     };
 
@@ -267,6 +342,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       if (isDisposed) return;
       link.metrics = measure(latestRef.current.look);
       fitNow();
+      showSize();
     });
     const visibility = panelApi.onDidVisibilityChange(() => {
       // Shown at once, so that its screen is on its way before the panel is laid out. Hidden where
@@ -300,6 +376,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       } else if (received.type === "terminal_size" && received.id === terminalId) {
         // Another window showing this terminal is in use: its size stands until this one is.
         link.isActive = false;
+        showSize();
       } else if (received.type === "terminal_notice" && received.id === terminalId) {
         setMessage(terminalNoticeMessage(received));
         log.warn("Terminal notice", { terminalId, notice: received.notice });
@@ -323,7 +400,6 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
 
     return () => {
       isDisposed = true;
-      if (resizeTimer !== null) clearTimeout(resizeTimer);
       if (answerTimer !== null) clearTimeout(answerTimer);
       if (link.isAttached && !link.hasExited) ws.send({ type: "terminal_detach", id: terminalId });
       visibility.dispose();
@@ -332,17 +408,18 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       unsubReconnect();
       unsubSettings();
       link.view?.unmount();
-      Object.assign(link, new TerminalLink(), { body: link.body, command: link.command });
+      const { body, command, place, room } = link;
+      Object.assign(link, new TerminalLink(), { body, command, place, room });
     };
   }, [terminalId, server, panelApi, link]);
 
   // Another theme, font or display.
   useEffect(() => {
     terminalRenderer.setLook(look);
-    if (link.canvas) fitCanvas(link.canvas, look.devicePixelRatio);
     if (!link.metrics) return;
     link.metrics = measure(look);
     fitRef.current();
+    showSizeRef.current();
     const colors = replyColors(look);
     wsClientOf(server).send({ type: "terminal_colors", id: terminalId, colors });
   }, [look, server, terminalId, link]);
@@ -357,12 +434,13 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       paths={paths}
       message={message}
       fitRef={fitRef}
+      showSizeRef={showSizeRef}
     />
   );
 }
 
 /** The room a terminal has in its panel, before it is laid out there. */
-const areaIn = ({ width, height }: DockviewPanelApi) => ({
+const areaIn = ({ width, height }: DockviewPanelApi): Room => ({
   width: width - panelFrame.width,
   height: height - panelFrame.height,
 });
@@ -382,6 +460,7 @@ interface TerminalScreenProps {
   /** Why the terminal ended, or does not answer. */
   message: string | null;
   fitRef: RefObject<() => void>;
+  showSizeRef: RefObject<() => void>;
 }
 
 /** The elements of a terminal on screen: its canvas, what takes the input, and the find bar. */
@@ -393,6 +472,7 @@ function TerminalScreen({
   paths,
   message,
   fitRef,
+  showSizeRef,
 }: TerminalScreenProps) {
   const server = usePanelServer();
   const { data: fileIndexData } = useFileIndexQuery(usePanelWorktree());
@@ -514,11 +594,18 @@ function TerminalScreen({
       if (event instanceof KeyboardEvent && MODIFIER_KEYS.has(event.key)) return;
       link.isActive = true;
       fitRef.current();
+      showSizeRef.current();
       if (link.size) ws.send({ type: "terminal_resize", id: terminalId, ...link.size });
     };
     for (const type of CLAIM_EVENTS) container.addEventListener(type, claim, true);
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      const room = entry?.contentRect;
+      // A hidden panel has none.
+      if (room && room.width > 0) {
+        link.room = room;
+        showSizeRef.current();
+      }
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         const { clientWidth, clientHeight } = container;
@@ -536,7 +623,7 @@ function TerminalScreen({
       input.dispose();
       link.body = null;
     };
-  }, [terminalId, server, panelApi, link, command, setFindMatches, fitRef]);
+  }, [terminalId, server, panelApi, link, command, setFindMatches, fitRef, showSizeRef]);
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
@@ -616,16 +703,36 @@ function afterLayout(run: () => void): void {
 
 const cssColor = (color: number): string => `#${color.toString(16).padStart(6, "0")}`;
 
-/**
- * Have a canvas show its pixels as the display's. It fills the terminal whatever it is drawn at, since
- * a canvas that takes its size from its pixels lays out the whole page each time they are resized.
- */
-function fitCanvas(canvas: HTMLCanvasElement, devicePixelRatio: number): void {
-  const side = `${devicePixelRatio * 100}%`;
+/** Canvases come in steps of this many device pixels, so that a panel seldom needs another. */
+const CANVAS_STEP = 256;
+
+/** The size of a canvas for a terminal with this much room, in device pixels: some more than it. */
+function canvasSizeFor(room: Room, devicePixelRatio: number): CanvasSize {
+  const side = (length: number) => {
+    const needed = Math.max(1, length * devicePixelRatio);
+    const spare = Math.min(CANVAS_STEP, needed / 8);
+    return Math.ceil((needed + spare) / CANVAS_STEP) * CANVAS_STEP;
+  };
+  return { width: side(room.width), height: side(room.height) };
+}
+
+/** Whether a terminal needs another canvas than one of `size`: a larger one, or a much smaller. */
+function isCanvasFit(size: CanvasSize, room: Room, devicePixelRatio: number): boolean {
+  const wanted = canvasSizeFor(room, devicePixelRatio);
+  return (["width", "height"] as const).every(
+    (side) =>
+      room[side] * devicePixelRatio + CANVAS_MARGIN <= size[side] &&
+      wanted[side] >= size[side] - CANVAS_STEP * 2,
+  );
+}
+/** A canvas is replaced before the terminal needs all of it, in device pixels. */
+const CANVAS_MARGIN = 16;
+
+/** Have a canvas show its pixels as the display's, whatever size it had before. */
+function fitCanvas(canvas: HTMLCanvasElement, size: CanvasSize, devicePixelRatio: number): void {
   Object.assign(canvas.style, {
-    width: side,
-    height: side,
-    maxWidth: "none",
+    width: `${size.width}px`,
+    height: `${size.height}px`,
     transform: `scale(${1 / devicePixelRatio})`,
   });
 }

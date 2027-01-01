@@ -107,10 +107,19 @@ function shows(terminal: XTerm, text: string): boolean {
 const draws = new Map<string, number[]>();
 const waits = new Map<string, Promise<number>>();
 const keys: number[] = [];
+const sizes = new Map<string, SizeChange[]>();
+const sizeWatches: { dispose(): void }[] = [];
 const contexts = { created: 0, lost: 0 };
 // Called with its canvas as `this` below.
 // oxlint-disable-next-line typescript/unbound-method
 const originalGetContext = HTMLCanvasElement.prototype.getContext;
+
+/** A terminal's size from a moment on, in CSS pixels. */
+export interface SizeChange {
+  at: number;
+  width: number;
+  height: number;
+}
 
 const probe = {
   clock,
@@ -274,6 +283,51 @@ const probe = {
     const even = (value: number) => Math.floor(value / 2) * 2;
     const [x, y] = [even(card.x + padding), even(card.y + padding)];
     return { x, y, width: even(card.right - padding - x), height: even(card.bottom - padding - y) };
+  },
+
+  /** A point of the border to drag at the right of a terminal's group. */
+  sashBeside(terminalId: string): { x: number; y: number } {
+    const { right, top, height } = panelOf(terminalId).group.element.getBoundingClientRect();
+    for (const sash of document.querySelectorAll(".dv-sash")) {
+      const box = sash.getBoundingClientRect();
+      const isBeside = Math.abs(box.x + box.width / 2 - right) < 10 && box.height > box.width;
+      if (isBeside && box.top < top + height && box.bottom > top) {
+        return { x: box.x + box.width / 2, y: top + height / 2 };
+      }
+    }
+    throw new Error(`There is no border at the right of terminal ${terminalId}`);
+  },
+
+  /** Note when the panels of terminals get another size in cells, as their sizes change. */
+  watchSizes(terminalIds: string[]): void {
+    for (const watch of sizeWatches.splice(0)) watch.dispose();
+    sizes.clear();
+    for (const id of terminalIds) {
+      const changes: SizeChange[] = [];
+      const { api } = panelOf(id);
+      const note = () => changes.push({ at: clock(), width: api.width, height: api.height });
+      note();
+      sizes.set(id, changes);
+      sizeWatches.push(api.onDidDimensionsChange(note));
+    }
+  },
+  /** The sizes of each since then, as the room for its cells, the one at the start first. */
+  takeSizes(): Record<string, SizeChange[]> {
+    return Object.fromEntries(
+      [...sizes].map(([id, changes]) => {
+        const room = document.querySelector(`[data-terminal-id="${id}"] textarea`)!.parentElement!;
+        const { width, height } = changes.at(-1)!;
+        const margin = { width: width - room.clientWidth, height: height - room.clientHeight };
+        return [
+          id,
+          changes.map((change) => ({
+            at: change.at,
+            width: change.width - margin.width,
+            height: change.height - margin.height,
+          })),
+        ];
+      }),
+    );
   },
 
   /** The middle of a terminal's panel, in the page. */

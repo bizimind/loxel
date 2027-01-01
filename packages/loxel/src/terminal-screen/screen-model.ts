@@ -48,6 +48,14 @@ export const DEFAULT_MODES: ScreenModes = {
   mouseEncoding: "default",
 };
 
+/**
+ * Whether the program lays out the whole screen and will draw it again at another size: a
+ * full-screen one has a screen of its own, and one that draws on the normal screen hides the cursor
+ * (agent TUIs do). Wrapping such a screen's lines anew would only break its boxes.
+ */
+export const isDrawnByProgram = ({ isAlternate, isCursorHidden }: ScreenModes): boolean =>
+  isAlternate || isCursorHidden;
+
 /** Where a program changed a color, by its number: 0 to 255 in the palette, then these. */
 export const SPECIAL_COLORS = { foreground: 256, background: 257, cursor: 258 } as const;
 

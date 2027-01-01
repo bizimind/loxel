@@ -2,7 +2,12 @@
  * A {@link TerminalHost} that runs its sessions in the calling process. Events are delivered
  * synchronously, from the PTY's callbacks or the call that caused them. See docs/TERMINAL_HOST.md.
  */
-import { listProcesses, resumeTrees } from "@/lib/process-tree";
+import {
+  listProcesses,
+  listProcessesAsync,
+  type ProcessTable,
+  resumeTrees,
+} from "@/lib/process-tree";
 
 import { foregroundPrograms } from "./foreground-process";
 import { HostedScreens } from "./hosted-screens";
@@ -84,6 +89,8 @@ export class InProcessTerminalHost implements TerminalHost {
       if (this.lingering.get(session.id)?.session === session) this.linger(session);
     },
   });
+  /** Destroyed, and hung up once it is known what runs in them. */
+  private readonly ending = new Set<TerminalSession>();
   /** Oldest first. */
   private readonly ended = new Map<string, EndedSession>();
   private readonly listeners = new Set<(event: TerminalHostEvent) => void>();
@@ -112,6 +119,7 @@ export class InProcessTerminalHost implements TerminalHost {
         cols: request.cols,
         rows: request.rows,
         scrollbackLines: request.scrollbackLines,
+        replyColors: request.replyColors,
         runtime: this.runtime,
         emit: (event) => this.emit(event),
         onExit: (exitCode) => this.onSessionExit(session, exitCode),
@@ -183,21 +191,28 @@ export class InProcessTerminalHost implements TerminalHost {
       ended.session?.destroy();
       return;
     }
-    const hosted = this.sessions.get(id);
-    if (hosted) this.endRunning([hosted]);
+    const session = this.sessions.get(id)?.session;
+    if (!session) return;
+    this.sessions.delete(id);
+    session.dispose();
+    this.ending.add(session);
+    // Listing them takes tens of milliseconds, which would hold up every other session.
+    listProcessesAsync()
+      .catch((): ProcessTable => new Map())
+      .then((processes) => {
+        if (this.ending.delete(session)) this.hangUp([session], processes);
+      })
+      .catch((error: unknown) => {
+        this.runtime.log.error(`Could not end terminal ${id.slice(0, 8)}`, { error });
+      });
   }
 
-  private endRunning(ending: readonly HostedSession[]): void {
-    if (ending.length === 0) return;
-    const processes = listProcesses();
-    for (const { session } of ending) {
-      this.sessions.delete(session.id);
-      session.destroy();
-    }
+  private hangUp(ending: readonly TerminalSession[], processes: ProcessTable): void {
+    for (const session of ending) session.hangUp();
     // The programs of a frozen terminal act on the hangup only once they run again.
     // Their shells are this process's children. Another process can have an ended one's number.
     const shells = ending
-      .map(({ session }) => session.pid)
+      .map(({ pid }) => pid)
       .filter((pid) => processes.get(pid)?.parent === process.pid);
     resumeTrees(shells, [], processes);
   }
@@ -256,16 +271,25 @@ export class InProcessTerminalHost implements TerminalHost {
   /** Detach every session's client, ended sessions' included. */
   detachAll(): void {
     this.screens.unsubscribeAll();
-    for (const id of [...this.sessions.keys(), ...this.ended.keys()]) {
-      this.detach(id);
-      // The next server says so again, if its clients leave the answers to the host.
-      this.screens.setReplies(id, null);
-    }
+    for (const id of [...this.sessions.keys(), ...this.ended.keys()]) this.detach(id);
+  }
+
+  /** Answer no program's queries any more: the clients of the next server do. */
+  stopReplies(): void {
+    for (const id of this.sessions.keys()) this.screens.setReplies(id, null);
   }
 
   /** End every session and forget every ended one. */
   destroyAll(): void {
-    this.endRunning([...this.sessions.values()]);
+    const ending = [...this.ending, ...[...this.sessions.values()].map(({ session }) => session)];
+    if (ending.length > 0) {
+      // At once: this process may be about to exit.
+      const processes = listProcesses();
+      for (const session of ending) session.dispose();
+      this.sessions.clear();
+      this.ending.clear();
+      this.hangUp(ending, processes);
+    }
     for (const id of [...this.ended.keys()]) this.destroy(id);
     this.screens.unsubscribeAll();
     for (const id of [...this.lingering.keys()]) this.forgetLingering(id);

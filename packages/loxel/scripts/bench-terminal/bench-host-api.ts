@@ -26,6 +26,19 @@ const PlaySpecSchema = z.object({
 });
 export type PlaySpec = z.infer<typeof PlaySpecSchema>;
 
+/**
+ * A program that fills its screen with {@link patternLine}s and draws them again after each resize:
+ * it clears the screen, and prints the lines a little later, as a slow one does.
+ */
+const DrawSpecSchema = z.object({
+  /** On the alternate screen, or on the normal one with the cursor hidden. */
+  isAlternate: z.boolean(),
+  /** How long it takes to notice a resize, and then from clearing to having drawn. */
+  delayMs: z.number().nonnegative(),
+  gapMs: z.number().nonnegative(),
+});
+export type DrawSpec = z.infer<typeof DrawSpecSchema>;
+
 const IdsSchema = z.array(z.string());
 export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("stats") }),
@@ -33,6 +46,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("emit"), ids: IdsSchema, data: z.string() }),
   z.object({ type: z.literal("echo"), ids: IdsSchema, on: z.boolean() }),
   z.object({ type: z.literal("resize-reply"), ids: IdsSchema, on: z.boolean() }),
+  z.object({ type: z.literal("draw"), ids: IdsSchema, spec: DrawSpecSchema.nullable() }),
   /** What the programs were sent since the last time. */
   z.object({ type: z.literal("take-input"), ids: IdsSchema }),
   z.object({ type: z.literal("screen"), ids: IdsSchema }),
@@ -53,8 +67,9 @@ const HostStatsSchema = z.object({
       bytes: z.number(),
       cols: z.number(),
       rows: z.number(),
-      /** How often it was given another size. */
+      /** How often it was given another size, and when last, on the probes' clock. */
       resizes: z.number(),
+      resizedAt: z.number(),
     }),
   ),
 });
@@ -145,6 +160,11 @@ export class BenchHost {
   /** Whether the programs answer their nth resize by printing `SIZE <n> END`. */
   resizeReply(ids: readonly string[], on: boolean): Promise<unknown> {
     return this.send({ type: "resize-reply", ids: [...ids], on });
+  }
+
+  /** Have the programs draw full screens, or stop. */
+  draw(ids: readonly string[], spec: DrawSpec | null): Promise<unknown> {
+    return this.send({ type: "draw", ids: [...ids], spec });
   }
 
   async takeInput(id: string): Promise<string> {

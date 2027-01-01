@@ -24,17 +24,29 @@ export class LineCache {
     return this.lines.get(line) ?? this.lastSeen.get(line) ?? null;
   }
 
+  /** The lines are numbered anew. */
+  startOver(generation: number): void {
+    this.clear();
+    this.generation = generation;
+  }
+
   /** `row` is about to leave the screen as line `line`. */
   remember(line: number, row: ScreenRow): void {
-    this.lastSeen.set(line, row);
+    if (!this.lines.has(line)) this.lastSeen.set(line, row);
+  }
+
+  /** Let go of the lines before `first` that were only seen. */
+  forgetSeen(first: number): void {
+    for (const line of this.lastSeen.keys()) {
+      // In the order they left the screen.
+      if (line >= first) return;
+      this.lastSeen.delete(line);
+    }
   }
 
   /** Have the lines from `first` up to `end`, within what the terminal still holds. */
   want(first: number, end: number, generation: number): void {
-    if (generation !== this.generation) {
-      this.clear();
-      this.generation = generation;
-    }
+    if (generation !== this.generation) this.startOver(generation);
     for (let page = Math.floor(first / PAGE_LINES) * PAGE_LINES; page < end; page += PAGE_LINES) {
       if (
         this.asked.has(page) ||

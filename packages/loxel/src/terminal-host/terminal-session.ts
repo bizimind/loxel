@@ -100,6 +100,8 @@ export interface TerminalSessionOptions {
   cols: number;
   rows: number;
   scrollbackLines: number;
+  /** See `setReplies`. */
+  replyColors?: TerminalColors | undefined;
   runtime: TerminalSessionRuntime;
   emit: (event: TerminalSessionEvent) => void;
   /** The program ended on its own, after any final resync of a paused client. */
@@ -207,7 +209,7 @@ export class TerminalSession {
    * The colors to answer the program's queries with, while its renderer leaves that to the host;
    * null while a client that parses the output answers them.
    */
-  private replyColors: TerminalColors | null = null;
+  private replyColors: TerminalColors | null;
   private readonly ring: OutputRing;
   private readonly highWater: number;
   private readonly lowWater: number;
@@ -237,6 +239,7 @@ export class TerminalSession {
     this.id = options.id;
     this.epoch = options.epoch;
     this.log = runtime.log;
+    this.replyColors = options.replyColors ?? null;
     const size = clampTerminalSize(options.cols, options.rows);
     this.cols = size.cols;
     this.rows = size.rows;
@@ -390,6 +393,7 @@ export class TerminalSession {
     if (cols === this.cols && rows === this.rows) return;
     this.cols = cols;
     this.rows = rows;
+    this.screens.resizing();
     this.program.resize(cols, rows);
     this.emulator.resize(cols, rows);
     // The lines may have been wrapped anew.
@@ -398,6 +402,8 @@ export class TerminalSession {
   }
 
   setReplies(colors: TerminalColors | null): void {
+    // What was asked until now is for whoever answered until now.
+    this.parsePending();
     this.replyColors = colors;
   }
 
@@ -441,6 +447,13 @@ export class TerminalSession {
 
   destroy(): void {
     if (this.disposed) return;
+    this.dispose();
+    this.hangUp();
+  }
+
+  /** Let go of the screen and go silent: all that is left to do is `hangUp`. */
+  dispose(): void {
+    if (this.disposed) return;
     this.log.debug(`Destroying terminal ${this.shortId}`);
     this.disposed = true;
     this.attachGeneration++;
@@ -451,7 +464,6 @@ export class TerminalSession {
     this.screens.dispose();
     this.source.dispose();
     this.emulator.dispose();
-    this.hangUp();
   }
 
   /**
@@ -510,7 +522,7 @@ export class TerminalSession {
       // Parsed at once for a renderer that watches: the emulator's own queue adds a timer's delay.
       if (this.screens.isWatched) this.source.parse(chunk);
       else this.emulator.write(chunk);
-      this.screens.changed();
+      this.screens.printed();
     } catch (err) {
       // xterm throws once its write queue passes its discard watermark (tens of MB unparsed), and on
       // a few malformed sequences. The screen misses that output; log it once.

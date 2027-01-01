@@ -4,7 +4,7 @@
  */
 import { computeScreenRowTransform } from "@/components/terminal/bidi-row";
 import type { DecodedFrame, HistoryPage } from "@/terminal-screen/screen-frame";
-import type { ScreenState } from "@/terminal-screen/screen-model";
+import { isDrawnByProgram, type ScreenState } from "@/terminal-screen/screen-model";
 import { ScreenReceiver } from "@/terminal-screen/screen-receiver";
 import { CELL_WORDS, type ScreenRow, widthOf } from "@/terminal-screen/screen-row";
 import {
@@ -14,6 +14,7 @@ import {
   type SearchMatch,
   type TextRange,
 } from "@/terminal-screen/screen-text";
+import { EMPTY_ROW, resizeLines, type TerminalLines } from "@/terminal-screen/xterm/resize-lines";
 
 import { ColorResolver, MATCH_BACKGROUND } from "./cell-colors";
 import type { GlyphAtlas } from "./glyph-atlas";
@@ -27,11 +28,21 @@ import { keysToCell } from "./xterm/move-to-cell";
 
 /** The outline of a search match, over what is around it. */
 const MATCH_OUTLINE_ALPHA = 0x80;
+/** How many screens of history are kept beside the screen, to fill a panel that grows. */
+const SCREENS_KEPT = 2;
+/** The rows at the top of a screen that say which lines they are. */
+const ROWS_TO_MATCH = 4;
 const SCROLLBAR_WIDTH = 8;
 const SCROLLBAR_MIN_HEIGHT = 20;
 
 const pack = (color: number, alpha = 0xff): number =>
   (((color >> 16) & 0xff) | (color & 0xff00) | ((color & 0xff) << 16) | (alpha << 24)) >>> 0;
+
+/** A canvas to draw on, for a display with this many pixels to a CSS pixel. */
+interface PanelSurface {
+  surface: GpuSurface;
+  devicePixelRatio: number;
+}
 
 export interface ViewHost {
   requestHistory(first: number, count: number): number;
@@ -63,12 +74,19 @@ export class TerminalView {
 
   /** Null while the view is hidden for long: canvases are what a hidden terminal costs most. */
   canvas: OffscreenCanvas | null = null;
-  private surface: GpuSurface | null = null;
+  private canvasSize = { width: 1, height: 1 };
+  private surface: PanelSurface | null = null;
+  /** Those of the canvases before, drawn on until the page shows the newest. */
+  private replaced: PanelSurface[] = [];
   private picture: Picture | null = null;
   private underlineRows: number[][] = [];
   private colors: ColorResolver | null = null;
   private colorsOf: ReadonlyMap<number, number> | null = null;
   private atlas: GlyphAtlas | null = null;
+  /** The size of the panel; null while the terminal has another window's. */
+  private size: { cols: number; rows: number } | null = null;
+  /** The screen as it will be at the panel's size, until the host's is, and the lines above it. */
+  private fitted: { screen: ScreenState; above: readonly ScreenRow[] } | null = null;
   /** Rows to paint again, by their place in the view; all when null. */
   private stale: Set<number> | null = null;
   /** Whether anything has to be drawn, with rows painted again or not. */
@@ -83,16 +101,24 @@ export class TerminalView {
     this.history = new LineCache((first, count) => host.requestHistory(first, count));
   }
 
+  /** The screen shown: the host's, or what it will be at the panel's size. */
   get screen(): ScreenState | null {
-    return this.receiver.screen;
+    return this.fitted?.screen ?? this.receiver.screen;
   }
 
   // --- What the terminal shows
 
-  /** Take in a decoded frame. `before` is the screen it changed. */
+  /** Take in a decoded frame. `before` is the host's screen it changed. */
   applyFrame(frame: DecodedFrame, before: ScreenState | null): void {
     const { state, changed } = frame;
     const isRenumbered = this.generation !== null && this.generation !== state.generation;
+    if (this.generation !== state.generation) {
+      const above = before ? this.linesAfterResize(before, state) : [];
+      this.history.startOver(state.generation);
+      for (const [index, row] of above.entries()) {
+        this.history.remember(state.top - above.length + index, row);
+      }
+    }
     this.generation = state.generation;
     if (isRenumbered) {
       // The lines have new numbers: nothing that points at one still holds.
@@ -115,12 +141,13 @@ export class TerminalView {
       this.scrolledTo = state.historyStart;
       this.stale = null;
     }
-    if (before && this.scrolledTo !== null) this.followHistory(before, state);
+    if (before) this.followHistory(before, state);
     // Shown again where the user had left it.
     if (!before) this.fetchLines(state);
     // What is marked by line number moves with the text, whose rows the frame may not name.
     const isMarked = this.selection.range !== null || this.matches.length > 0;
     if (before && before.top !== state.top && isMarked) this.stale = null;
+    this.fit();
     const shift = state.top - this.firstLine(state);
     for (const y of changed) this.markRow(y + shift);
     if (before) this.markRow(before.cursorY + shift);
@@ -128,15 +155,130 @@ export class TerminalView {
     this.redraw();
   }
 
-  /** Output moved lines into the history while the user looks at it: have those in view. */
+  /** Output moved lines into the history: keep those, and have the ones in view. */
   private followHistory(before: ScreenState, state: ScreenState): void {
     if (before.generation !== state.generation || before.top === state.top) return;
-    const end = this.firstLine(state) + state.rows.length;
-    for (let line = before.top; line < Math.min(end, state.top); line++) {
+    for (let line = before.top; line < state.top; line++) {
       const row = before.rows[line - before.top];
-      if (row) this.history.remember(line, row);
+      if (!row) break;
+      this.history.remember(line, row);
     }
-    if (before.top < end) this.fetchLines(state);
+    if (this.scrolledTo === null) this.history.forgetSeen(state.top - this.linesKept(state));
+    else if (before.top < this.scrolledTo + state.rows.length) this.fetchLines(state);
+  }
+
+  // --- The panel's size
+
+  /**
+   * The size of the panel, which the terminal is shown at from now on, before its host knows; null
+   * for the size the terminal has in the window it is used in.
+   */
+  setSize(size: { cols: number; rows: number } | null): void {
+    if (size?.cols === this.size?.cols && size?.rows === this.size?.rows) return;
+    this.size = size;
+    if (!this.receiver.screen) return;
+    const was = this.screen;
+    this.fit();
+    const is = this.screen;
+    if (was?.cols === is?.cols && was?.rows.length === is?.rows.length) return;
+    this.scrolledTo = null;
+    this.selection.clear();
+    this.matches = [];
+    this.link = [];
+    this.redraw();
+  }
+
+  /** How many lines above the screen are kept: as many as it can take to fill a larger panel. */
+  private linesKept(screen: ScreenState): number {
+    const kept = screen.rows.length * SCREENS_KEPT;
+    return screen.modes.isAlternate ? 0 : Math.min(kept, screen.top - screen.historyStart);
+  }
+
+  /** Ask for the lines above the screen that were never seen, for the next resize. */
+  fillHistory(): void {
+    const { screen } = this.receiver;
+    if (!screen) return;
+    const first = screen.top - this.linesKept(screen);
+    for (let line = screen.top - 1; line >= first; line--) {
+      if (this.history.get(line)) continue;
+      this.history.want(first, line + 1, screen.generation);
+      return;
+    }
+  }
+
+  /** The host's screen with the lines known above it. */
+  private linesOf(screen: ScreenState): TerminalLines {
+    const above: ScreenRow[] = [];
+    const first = screen.top - this.linesKept(screen);
+    for (let line = screen.top - 1; line >= first; line--) {
+      const row = this.history.get(line);
+      if (!row) break;
+      above.push(row);
+    }
+    above.reverse();
+    return {
+      cols: screen.cols,
+      rows: screen.rows.length,
+      lines: [...above, ...screen.rows],
+      top: above.length,
+      cursorX: screen.cursorX,
+      cursorY: screen.cursorY,
+    };
+  }
+
+  /** Lay the host's screen out at the panel's size, where that is another. */
+  private fit(): void {
+    const { size } = this;
+    const { screen } = this.receiver;
+    const wasFitted = this.fitted !== null;
+    this.fitted = null;
+    if (size && screen && (size.cols !== screen.cols || size.rows !== screen.rows.length)) {
+      const before = this.linesOf(screen);
+      // Lines there are and that are not here yet: blank, rather than taken for the first ones.
+      const unknown = Math.min(
+        screen.modes.isAlternate ? 0 : screen.top - screen.historyStart - before.top,
+        screen.rows.length + size.rows,
+      );
+      const lines = [...Array.from({ length: unknown }, () => EMPTY_ROW), ...before.lines];
+      const top = before.top + unknown;
+      const after = resizeLines({ ...before, lines, top }, size, !isDrawnByProgram(screen.modes));
+      this.fitted = {
+        screen: {
+          ...screen,
+          cols: size.cols,
+          rows: Array.from(
+            { length: size.rows },
+            (_, row) => after.lines[after.top + row] ?? EMPTY_ROW,
+          ),
+          cursorX: after.cursorX,
+          cursorY: after.cursorY,
+        },
+        above: after.lines.slice(0, after.top),
+      };
+    }
+    if (wasFitted || this.fitted) this.stale = null;
+  }
+
+  /**
+   * The lines above `state`, the host's screen after a resize, by laying `before` and those above
+   * it out at that size: what the host did too. None where the program printed more than can be told.
+   */
+  private linesAfterResize(before: ScreenState, state: ScreenState): readonly ScreenRow[] {
+    const isResize = before.cols !== state.cols || before.rows.length !== state.rows.length;
+    if (!isResize || before.modes.isAlternate || state.modes.isAlternate) return [];
+    const size = { cols: state.cols, rows: state.rows.length };
+    const { lines, top } = resizeLines(this.linesOf(before), size, true);
+    const wanted = state.rows.slice(0, ROWS_TO_MATCH).map((row) => rowText(row).text);
+    // Erased: what was there did not move into the history.
+    if (wanted.every((text) => text === "")) return [];
+    for (let first = top; first < lines.length; first++) {
+      const isMatch = wanted.every((text, index) => {
+        const line = lines[first + index];
+        return line !== undefined && rowText(line).text === text;
+      });
+      if (isMatch) return lines.slice(Math.max(0, first - (state.top - state.historyStart)), first);
+    }
+    return [];
   }
 
   /** The number of the line at the top of the view. */
@@ -148,12 +290,15 @@ export class TerminalView {
     const { screen } = this;
     if (!screen) return null;
     if (line >= screen.top) return screen.rows[line - screen.top] ?? null;
-    return this.history.get(line);
+    return this.fitted?.above.at(line - screen.top) ?? this.history.get(line);
   };
 
   receiveHistory(page: HistoryPage): void {
     const { screen } = this;
-    if (!screen || !this.history.receive(page, this.firstLine(screen))) return;
+    // Also without a screen, or the page would count as asked for until the connection is lost.
+    const isWanted = this.history.receive(page, screen ? this.firstLine(screen) : page.first);
+    if (!isWanted || !screen) return;
+    this.fit();
     this.stale = null;
     this.redraw();
   }
@@ -394,15 +539,20 @@ export class TerminalView {
   /** The backend was replaced: its surfaces are gone. */
   dropSurface(): void {
     this.surface = null;
+    this.replaced = [];
     this.stale = null;
     this.redraw();
   }
 
-  /** Draw on `canvas` from now on. */
-  setCanvas(canvas: OffscreenCanvas): void {
-    this.surface?.dispose();
+  /**
+   * Draw on `canvas` from now on, which has `size` for as long as the view does: the page shows a
+   * canvas that gets another size at its old one for a frame, stretched.
+   */
+  setCanvas(canvas: OffscreenCanvas, size: { width: number; height: number }): void {
+    if (this.surface) this.replaced.push(this.surface);
     this.surface = null;
     this.canvas = canvas;
+    this.canvasSize = size;
     this.stale = null;
   }
 
@@ -413,6 +563,7 @@ export class TerminalView {
   release(): void {
     this.isReleased = true;
     this.receiver.release();
+    this.fitted = null;
     this.history.clear();
     this.dropCanvas();
     this.picture = null;
@@ -423,19 +574,34 @@ export class TerminalView {
 
   /** There is another connection: what was asked for on the last one, or on none, will not come. */
   askAgain(): void {
-    this.history.forgetRequests();
+    this.forgetRequests();
     if (this.screen) this.fetchLines(this.screen);
+  }
+
+  /** What was asked for will not come. */
+  forgetRequests(): void {
+    this.history.forgetRequests();
+  }
+
+  /** The canvases before the newest are not this view's any more. */
+  dropReplaced(): void {
+    for (const { surface } of this.replaced) surface.dispose();
+    this.replaced = [];
   }
 
   /** Leave the canvas blank for the next terminal to use it. */
   dropCanvas(): void {
-    this.surface?.dispose();
+    this.dropReplaced();
+    this.surface?.surface.dispose();
     this.surface = null;
     this.canvas = null;
   }
 
-  /** The picture to draw now, on this view's surface; null when there is none. */
-  paint(atlas: GlyphAtlas, backend: GpuBackend): { surface: GpuSurface; picture: Picture } | null {
+  /** The picture to draw now, on each of this view's surfaces; null when there is none. */
+  paint(
+    atlas: GlyphAtlas,
+    backend: GpuBackend,
+  ): { surface: GpuSurface; picture: Picture }[] | null {
     const { screen, canvas } = this;
     this.isDirty = false;
     if (!screen || !canvas) return null;
@@ -470,9 +636,18 @@ export class TerminalView {
     picture.background = this.colors.background;
     this.paintRows(picture, screen, atlas, this.colors);
     picture.rects = this.overlays(screen, atlas, this.colors);
-    this.surface ??= backend.createSurface(canvas);
-    this.surface.resize(cols * atlas.metrics.cellWidth, height * atlas.metrics.cellHeight);
-    return { surface: this.surface, picture };
+    if (!this.surface) {
+      // With its first picture, or it would show blank until then.
+      Object.assign(canvas, this.canvasSize);
+      this.surface = {
+        surface: backend.createSurface(canvas),
+        devicePixelRatio: this.look.devicePixelRatio,
+      };
+    }
+    // One for a display with other pixels keeps what it shows until its panel has another.
+    return [this.surface, ...this.replaced]
+      .filter(({ devicePixelRatio }) => devicePixelRatio === this.look.devicePixelRatio)
+      .map(({ surface }) => ({ surface, picture }));
   }
 
   private paintRows(
@@ -621,11 +796,3 @@ export class TerminalView {
     rect(x, y, width, height, pack(this.look.theme.foreground, 0x55));
   }
 }
-
-/** What is shown of a line that has not arrived yet. */
-const EMPTY_ROW: ScreenRow = {
-  cells: new Uint32Array(0),
-  combined: null,
-  extended: null,
-  isWrapped: false,
-};

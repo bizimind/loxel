@@ -32,6 +32,7 @@ import {
 /** How long a search may hold up the other sessions at a time, and every how many rows it looks. */
 const SLICE_MS = 4;
 const ROWS_A_CHECK = 64;
+const SPACE = 0x20;
 /**
  * Versions start at a random number, so that a renderer's version of an earlier session, or of
  * another host's, does not pass for one of this. It stays within three bytes as sent.
@@ -214,6 +215,29 @@ export class ScreenSource {
   /** Whether the program is in the middle of drawing a frame (synchronized output). */
   get isMidFrame(): boolean {
     return this.core.coreService.decPrivateModes.synchronizedOutput;
+  }
+
+  /** How many rows of the screen have any text. */
+  get filledRows(): number {
+    const { active } = this.core.buffers;
+    let filled = 0;
+    for (let y = 0; y < this.emulator.rows; y++) {
+      const data = active.lines.get(active.ybase + y)?._data ?? [];
+      const end = this.emulator.cols * CELL_WORDS;
+      for (let word = 0; word < end; word += CELL_WORDS) {
+        const content = data[word]! & (CODEPOINT_MASK | IS_COMBINED);
+        if (content === 0 || content === SPACE) continue;
+        filled++;
+        break;
+      }
+    }
+    return filled;
+  }
+
+  /** Whether the program will draw its screen again at another size. */
+  get isDrawnByProgram(): boolean {
+    const { buffers, coreService } = this.core;
+    return buffers.active !== this.normal || coreService.isCursorHidden;
   }
 
   /**

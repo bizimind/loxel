@@ -11,7 +11,6 @@ import {
   colorChannels,
   type GpuBackend,
   type GpuSurface,
-  makeRoom,
   type OnBackendLost,
   type Picture,
   RECT_WORDS,
@@ -167,7 +166,7 @@ class WebGpuSurface implements GpuSurface {
 
   constructor(
     private readonly device: GPUDevice,
-    private readonly canvas: OffscreenCanvas,
+    readonly canvas: OffscreenCanvas,
     layout: GPUBindGroupLayout,
     format: GPUTextureFormat,
   ) {
@@ -182,10 +181,6 @@ class WebGpuSurface implements GpuSurface {
     this.cells = new ItemBuffer(device, layout, this.frame);
     this.underlines = new ItemBuffer(device, layout, this.frame);
     this.rects = new ItemBuffer(device, layout, this.frame);
-  }
-
-  resize(width: number, height: number): void {
-    makeRoom(this.canvas, width, height);
   }
 
   setGrid({ cols, rows, metrics }: Picture): void {
@@ -402,7 +397,8 @@ export class WebGpuBackend implements GpuBackend {
     });
     const [width, height] = [cols * metrics.cellWidth, rows * metrics.cellHeight];
     pass.setViewport(0, 0, width, height, 0, 1);
-    pass.setScissorRect(0, 0, width, height);
+    const { canvas } = surface;
+    pass.setScissorRect(0, 0, Math.min(width, canvas.width), Math.min(height, canvas.height));
     this.textures.bind(pass);
     surface.cells.bind(pass);
     pass.setPipeline(this.pipelines.background);

@@ -431,13 +431,7 @@ export class Rig {
   async secondWindow(): Promise<Rig> {
     const known = new Set(await this.app.windows());
     await this.app.main.evaluate(({ app }) => void app.emit("new-window-for-tab"));
-    const deadline = performance.now() + 20_000;
-    let page: CdpTarget | undefined;
-    while (!page) {
-      if (performance.now() > deadline) throw new Error("No second window opened");
-      await Bun.sleep(100);
-      page = (await this.app.windows()).find((window) => !known.has(window));
-    }
+    const page = await this.app.newWindow(known);
     await page.send("Page.enable");
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: await pageProbeSource });
     const rig = new Rig(this.options, this.app, this.host, page, this.worktreePath, this.link);

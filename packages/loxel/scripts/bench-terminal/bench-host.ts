@@ -22,11 +22,13 @@ import type {
   SessionProgramRequest,
 } from "../../src/terminal-host/terminal-session";
 import {
+  type DrawSpec,
   HostCommandSchema,
   type HostScreen,
   type HostStats,
   type PlaySpec,
 } from "./bench-host-api";
+import { patternLine } from "./pattern";
 import { loadRecordings, type Recording } from "./recording";
 import { isSynthetic, type SyntheticName, syntheticRecording } from "./synthetic";
 
@@ -80,6 +82,9 @@ class ReplayProgram implements SessionProgram {
   bytes = 0;
   /** How often it was given another size. */
   resizes = 0;
+  resizedAt = 0;
+  private drawing: DrawSpec | null = null;
+  private redraw: Timer | null = null;
   /** What was typed into it since `take-input`. */
   input = "";
   size: { cols: number; rows: number };
@@ -102,12 +107,43 @@ class ReplayProgram implements SessionProgram {
   resize(cols: number, rows: number): void {
     this.size = { cols, rows };
     this.resizes++;
+    this.resizedAt = performance.timeOrigin + performance.now();
+    if (this.drawing) this.drawAfterResize(this.drawing);
     if (this.resizeReply) {
       this.emit(textEncoder.encode(`\x1b[2J\x1b[HSIZE ${this.resizes} END`));
     }
   }
 
+  draw(spec: DrawSpec | null): void {
+    if (this.redraw) clearTimeout(this.redraw);
+    if (this.drawing && !spec) {
+      const leave = this.drawing.isAlternate ? "\x1b[?1049l" : "\x1b[2J\x1b[H";
+      this.emit(textEncoder.encode(`${leave}\x1b[?25h`));
+    }
+    this.drawing = spec;
+    if (!spec) return;
+    this.emit(textEncoder.encode(`${spec.isAlternate ? "\x1b[?1049h" : ""}\x1b[?25l`));
+    this.emit(textEncoder.encode("\x1b[2J"));
+    this.drawScreen();
+  }
+
+  private drawScreen(): void {
+    const { cols, rows } = this.size;
+    const lines = Array.from({ length: rows }, (_, row) => patternLine(row, cols));
+    this.emit(textEncoder.encode(`\x1b[H${lines.join("\r\n")}`));
+  }
+
+  /** As a program does that is told of each resize, and answers the last. */
+  private drawAfterResize({ delayMs, gapMs }: DrawSpec): void {
+    this.redraw ??= setTimeout(() => {
+      this.redraw = null;
+      this.emit(textEncoder.encode("\x1b[2J\x1b[H"));
+      setTimeout(() => this.drawScreen(), gapMs);
+    }, delayMs);
+  }
+
   hangUp(): void {
+    if (this.redraw) clearTimeout(this.redraw);
     this.playback = null;
     this.exit.resolve(0);
     programs.delete(this.id);
@@ -226,7 +262,10 @@ function stats(): HostStats {
     rssBytes: process.memoryUsage.rss(),
     longestTickMs,
     sessions: Object.fromEntries(
-      [...programs].map(([id, { bytes, resizes, size }]) => [id, { bytes, resizes, ...size }]),
+      [...programs].map(([id, { bytes, resizes, resizedAt, size }]) => [
+        id,
+        { bytes, resizes, resizedAt, ...size },
+      ]),
     ),
   };
 }
@@ -249,6 +288,9 @@ Bun.serve({
           const program = programs.get(id);
           if (program) program.resizeReply = command.on;
         }
+        break;
+      case "draw":
+        for (const id of command.ids) programs.get(id)?.draw(command.spec);
         break;
       case "echo":
         for (const id of command.ids) {

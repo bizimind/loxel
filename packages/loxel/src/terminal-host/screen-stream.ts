@@ -31,6 +31,14 @@ const MAX_SETTLE_MS = 4;
 /** The longest a program can hold its screen back with synchronized output, as in xterm.js. */
 const MAX_HOLD_MS = 1000;
 /**
+ * For this long after a resize a program may clear the screen and draw it again with a pause
+ * between, which nobody is to see. The renderer shows what it has at the new size meanwhile.
+ */
+const MAX_REDRAW_MS = 150;
+/** It is drawn once it is about as full as it was, and has been quiet for this long. */
+const REDRAWN_SHARE = 0.75;
+const REDRAW_QUIET_MS = 4;
+/**
  * Frames sent ahead of a subscriber's rate, so that the last change of a burst does not wait for
  * its turn: at most this many, one more each `BONUS_REFILL_MS`, and never closer than `MIN_GAP_MS`.
  */
@@ -129,6 +137,18 @@ interface Subscriber {
   sent: number;
 }
 
+/** What a program did since a resize, for as long as it may still draw its screen again. */
+interface Resize {
+  /** When the last of them was. */
+  at: number;
+  /** When the first was that no frame followed yet. */
+  unsentSince: number;
+  /** How many rows had text before it. */
+  filled: number;
+  hasPrinted: boolean;
+  wasCleared: boolean;
+}
+
 const checksumOf = (row: CapturedRow | object): number => (row as CapturedRow).checksum;
 
 export class ScreenStream {
@@ -137,6 +157,7 @@ export class ScreenStream {
   private isDirty = true;
   private dirtySince = 0;
   private printedAt = 0;
+  private resize: Resize | null = null;
   private screen: CapturedScreen | null = null;
   private cancelTimer: (() => void) | null = null;
   private cancelExpiry: (() => void) | null = null;
@@ -246,6 +267,28 @@ export class ScreenStream {
     this.pump();
   }
 
+  /** The emulator is about to be resized. */
+  resizing(): void {
+    const at = this.clock.now();
+    if (this.resize) this.resize.at = at;
+    else this.resize = this.newResize(at, at);
+  }
+
+  private newResize(at: number, unsentSince: number): Resize {
+    const { filledRows: filled } = this.source;
+    return { at, unsentSince, filled, hasPrinted: false, wasCleared: false };
+  }
+
+  /** The emulator parsed output, which may have changed the screen. */
+  printed(): void {
+    const { resize } = this;
+    if (resize) {
+      resize.hasPrinted = true;
+      resize.wasCleared ||= this.isCleared(resize);
+    }
+    this.changed();
+  }
+
   /** The emulator changed: it parsed output, or was resized or cleared. */
   changed(): void {
     const now = this.clock.now();
@@ -304,6 +347,12 @@ export class ScreenStream {
     if (!this.isDirty && this.screen) return;
     const screen = this.source.capture();
     this.isDirty = false;
+    if (this.resize) {
+      // Another resize, or the answer to this one, may still be on its way.
+      const now = this.clock.now();
+      const isOver = now - this.resize.at >= MAX_REDRAW_MS;
+      this.resize = isOver ? null : this.newResize(this.resize.at, now);
+    }
     if (screen === this.screen) return;
     this.screen = screen;
     this.frames.clear();
@@ -341,7 +390,20 @@ export class ScreenStream {
   private settledAt(): number {
     if (!this.isDirty) return -Infinity;
     if (this.source.isMidFrame) return this.dirtySince + MAX_HOLD_MS;
-    return Math.min(this.printedAt + QUIET_MS, this.dirtySince + MAX_SETTLE_MS);
+    const settled = Math.min(this.printedAt + QUIET_MS, this.dirtySince + MAX_SETTLE_MS);
+    return this.resize ? Math.max(settled, this.redrawnAt(this.resize)) : settled;
+  }
+
+  private isCleared({ filled }: Resize): boolean {
+    return this.source.filledRows < filled * REDRAWN_SHARE;
+  }
+
+  /** When the program will have drawn its screen again after a resize, by what it did so far. */
+  private redrawnAt(resize: Resize): number {
+    const latest = resize.unsentSince + MAX_REDRAW_MS;
+    const isWaiting = !resize.hasPrinted && this.source.isDrawnByProgram;
+    if (isWaiting || this.isCleared(resize)) return latest;
+    return resize.wasCleared ? Math.min(latest, this.printedAt + REDRAW_QUIET_MS) : -Infinity;
   }
 
   /** When a subscriber's rate allows its next frame. */

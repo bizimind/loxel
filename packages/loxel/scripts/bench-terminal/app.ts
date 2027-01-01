@@ -34,6 +34,8 @@ export interface BenchApp {
   process: Subprocess;
   /** The app's windows, the first one first. */
   windows(): Promise<CdpTarget[]>;
+  /** The window that is not one of `known`, once there is one. */
+  newWindow(known: ReadonlySet<CdpTarget>): Promise<CdpTarget>;
   /** The app's main process: `require` works in what it evaluates. */
   main: MainProcess;
   close(): Promise<void>;
@@ -140,6 +142,15 @@ export async function launchBenchApp(options: LaunchOptions): Promise<BenchApp> 
       cdp,
       process: child,
       windows,
+      newWindow: async (known) => {
+        const deadline = performance.now() + 20_000;
+        for (;;) {
+          const opened = (await windows()).find((window) => !known.has(window));
+          if (opened) return opened;
+          if (performance.now() > deadline) throw new Error("No other window opened");
+          await Bun.sleep(100);
+        }
+      },
       main,
       close: async () => {
         main.close();

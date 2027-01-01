@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { createNoopLogger } from "@/api/log-entry-model";
 import type { TerminalState } from "@/api/terminal-stream";
@@ -1366,7 +1369,8 @@ describe("TerminalManager with clients that get screens", () => {
     const other = { ...COLORS, background: 0xffffff };
     manager.resize(id, streamed.sink, attachOptions.cols, attachOptions.rows);
     manager.setColors(id, streamed.sink, other);
-    expect(replies).toEqual([COLORS, null, COLORS, other]);
+    // The first answers came with the spawn.
+    expect(replies).toEqual([null, COLORS, other]);
   });
 
   test("a host that streams none gives them a state and output like any other", async () => {
@@ -1413,20 +1417,55 @@ describe("TerminalManager with clients that get screens", () => {
     expect(host.screens.supports(id)).toBe(true);
   });
 
-  test("a server that leaves takes the host's answers with it", async () => {
+  /** What the host is told about answering programs from now on. */
+  const watchReplies = ({ screens }: TerminalHost) => {
+    const replies: (TerminalColors | null)[] = [];
+    const setReplies = screens.setReplies.bind(screens);
+    screens.setReplies = (session, colors) => {
+      replies.push(colors);
+      setReplies(session, colors);
+    };
+    return replies;
+  };
+
+  test("a program is answered before its panel opens, as the last panel opened shows it", async () => {
+    process.env.SHELL = "/bin/bash";
+    const host = createHost();
+    const replies = watchReplies(host);
+    const manager = createManager([], host);
+    await manager.attach(crypto.randomUUID(), createRecordingSink().sink, withScreens);
+    const id = crypto.randomUUID();
+    const answer = join(tmpdir(), `loxel-answer-${id}`);
+    await manager.ensureSpawned(id, { ...attachOptions, command: `${ASK.trim()} > '${answer}'` });
+    await until(() => existsSync(answer) && readFileSync(answer, "utf8").includes("\n"));
+    expect(readFileSync(answer, "utf8")).toContain("told ]11;rgb:1414/1414/1414");
+    rmSync(answer);
+    await manager.attach(id, createRecordingSink().sink, attachOptions);
+    // That client parses, and answers from now on.
+    expect(replies).toEqual([null]);
+    // So does the next one, by all that is known.
+    const other = crypto.randomUUID();
+    await manager.ensureSpawned(other, attachOptions);
+    await manager.attach(other, createRecordingSink().sink, withScreens);
+    expect(replies).toEqual([null, COLORS]);
+  });
+
+  test("the host goes on answering when the server leaves, until the next one's client does", async () => {
     process.env.SHELL = "/bin/sh";
     const host = createHost();
     const id = crypto.randomUUID();
     await createManager([], host).attach(id, createRecordingSink().sink, withScreens);
-    const replies: unknown[] = [];
-    const { screens } = host;
-    const setReplies = screens.setReplies.bind(screens);
-    screens.setReplies = (session, colors) => {
-      replies.push([session, colors]);
-      setReplies(session, colors);
-    };
+    const replies = watchReplies(host);
     host.detachAll();
-    expect(replies).toEqual([[id, null]]);
+    expect(replies).toEqual([]);
+
+    const next = createManager([], host);
+    next.adopt(await host.list());
+    await next.attach(id, createRecordingSink().sink, attachOptions);
+    expect(replies).toEqual([null]);
+    // A server whose clients all parse the output does not say so.
+    host.stopReplies();
+    expect(replies).toEqual([null, null]);
   });
 });
 

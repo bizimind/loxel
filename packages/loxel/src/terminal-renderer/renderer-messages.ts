@@ -21,6 +21,11 @@ export interface PointerPlace {
   y: number;
 }
 
+export interface CanvasSize {
+  width: number;
+  height: number;
+}
+
 export type ToRenderer =
   | { type: "look"; look: TerminalLook; fonts: FontFaceSource[] }
   | {
@@ -34,9 +39,20 @@ export type ToRenderer =
   /** A canvas for some view to be shown on, by the number `show` names it with. */
   | { type: "canvas"; id: number; canvas: OffscreenCanvas }
   | { type: "drop-canvas"; id: number }
-  /** The panel is on screen: it gets frames from now on, drawn on canvas `canvas`. */
-  | { type: "show"; view: number; canvas: number }
+  /**
+   * The panel is on screen: it gets frames from now on, drawn on canvas `canvas`, which has this
+   * size in device pixels. One that is on screen already is drawn on the one it had too, where that
+   * is for the same display, until `settled`.
+   */
+  | { type: "show"; view: number; canvas: number; size: CanvasSize }
+  /** The page shows the view's newest canvas: the ones before it are not its any more. */
+  | { type: "settled"; view: number }
   | { type: "hide"; view: number }
+  /**
+   * The cells that fit in the panel now; null while another window decides the terminal's size,
+   * which it then has here too. Comes with every change, before the program hears of it.
+   */
+  | { type: "size"; view: number; size: { cols: number; rows: number } | null }
   /** Whether it has the keyboard, and the window the system's focus. */
   | { type: "focus"; view: number; isFocused: boolean }
   /** By lines, up when negative, or all the way. */
@@ -101,6 +117,8 @@ export type FromRenderer =
     }
   /** Keys to send to the program for the user. */
   | { type: "keys"; view: number; data: string }
+  /** The view was drawn on the canvas that `show` named, and can be seen on it. */
+  | { type: "drawn"; view: number; canvas: number }
   /** The view was hidden for a while and let go of its canvas, which is blank and free again. */
   | { type: "released"; view: number }
   | { type: "matches"; view: number; active: number; total: number }

@@ -29,6 +29,9 @@ export class SocketScreens implements TerminalScreens {
   /** What each subscription asked for last, to ask again of a host whose connection was lost. */
   private readonly subscriptions = new Map<number, ScreenSubscribeRequest>();
 
+  /** What was last said about each session's answers, to say again after a lost connection. */
+  private readonly replies = new Map<string, TerminalColors | null>();
+
   /** Sessions that ended lately, the oldest first. */
   private readonly ended = new Set<string>();
 
@@ -43,11 +46,17 @@ export class SocketScreens implements TerminalScreens {
    * ignores a subscription to one it no longer has.
    */
   noteEnded(id: string): void {
+    this.replies.delete(id);
     this.ended.delete(id);
     this.ended.add(id);
     if (this.ended.size <= MAX_ENDED) return;
     const [oldest] = this.ended;
     this.ended.delete(oldest!);
+  }
+
+  /** Session `id` was destroyed. */
+  forget(id: string): void {
+    this.replies.delete(id);
   }
 
   subscribe(request: ScreenSubscribeRequest): void {
@@ -106,20 +115,28 @@ export class SocketScreens implements TerminalScreens {
 
   setReplies(id: string, colors: TerminalColors | null): void {
     if (!this.supports(id)) return;
+    this.replies.set(id, colors);
     this.options.send({ type: "screen_replies", id, colors });
   }
 
-  /** The host dropped every subscription with the connection: what brings them back. */
+  /**
+   * What brings back the subscriptions, which the host dropped with the connection, and tells it
+   * what it missed about its answers.
+   */
   restoring(): ScreenCommand[] {
-    return [...this.subscriptions.values()].map((request) => ({
-      type: "screen_subscribe",
-      request,
-    }));
+    return [
+      ...[...this.replies].map(([id, colors]) => ({ type: "screen_replies" as const, id, colors })),
+      ...[...this.subscriptions.values()].map((request) => ({
+        type: "screen_subscribe" as const,
+        request,
+      })),
+    ];
   }
 
   /** The host is gone, and its subscriptions with it. */
   forgetAll(): void {
     this.subscriptions.clear();
+    this.replies.clear();
     this.ended.clear();
   }
 }
