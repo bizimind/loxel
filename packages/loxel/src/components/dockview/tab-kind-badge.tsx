@@ -3,14 +3,16 @@ import { cn } from "@/lib/utils";
 /**
  * Marks a tab's logo as that of a terminal or a browser page. A file, a page and a running program
  * can all have the same logo (Vite's), and a file's has no badge. Goes in a `relative` parent.
+ * A page's is on the left: sites draw a status in the right corners of their favicon, as GitHub does
+ * for a pull request's checks.
  */
 export function TabKindBadge({ kind }: { kind: "terminal" | "browser" }) {
   return (
     <svg
       viewBox="0 0 24 24"
       className={cn(
-        "absolute -right-1 -bottom-0.75 size-2.25",
-        kind === "terminal" ? "bg-foreground rounded-xs" : "bg-link rounded-full",
+        "absolute -bottom-0.75 size-2.25",
+        kind === "terminal" ? "bg-foreground -right-1 rounded-xs" : "bg-link -left-1 rounded-full",
       )}
       data-kind={kind}
       fill="none"

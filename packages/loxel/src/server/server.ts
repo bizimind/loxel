@@ -1247,8 +1247,15 @@ const terminalManager = new TerminalManager(terminalHosts, {
   isSequenceEnabled: isNotificationSequenceEnabled,
   toolchainEnvs,
   onNotification: (id, meta, payload) => {
+    // With no window open nothing looks for programs, and the last one found may have ended.
+    const program = clients.size > 0 ? programWatcher.programOf(id) : null;
     const notification = notificationStore.add({
-      source: { kind: "terminal", panelId: id, worktreePath: meta.worktreePath },
+      source: {
+        kind: "terminal",
+        panelId: id,
+        worktreePath: meta.worktreePath,
+        ...(program === null ? {} : { program }),
+      },
       title: payload.title,
       body: payload.body,
       urgency: payload.urgency ?? "normal",

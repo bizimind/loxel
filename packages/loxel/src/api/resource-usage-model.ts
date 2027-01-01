@@ -39,6 +39,8 @@ export const ProcessUsageSchema = ProcessIdentitySchema.extend({
   name: z.string(),
   /** The command line. */
   command: z.string(),
+  /** The known program (`TERMINAL_PROGRAMS`) it is, if it is one. */
+  program: z.string().optional(),
   owner: ProcessOwnerSchema,
   /** Percent of one core since the last sample. Null for the first sample. */
   cpuPercent: z.number().nullable(),

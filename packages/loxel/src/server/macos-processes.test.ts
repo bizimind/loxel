@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { listProcesses, listProcessesAsync } from "@/lib/process-tree";
 
@@ -129,6 +132,21 @@ describe.if(process.platform === "darwin")("on this computer", () => {
     );
     const differing = steady.filter((p) => fromPs.get(p.pid) !== p.foregroundGroup);
     expect(differing).toEqual([]);
+  });
+
+  test("finds the program of a process in a folder with a space in its name", async () => {
+    const root = mkdtempSync(join(tmpdir(), "loxel a b-"));
+    const script = join(root, "node_modules/vite/bin/vite.js");
+    await Bun.write(script, "await Bun.stdin.text()");
+    const proc = Bun.spawn([process.execPath, script], { stdin: "pipe", stdout: "ignore" });
+    try {
+      const listed = (await listAllProcesses()).filter(({ pid }) => pid === proc.pid);
+      expect((await readProcessDetails(listed)).get(proc.pid)?.program).toBe("vite");
+    } finally {
+      proc.kill();
+      await proc.exited;
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("reads the command and the environment of a process", async () => {

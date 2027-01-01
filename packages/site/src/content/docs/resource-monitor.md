@@ -11,7 +11,7 @@ It covers everything Loxel runs, in every project and window. Other apps aren't 
 
 ## Find what's heavy
 
-**By Worktree** shows a tree: project, worktree, then its terminals and browser pages. What Loxel runs for the worktree, language servers and [other tools](#git-and-other-tools), is under **Loxel internals**. It's dimmed, so your own work stands out, but a high number stays bright. Every worktree and tab is listed, also those you haven't opened since Loxel started. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU**, **Memory** or **Disk** to sort by own use instead, or drag the line beside its name to resize it.
+**By Worktree** shows a tree: project, worktree, then its terminals and browser pages. What Loxel runs for the worktree, language servers and [other tools](#git-and-other-tools), is under **Loxel internals**. It's dimmed, so your own work stands out, but a high number stays bright. Every worktree and tab is listed, also those you haven't opened since Loxel started. Terminals show the same logo as their tab, and a process shows the logo of the tool it runs, so a `node` that runs Vite shows Vite's. Open a terminal to see everything running in it, down to the last process an agent started. The heaviest come first; click a column to sort by it, right-click **CPU**, **Memory** or **Disk** to sort by own use instead, or drag the line beside its name to resize it.
 
 | Column        | What it shows                                                                                            |
 | ------------- | -------------------------------------------------------------------------------------------------------- |

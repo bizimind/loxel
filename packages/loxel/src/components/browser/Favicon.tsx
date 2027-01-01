@@ -75,7 +75,7 @@ export function Favicon({
   );
   if (!badge) return favicon;
   return (
-    <span className="relative mr-px shrink-0">
+    <span className="relative shrink-0">
       {favicon}
       {badge}
     </span>

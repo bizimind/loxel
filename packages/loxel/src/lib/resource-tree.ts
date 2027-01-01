@@ -130,6 +130,8 @@ export interface ResourceNode {
   pid?: number;
   /** The command line of a process. `detail` is shortened for display. */
   command?: string;
+  /** The known program (`TERMINAL_PROGRAMS`) of a process, or of all of a group. */
+  program?: string;
   /** The row and everything below it. */
   total: Usage;
   /** The row alone. Null if the row is not a process. */
@@ -260,7 +262,7 @@ function canEnd({ owner }: ProcessUsage): boolean {
 }
 
 function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceNode {
-  const { pid, started, name, command } = process;
+  const { pid, started, name, command, program } = process;
   return {
     id: processId(process),
     kind: "process",
@@ -268,6 +270,7 @@ function processNode(process: ProcessUsage, children: ResourceNode[]): ResourceN
     ...(command && command !== name ? { detail: command.slice(0, MAX_DETAIL_LENGTH) } : {}),
     pid,
     command,
+    ...(program ? { program } : {}),
     own: ownUsage(process),
     total: totalOf(process, children),
     children,
@@ -343,11 +346,13 @@ function groupNode(
   members: ResourceNode[],
 ): ResourceNode {
   const [first] = tops;
+  const program = members[0]?.program;
   return {
     id,
     kind: "group",
     label: name,
     count: members.length,
+    ...(program && members.every((member) => member.program === program) ? { program } : {}),
     ...(members.length > MAX_GROUP_ROWS ? { detail: `first ${MAX_GROUP_ROWS} listed` } : {}),
     own: sumUsage(members.map(({ own }) => own ?? NOTHING)),
     total: sumUsage(members.map(({ total }) => total)),
