@@ -24,7 +24,7 @@ Timed runs take a lock for the whole machine (`~/.cache/loxel-bench.lock`), so t
 
 ## Budgets
 
-[budgets.ts](../scripts/bench-terminal/budgets.ts) is the table: each row's metric, target and unit. The scenarios that fill them are in [scenarios.ts](../scripts/bench-terminal/scenarios.ts) and [run-scenario.ts](../scripts/bench-terminal/run-scenario.ts). `BENCH_SLOW=1` makes what a row measures slower on purpose ([sabotage.ts](../scripts/bench-terminal/sabotage.ts)), to see that the row notices. Do the same by hand with a suite after changing it: break what it checks and see it fail.
+[budgets.ts](../scripts/bench-terminal/budgets.ts) is the table: each row's metric, target and unit. The scenarios that fill them are in [scenarios.ts](../scripts/bench-terminal/scenarios.ts) and [run-scenario.ts](../scripts/bench-terminal/run-scenario.ts). A switch between terminals is timed from when dockview starts to bring the tab to the front, which it does in the frame after the press so that a press can become a drag. What a user waits for, from the press to the frame on screen, is in the scenario's detail (`press to pixels`), with the page's own work in it. `BENCH_SLOW=1` makes what a row measures slower on purpose ([sabotage.ts](../scripts/bench-terminal/sabotage.ts)), to see that the row notices. Do the same by hand with a suite after changing it: break what it checks and see it fail.
 
 ## Correctness
 

@@ -9,6 +9,7 @@ import { pathName } from "@/lib/project-file-helpers";
 import { confirmRestartTerminal } from "@/lib/restart-terminal";
 import { resumeTerminal } from "@/lib/resume-terminal";
 import { useRunningTerminals } from "@/queries/use-running-terminals";
+import { terminalRenderer } from "@/terminal-renderer/renderer-client";
 
 import { useLayoutServer } from "./panel-context";
 import { Tab, usePanelTitle } from "./tab";
@@ -64,6 +65,7 @@ export function TerminalTab(
       }
       title={title || "Terminal"}
       onRename={(newName) => props.api.setTitle(newName)}
+      onApproach={() => terminalRenderer.warm(terminalId)}
       titleTooltip={tooltip}
       trailing={
         isFrozen || otherHostBuild ? (

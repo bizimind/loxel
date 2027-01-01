@@ -191,12 +191,11 @@ class WebGpuSurface implements GpuSurface {
     this.device.queue.writeBuffer(this.frame, 0, new Uint32Array(grid));
   }
 
-  dispose(): void {
-    // Shrunk and cleared, so that whoever gets the canvas next does not show this picture first.
-    Object.assign(this.canvas, { width: 1, height: 1 });
+  dispose(background: number): void {
     const encoder = this.device.createCommandEncoder();
     const view = this.context.getCurrentTexture().createView();
-    const cleared = { view, loadOp: "clear", storeOp: "store" } as const;
+    const clearValue = [...colorChannels(background), 1];
+    const cleared = { view, loadOp: "clear", storeOp: "store", clearValue } as const;
     encoder.beginRenderPass({ colorAttachments: [cleared] }).end();
     this.device.queue.submit([encoder.finish()]);
     this.frame.destroy();

@@ -25,6 +25,13 @@ const row = (
 
 export const BUDGETS: readonly Budget[] = [
   row("B1", "Switch to a hidden terminal, p95 of the worst case", "≤ 16", "ms", atMost(16)),
+  row(
+    "B1-blank",
+    "Frames with a panel but not its text, 20 long-hidden switches",
+    "0",
+    "",
+    atMost(0),
+  ),
   row("B2", "Bytes sent for long-hidden terminals", "0", "B", atMost(0)),
   row("B3", "Renderer memory per long-hidden session", "≤ 50", "KB", atMost(50)),
   row("B4", "Main-thread time on terminals, per frame", "≤ 1", "ms", atMost(1)),

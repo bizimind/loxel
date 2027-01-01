@@ -56,7 +56,7 @@ Each subscription has a rate: 60 frames a second for the terminal with the keybo
 - **After a resize.** A program clears the screen and draws it again, with a pause between, which would show as a flash. For 150 ms after a resize a screen that lost much of its text is held back until it has it again, and so is one that a program laid out itself (`isDrawnByProgram`) until the program printed something, since the emulator wraps its lines in the meantime.
 - **Coming back.** A renderer says which version it has (`have`) when it subscribes, is shown again or reconnects, and the host keeps the screens a renderer may hold for 30 seconds after it leaves. The next frame is then the change since that one. A reconnecting worker puts its subscriptions in the address of the WebSocket request, so the newest screens come back with the handshake, after one round trip.
 
-Hiding a terminal keeps its screen, still updated, and its canvas in the worker for 10 seconds, so that switching back draws at once; after that only what names it is left, and `ScreenTerminal` drops its elements too.
+Hiding a terminal keeps its screen, still updated, and its canvas in the worker for 10 seconds, so that switching back draws at once; after that only what names it is left, and `ScreenTerminal` drops its elements too. The pointer coming over its tab brings all of it back (`warm`), since a click is likely to follow: screen, elements and picture are then there before the tab is pressed.
 
 ## When a panel changes size
 
@@ -73,7 +73,7 @@ A view draws nothing before it was told its size, so a terminal's first picture 
 
 ## Drawing
 
-- **One device.** The worker makes one WebGPU device, with a canvas context for each panel on screen. Without WebGPU it makes one WebGL2 context for the window, draws all terminals on one canvas, and copies each to its panel's. Handing a canvas to a worker takes the main thread milliseconds, so [canvas-pool.ts](../src/terminal-renderer/canvas-pool.ts) makes some while the window is idle and reuses them.
+- **One device.** The worker makes one WebGPU device, with a canvas context for each panel on screen. Without WebGPU it makes one WebGL2 context for the window, draws all terminals on one canvas, and copies each to its panel's. Handing a canvas to a worker takes the main thread milliseconds, and a canvas drawn on for the first time, or at a new size, is on display only some frames later. So [canvas-pool.ts](../src/terminal-renderer/canvas-pool.ts) makes some while the window is idle, keeps a few that were drawn on once at the sizes in use, and reuses them.
 - **Two lists for a terminal**: its cells, each a glyph and two colors, and its underlines. Only rows that changed are painted again and uploaded, and the shaders place every cell.
 - **The glyph atlas** holds each glyph once, as how much of each pixel it covers, and the shader colors it, so text in any color uses one glyph. A canvas draws text a little bolder or thinner by its color, in a few renderings that depend on the platform; [text-ink.ts](../src/terminal-renderer/text-ink.ts) asks the canvas which colors share one, and the atlas keeps a glyph for each in use. Emoji are kept in color. When the atlas is full it starts over.
 - **Like xterm.js.** Cell sizes, block and box characters, contrast, underlines, right-to-left order and the selection's blending follow what Loxel's patched xterm.js draws. `goldens.ts` ([TERMINAL_BENCHMARK.md](TERMINAL_BENCHMARK.md#correctness)) compares the two pixel by pixel.
@@ -107,7 +107,7 @@ A view draws nothing before it was told its size, so a terminal's first picture 
 ## Invariants
 
 - The renderer's screen, after each frame it acknowledges, equals the host's at that version.
-- A hidden terminal is sent nothing, and a window holds no history but what it scrolled to and a few screens beside each terminal on display.
+- A terminal hidden for long is sent nothing, unless the pointer is on its tab, and a window holds no history but what it scrolled to and a few screens beside each terminal on display.
 - What a view shows at its panel's size equals what the host will send for that size, unless the program prints or redraws meanwhile.
 - No message between host and renderer depends on the one before it having arrived, except a frame on the version it names.
 - Everything new in the host's protocol is behind its capability `screens`, so an older host or server works with a newer window, and the reverse.

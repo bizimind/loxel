@@ -6,7 +6,9 @@ import { ScreenSource } from "@/terminal-host/screen-source";
 import { encodeFrame, type HistoryPage } from "@/terminal-screen/screen-frame";
 import { DEFAULT_MODES, type ScreenState } from "@/terminal-screen/screen-model";
 import { blankRow, NULL_CONTENT, type ScreenRow } from "@/terminal-screen/screen-row";
+import { rowText } from "@/terminal-screen/screen-text";
 
+import { seededRandom } from "../../scripts/bench-terminal/synthetic";
 import type { TerminalLook } from "./terminal-look";
 import { TerminalView } from "./terminal-view";
 
@@ -101,8 +103,19 @@ function streamed(text: string, cols = 20, rows = 6) {
     source.renumber();
   };
   const shown = () => view.screenText().map((row) => row.trimEnd());
+  /** The lines above the screen that the view has another text for than the host. */
+  const wrongLines = () => {
+    const { first, end } = source.lines;
+    const { top } = view.receiver.screen!;
+    return source.readLines(first, end - first).rows.flatMap((row, index) => {
+      const known = first + index < top ? view.finalRowAt(first + index) : null;
+      return known && rowText(known).text !== rowText(row).text
+        ? [`${first + index}: ${rowText(known).text}, not ${rowText(row).text}`]
+        : [];
+    });
+  };
   print(text);
-  return { terminal, view, requests, send, print, resizeHost, shown };
+  return { view, requests, send, print, resizeHost, shown, wrongLines };
 }
 
 /** Lines as a program prints them, one after another, so that each is seen on the screen. */
@@ -151,6 +164,25 @@ describe("TerminalView at the size of its panel", () => {
     const wide = shown();
     send();
     expect(shown()).toEqual(wide);
+  });
+
+  test("what it keeps of the history is the host's after every resize", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const random = seededRandom(seed);
+      const below = (limit: number) => Math.floor(random() * limit);
+      const { view, print, resizeHost, send, wrongLines } = streamed("", 10 + below(20), 3);
+      for (let line = 0; line < 40; line++) {
+        const length = below(4) === 0 ? below(90) : below(12);
+        print(`${String.fromCodePoint(65 + (line % 26)).repeat(length)}\r\n`);
+      }
+      for (let step = 0; step < 3; step++) {
+        const size = { cols: 5 + below(36), rows: 2 + below(6) };
+        view.setSize(size);
+        resizeHost(size.cols, size.rows);
+        send();
+        expect({ seed, step, wrong: wrongLines() }).toEqual({ seed, step, wrong: [] });
+      }
+    }
   });
 
   test("leaves a full-screen program's lines as they are, and keeps its cursor in view", () => {

@@ -10,6 +10,9 @@ interface Point {
   y: number;
 }
 
+/** How long the pointer rests on what it came for before it presses: less than people take. */
+const AIM_MS = 60;
+
 export class PanelUser {
   private at: Point = { x: 0, y: 0 };
 
@@ -34,8 +37,14 @@ export class PanelUser {
   async clickTab(id: string): Promise<void> {
     await this.rig.page.waitFor(() => !benchProbe.isMoving(), [], { what: "the layout to rest" });
     this.at = await this.rig.page.evaluate((terminal) => benchProbe.tabOf(terminal), id);
+    await this.mouse("mouseMoved", false);
+    // Nobody presses in the millisecond that the pointer arrives.
+    await Bun.sleep(AIM_MS);
     await this.click();
   }
+
+  /** Go to the next tab of the group in use. */
+  nextTab = (): Promise<void> => this.press("]", ["meta", "shift"]);
 
   private async click(): Promise<void> {
     await this.mouse("mouseMoved", false);
@@ -88,6 +97,9 @@ export class PanelUser {
     await this.press("t", ["meta"]);
   }
 
-  /** Show the worktree at this place in the sidebar, the first being 1. */
-  showWorktree = (place: number): Promise<void> => this.press(String(place), ["ctrl", "alt"]);
+  /** Click a worktree in the sidebar. */
+  async showWorktree(worktreePath: string): Promise<void> {
+    this.at = await this.rig.page.evaluate((path) => benchProbe.worktreeEntry(path), worktreePath);
+    await this.click();
+  }
 }

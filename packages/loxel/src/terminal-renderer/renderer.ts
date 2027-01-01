@@ -25,7 +25,7 @@ import type {
 import { changedRows } from "./screen-mirror";
 import { ScreensConnection } from "./screens-connection";
 import { measureCell, type TerminalLook } from "./terminal-look";
-import { TerminalView } from "./terminal-view";
+import { sizeCanvas, TerminalView } from "./terminal-view";
 import { WebGlBackend } from "./webgl-backend";
 import { WebGpuBackend } from "./webgpu-backend";
 
@@ -106,6 +106,8 @@ export class TerminalRenderer {
   private readonly views = new Map<number, MountedView>();
   /** The canvases the page handed over, by number. */
   private readonly canvases = new Map<number, OffscreenCanvas>();
+  /** Those to draw on once there is something to draw with, and their sizes. */
+  private readonly unprepared = new Map<number, CanvasSize>();
   private readonly connections = new Map<string, ScreensConnection>();
   private look: TerminalLook | null = null;
   private atlas: GlyphAtlas | null = null;
@@ -174,6 +176,12 @@ export class TerminalRenderer {
     }
     if (message.type === "drop-canvas") {
       this.canvases.delete(message.id);
+      this.unprepared.delete(message.id);
+      return;
+    }
+    if (message.type === "prepare-canvas") {
+      this.unprepared.set(message.id, message.size);
+      this.prepareCanvases();
       return;
     }
     if (message.type === "retry-connections") {
@@ -189,7 +197,15 @@ export class TerminalRenderer {
     message: Exclude<
       ToRenderer,
       {
-        type: "look" | "mount" | "canvas" | "drop-canvas" | "retry-connections" | "window" | "ping";
+        type:
+          | "look"
+          | "mount"
+          | "canvas"
+          | "drop-canvas"
+          | "prepare-canvas"
+          | "retry-connections"
+          | "window"
+          | "ping";
       }
     >,
   ): void {
@@ -206,6 +222,9 @@ export class TerminalRenderer {
         return;
       case "hide":
         this.hide(mounted);
+        return;
+      case "warm":
+        this.warm(mounted, message.canvas, message.size);
         return;
       case "size":
         this.resize(mounted, message.size);
@@ -347,21 +366,39 @@ export class TerminalRenderer {
     }
   }
 
-  private show(mounted: MountedView, id: number, size: CanvasSize): void {
+  private prepareCanvases(): void {
+    const { backend, look } = this;
+    if (!backend || !look) return;
+    for (const [id, size] of this.unprepared) {
+      const canvas = this.canvases.get(id);
+      if (!canvas) continue;
+      sizeCanvas(canvas, size);
+      backend.createSurface(canvas).dispose(look.theme.background);
+    }
+    this.unprepared.clear();
+  }
+
+  /** Draw a view on canvas `id` from now on, if it is another. */
+  private moveTo(mounted: MountedView, id: number, size: CanvasSize): void {
     const { view } = mounted;
     const canvas = this.canvases.get(id);
-    if (canvas && canvas !== view.canvas) {
-      view.setCanvas(canvas, size);
-      mounted.newCanvas = id;
-      // The panel forgot it with its last canvas.
-      mounted.reported = "";
-      if (view.selection.range) this.reportSelection(mounted);
-    }
+    if (!canvas || canvas === view.canvas) return;
+    view.setCanvas(canvas, size);
+    mounted.newCanvas = id;
+    // The panel forgot it with its last canvas.
+    mounted.reported = "";
+    if (view.selection.range) this.reportSelection(mounted);
+  }
+
+  private show(mounted: MountedView, id: number, size: CanvasSize): void {
+    const { view } = mounted;
+    this.moveTo(mounted, id, size);
     if (view.isShown) {
       view.redraw();
       return;
     }
     view.isShown = true;
+    view.isWarm = false;
     mounted.isAwaited = true;
     if (mounted.releaseTimer !== null) clearTimeout(mounted.releaseTimer);
     mounted.releaseTimer = null;
@@ -392,6 +429,27 @@ export class TerminalRenderer {
     view.isShown = false;
     this.sendRate(mounted);
     this.dirty.delete(view);
+    this.keepForAWhile(mounted);
+  }
+
+  private warm(mounted: MountedView, id: number, size: CanvasSize): void {
+    const { view } = mounted;
+    if (view.isShown) return;
+    this.moveTo(mounted, id, size);
+    view.isWarm = true;
+    if (view.isReleased) {
+      view.isReleased = false;
+      this.sendRate(mounted);
+    }
+    this.startBackend();
+    view.redraw();
+    this.keepForAWhile(mounted);
+  }
+
+  /** Let a hidden view go once it was not wanted for a while. */
+  private keepForAWhile(mounted: MountedView): void {
+    const { view } = mounted;
+    if (mounted.releaseTimer !== null) clearTimeout(mounted.releaseTimer);
     mounted.releaseTimer = setTimeout(() => {
       mounted.releaseTimer = null;
       view.release();
@@ -589,6 +647,7 @@ export class TerminalRenderer {
           this.backend = backend;
           this.created++;
           for (const { view } of this.views.values()) view.dropSurface();
+          this.prepareCanvases();
         },
         (error: unknown) => this.post({ type: "unavailable", reason: String(error) }),
       )
@@ -635,7 +694,7 @@ export class TerminalRenderer {
   }
 
   private schedule(view: TerminalView): void {
-    if (!view.isShown) return;
+    if (!view.isShown && !view.isWarm) return;
     this.dirty.add(view);
     this.requestFrame();
   }
@@ -665,7 +724,7 @@ export class TerminalRenderer {
     const drawn: TerminalView[] = [];
     for (const view of views) {
       this.dirty.delete(view);
-      if (!view.isShown) continue;
+      if (!view.isShown && !view.isWarm) continue;
       const drawing = view.paint(atlas, backend);
       if (!drawing) continue;
       frames.push(...drawing);

@@ -57,8 +57,9 @@ export interface SeenTerminal {
 }
 
 export interface SeenFrame {
-  /** Milliseconds since the first frame. */
+  /** Milliseconds since the first frame, and on the clock of Chromium's processes. */
   at: number;
+  ticks: number;
   /** In the order of `paddings`; null for one that is not in the frame. */
   terminals: (SeenTerminal | null)[];
 }
@@ -286,7 +287,7 @@ const reader = {
           if (wanted.keepsPictures && isOff && pictures.length < MAX_PICTURES) {
             await keepPicture(picture, frames.length);
           }
-          frames.push({ at, terminals });
+          frames.push({ at, ticks: frame.timestamp / 1000, terminals });
           first.resolve();
         } catch (error) {
           failure ??= error;

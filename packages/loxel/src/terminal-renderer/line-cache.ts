@@ -12,16 +12,22 @@ export class LineCache {
   /** Pages asked for and not here yet, by their first line, with the request that did. */
   private readonly asked = new Map<number, number>();
   /**
-   * Lines as they last were on the screen, before they scrolled into the history. They may have
-   * changed since, so they are only shown until the host's own arrive.
+   * Lines as they last were on the screen, before they scrolled into the history. Those the program
+   * may have printed on since are only shown until the host's own arrive.
    */
-  private readonly lastSeen = new Map<number, ScreenRow>();
+  private readonly lastSeen = new Map<number, { row: ScreenRow; isFinal: boolean }>();
   private generation = -1;
 
   constructor(private readonly request: (first: number, count: number) => number) {}
 
   get(line: number): ScreenRow | null {
-    return this.lines.get(line) ?? this.lastSeen.get(line) ?? null;
+    return this.lines.get(line) ?? this.lastSeen.get(line)?.row ?? null;
+  }
+
+  /** A line that is here as the host has it. */
+  getFinal(line: number): ScreenRow | null {
+    const seen = this.lastSeen.get(line);
+    return this.lines.get(line) ?? (seen?.isFinal ? seen.row : null);
   }
 
   /** The lines are numbered anew. */
@@ -30,9 +36,9 @@ export class LineCache {
     this.generation = generation;
   }
 
-  /** `row` is about to leave the screen as line `line`. */
-  remember(line: number, row: ScreenRow): void {
-    if (!this.lines.has(line)) this.lastSeen.set(line, row);
+  /** `row` left the screen as line `line`, and is the last of it or may not be. */
+  remember(line: number, row: ScreenRow, isFinal = true): void {
+    if (!this.lines.has(line)) this.lastSeen.set(line, { row, isFinal });
   }
 
   /** Let go of the lines before `first` that were only seen. */

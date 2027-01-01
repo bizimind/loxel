@@ -157,6 +157,8 @@ class ItemBuffer {
   }
 }
 
+const cssColor = (color: number): string => `#${color.toString(16).padStart(6, "0")}`;
+
 class WebGlSurface implements GpuSurface {
   readonly context: OffscreenCanvasRenderingContext2D;
   readonly cells: ItemBuffer;
@@ -175,9 +177,10 @@ class WebGlSurface implements GpuSurface {
     this.rects = new ItemBuffer(gl);
   }
 
-  dispose(): void {
-    // Shrunk, which clears it, so that whoever gets the canvas next does not show this picture first.
-    Object.assign(this.canvas, { width: 1, height: 1 });
+  dispose(background: number): void {
+    const { context, canvas } = this;
+    context.fillStyle = cssColor(background);
+    context.fillRect(0, 0, canvas.width, canvas.height);
     for (const items of [this.cells, this.underlines, this.rects]) items.delete();
   }
 }
@@ -279,7 +282,7 @@ export class WebGlBackend implements GpuBackend {
       const { context } = surface;
       context.drawImage(canvas, x, y, w, h, 0, 0, w, h);
       // The rest of the panel's canvas, which is larger.
-      context.fillStyle = `#${picture.background.toString(16).padStart(6, "0")}`;
+      context.fillStyle = cssColor(picture.background);
       const { width: wide, height: tall } = context.canvas;
       context.fillRect(w, 0, Math.max(0, wide - w), h);
       context.fillRect(0, h, wide, Math.max(0, tall - h));

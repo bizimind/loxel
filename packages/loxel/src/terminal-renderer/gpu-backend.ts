@@ -28,7 +28,11 @@ export interface Picture {
  * fits, and the background around it.
  */
 export interface GpuSurface {
-  dispose(): void;
+  /**
+   * Let go of everything but the canvas, which is left with nothing but a background, 0xRRGGBB, for
+   * whoever gets it next.
+   */
+  dispose(background: number): void;
 }
 
 export interface GpuBackend {

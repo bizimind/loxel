@@ -32,6 +32,8 @@ export type ViewCommand = ToView extends infer Message
   : never;
 
 export interface ViewListener {
+  /** The user may show this hidden terminal next: `warm` the view, and have what holds it ready. */
+  onWarm(): void;
   /** The view was hidden for a while, and its canvas now belongs to another. */
   onReleased(): void;
   onMessage(message: ViewMessage): void;
@@ -48,6 +50,8 @@ export interface RendererView {
    * hidden for long, when a new one gets this size. It keeps the canvas until `onReleased`.
    */
   show(size: CanvasSize): HTMLCanvasElement;
+  /** As `show`, for a terminal that stays hidden for now. */
+  warm(size: CanvasSize): HTMLCanvasElement;
   /**
    * Have the terminal drawn on another canvas from now on, of this size, and return that. It is to
    * lie under the old one, which goes once the new one is sure to have a picture.
@@ -74,6 +78,7 @@ function bundledFonts(): FontFaceSource[] {
 }
 
 interface MountedView {
+  terminalId: string;
   listener: ViewListener;
   canvas: PooledCanvas | null;
   size: CanvasSize;
@@ -85,10 +90,11 @@ interface MountedView {
 class RendererClient {
   private worker: Worker | null = null;
   private readonly views = new Map<number, MountedView>();
-  private readonly canvases = new CanvasPool(
-    (id, canvas) => this.post({ type: "canvas", id, canvas }, [canvas]),
-    (id) => this.post({ type: "drop-canvas", id }),
-  );
+  private readonly canvases = new CanvasPool({
+    handOver: (id, canvas) => this.post({ type: "canvas", id, canvas }, [canvas]),
+    prepare: (id, size) => this.post({ type: "prepare-canvas", id, size }),
+    drop: (id) => this.post({ type: "drop-canvas", id }),
+  });
   private lastView = 0;
   private look: TerminalLook | null = null;
   private isUnavailable = false;
@@ -106,6 +112,13 @@ class RendererClient {
     this.canvases.fillSoon();
   }
 
+  /** The user may show a terminal next: have all of it ready but for its panel. */
+  warm(terminalId: string): void {
+    for (const { terminalId: id, isShown, listener } of this.views.values()) {
+      if (id === terminalId && !isShown) listener.onWarm();
+    }
+  }
+
   /** Add a terminal, hidden at first; null when the renderer cannot draw in this window. */
   mount(
     options: { terminalId: string; socketUrl: string },
@@ -115,6 +128,7 @@ class RendererClient {
     this.start();
     const view = ++this.lastView;
     const mounted: MountedView = {
+      terminalId: options.terminalId,
       listener,
       canvas: null,
       size: { width: 1, height: 1 },
@@ -124,20 +138,29 @@ class RendererClient {
     this.views.set(view, mounted);
     this.post({ type: "mount", view, ...options });
     const isMounted = () => this.views.get(view) === mounted;
+    const canvasFor = (size: CanvasSize): PooledCanvas => {
+      if (!mounted.canvas) {
+        mounted.canvas = this.canvases.take(size);
+        mounted.size = size;
+      }
+      return mounted.canvas;
+    };
     return {
       show: (size) => {
-        if (!mounted.canvas) {
-          mounted.canvas = this.canvases.take();
-          mounted.size = size;
-        }
+        const canvas = canvasFor(size);
         mounted.isShown = true;
-        if (isMounted()) this.showOn(view, mounted.canvas, mounted.size);
-        return mounted.canvas.element;
+        if (isMounted()) this.showOn(view, canvas, mounted.size);
+        return canvas.element;
+      },
+      warm: (size) => {
+        const canvas = canvasFor(size);
+        if (isMounted()) this.post({ type: "warm", view, canvas: canvas.id, size: mounted.size });
+        return canvas.element;
       },
       changeCanvas: (size) => {
         if (!mounted.canvas || !isMounted()) return null;
         mounted.replaced.push(mounted.canvas);
-        mounted.canvas = this.canvases.take();
+        mounted.canvas = this.canvases.take(size);
         mounted.size = size;
         // A hidden one is given it when it is shown.
         if (mounted.isShown) this.showOn(view, mounted.canvas, size);

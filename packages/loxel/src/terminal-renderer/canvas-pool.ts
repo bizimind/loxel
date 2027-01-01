@@ -1,12 +1,20 @@
 /**
- * Canvases already handed to the render worker, for terminals about to be shown: handing one over
- * takes milliseconds of the main thread, more than everything else a terminal does there. Some are
- * made while the window is idle, and the ones terminals give back are used again.
+ * Canvases already handed to the render worker, for terminals about to be shown. Handing one over
+ * takes milliseconds of the main thread, more than everything else a terminal does there. And what
+ * is drawn on a canvas for the first time, or for the first time at another size, is on display only
+ * some frames later, with the panel blank until then. So some are made while the window is idle, a
+ * few of them drawn on once at the sizes in use, and those that terminals give back are used again.
  */
+import type { CanvasSize } from "./renderer-messages";
 
-/** Ready for a switch to a worktree with this many terminals on screen. */
+/** Made ahead, for a switch to a worktree with this many terminals on screen. */
 const SPARE = 8;
-const MAX_KEPT = 32;
+/**
+ * How many are kept ready at the last size asked for, and at the one before it. Each holds as much of
+ * the GPU's memory as one on display.
+ */
+const READY = [2, 1] as const;
+const MAX_READY = 4;
 /** How long the worker has to blank a canvas before another terminal shows on it. */
 const SETTLE_MS = 200;
 
@@ -14,40 +22,91 @@ export interface PooledCanvas {
   /** Names it to the worker. */
   id: number;
   element: HTMLCanvasElement;
+  /** What it was drawn on at; null for one that never was. */
+  size: CanvasSize | null;
 }
 
+export interface CanvasPoolOptions {
+  /** Give a new canvas to the worker. */
+  handOver: (id: number, canvas: OffscreenCanvas) => void;
+  /** Have the worker draw the background on a canvas at a size. */
+  prepare: (id: number, size: CanvasSize) => void;
+  drop: (id: number) => void;
+}
+
+const isSame = (one: CanvasSize | null, other: CanvasSize): boolean =>
+  one?.width === other.width && one.height === other.height;
+
 export class CanvasPool {
+  /** The one given back or made last at the end. */
   private free: { canvas: PooledCanvas; since: number }[] = [];
+  private sizes: CanvasSize[] = [];
   private lastId = 0;
   private fillRequest = 0;
 
-  constructor(
-    /** Give a new canvas to the worker. */
-    private readonly handOver: (id: number, canvas: OffscreenCanvas) => void,
-    private readonly drop: (id: number) => void,
-  ) {}
+  constructor(private readonly options: CanvasPoolOptions) {}
 
-  take(): PooledCanvas {
+  take(size: CanvasSize): PooledCanvas {
+    this.sizes = [size, ...this.sizes.filter((known) => !isSame(known, size))].slice(
+      0,
+      READY.length,
+    );
     this.fillSoon();
-    const ready = this.free.findIndex(({ since }) => performance.now() - since > SETTLE_MS);
-    if (ready >= 0) return this.free.splice(ready, 1)[0]!.canvas;
-    return this.create();
+    const isSettled = ({ since }: { since: number }) => performance.now() - since > SETTLE_MS;
+    const ready = this.free.findIndex((one) => isSettled(one) && isSame(one.canvas.size, size));
+    const index =
+      ready >= 0 ? ready : this.free.findIndex((one) => isSettled(one) && !one.canvas.size);
+    const canvas = index >= 0 ? this.free.splice(index, 1)[0]!.canvas : this.create();
+    canvas.size = size;
+    return canvas;
   }
 
+  /** The worker blanks it meanwhile. */
   give(canvas: PooledCanvas): void {
     canvas.element.remove();
-    if (this.free.length < MAX_KEPT) this.free.push({ canvas, since: performance.now() });
-    else this.drop(canvas.id);
+    this.free.push({ canvas, since: performance.now() });
+    this.dropOld();
   }
 
-  /** Make spare canvases one at a time, whenever the window has nothing to do. */
+  private dropOld(): void {
+    const ready = this.free.filter(({ canvas }) => canvas.size);
+    for (const { canvas } of ready.slice(0, Math.max(0, ready.length - MAX_READY))) {
+      this.free = this.free.filter((one) => one.canvas !== canvas);
+      this.options.drop(canvas.id);
+    }
+  }
+
+  /** Make what is missing one at a time, whenever the window has nothing to do. */
   fillSoon(): void {
-    if (this.fillRequest || this.free.length >= SPARE) return;
+    if (this.fillRequest) return;
+    const readyAt = (used: CanvasSize) =>
+      this.free.filter((one) => isSame(one.canvas.size, used)).length;
+    const size = this.sizes.find((used, index) => readyAt(used) < READY[index]!);
+    const isShort = this.free.filter(({ canvas }) => !canvas.size).length < SPARE;
+    if (!size && !isShort) return;
     this.fillRequest = requestIdleCallback(() => {
       this.fillRequest = 0;
-      if (this.free.length < SPARE) this.free.push({ canvas: this.create(), since: -Infinity });
+      const canvas = this.create();
+      canvas.size = size ?? null;
+      if (size) this.prepare(canvas, size);
+      this.free.push({ canvas, since: size ? performance.now() : -Infinity });
+      this.dropOld();
       this.fillSoon();
     });
+  }
+
+  /**
+   * Draw on a canvas, and have the page show it in a corner of no size: only what was on display
+   * once is there at once the next time.
+   */
+  private prepare({ id, element }: PooledCanvas, size: CanvasSize): void {
+    Object.assign(element.style, { width: `${size.width}px`, height: `${size.height}px` });
+    const corner = document.createElement("div");
+    corner.className = "pointer-events-none fixed top-0 left-0 -z-10 h-px w-px overflow-hidden";
+    corner.append(element);
+    document.body.append(corner);
+    this.options.prepare(id, size);
+    setTimeout(() => corner.remove(), SETTLE_MS);
   }
 
   /** The worker is gone, and every canvas with it. */
@@ -61,7 +120,7 @@ export class CanvasPool {
     element.width = 1;
     element.height = 1;
     const id = ++this.lastId;
-    this.handOver(id, element.transferControlToOffscreen());
-    return { id, element };
+    this.options.handOver(id, element.transferControlToOffscreen());
+    return { id, element, size: null };
   }
 }

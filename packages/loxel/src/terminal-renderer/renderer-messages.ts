@@ -39,6 +39,8 @@ export type ToRenderer =
   /** A canvas for some view to be shown on, by the number `show` names it with. */
   | { type: "canvas"; id: number; canvas: OffscreenCanvas }
   | { type: "drop-canvas"; id: number }
+  /** Draw the background on a canvas at a size, so that what is drawn later shows at once. */
+  | { type: "prepare-canvas"; id: number; size: CanvasSize }
   /**
    * The panel is on screen: it gets frames from now on, drawn on canvas `canvas`, which has this
    * size in device pixels. One that is on screen already is drawn on the one it had too, where that
@@ -48,6 +50,11 @@ export type ToRenderer =
   /** The page shows the view's newest canvas: the ones before it are not its any more. */
   | { type: "settled"; view: number }
   | { type: "hide"; view: number }
+  /**
+   * The user may show a hidden panel next: have its screen here for a while, and drawn on `canvas`,
+   * as `show` does.
+   */
+  | { type: "warm"; view: number; canvas: number; size: CanvasSize }
   /**
    * The cells that fit in the panel now; null while another window decides the terminal's size,
    * which it then has here too. Comes with every change, before the program hears of it.

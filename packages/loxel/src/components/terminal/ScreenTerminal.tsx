@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 
 import { wsClientOf } from "@/api/client";
 import { SCREENS_SOCKET_PATH } from "@/api/screen-protocol";
@@ -300,6 +301,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
             if (received.type === "state") link.state = received.state;
             link.body?.onMessage(received);
           },
+          onWarm: () => warm(),
           onReleased: () => {
             link.canvas = null;
             setHasBody(false);
@@ -346,6 +348,17 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       const canvas = link.view.show(size);
       if (canvas !== link.canvas) link.place(canvas, size, devicePixelRatio);
       else keepCanvasFit();
+      // Now, or the panel would show without its terminal for a frame or more.
+      if (link.body) setHasBody(true);
+      else flushSync(() => setHasBody(true));
+    };
+    /** Have a hidden terminal ready in its panel, which is then all there is to show. */
+    const warm = () => {
+      if (link.isShown || link.canvas || !link.view) return;
+      const { devicePixelRatio } = latestRef.current.look;
+      const size = canvasSizeFor(areaIn(panelApi), devicePixelRatio);
+      showSize();
+      link.place(link.view.warm(size), size, devicePixelRatio);
       setHasBody(true);
     };
 

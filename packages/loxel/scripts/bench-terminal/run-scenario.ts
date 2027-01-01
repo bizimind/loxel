@@ -26,6 +26,7 @@ import {
   remoteRecovery,
   runGrid,
   stuck,
+  switchesOnScreen,
   switchLatencies,
   transitions,
 } from "./scenarios";
@@ -84,20 +85,23 @@ async function withRig(rig: Rig, run: (rig: Rig) => Promise<Values>): Promise<Va
   }
 }
 
-const switching: Scenario = async (start) =>
-  withRig(await start({ window: BIG_WINDOW }), async (rig) => {
+const switching: Scenario = async (start, path): Promise<Values> => {
+  const detail: Record<string, unknown> = {};
+  let worst = 0;
+  await withRig(await start({ window: BIG_WINDOW }), async (rig) => {
     const cases = {
-      "empty, just hidden": [0, 2000, false],
-      "empty, long hidden": [0, LONG_HIDDEN_MS, true],
-      "50,000 lines, just hidden": [50_000, 2000, false],
-      "50,000 lines, long hidden": [50_000, LONG_HIDDEN_MS, true],
+      "empty, just hidden": [0, 2000, false, false],
+      "empty, long hidden": [0, LONG_HIDDEN_MS, true, false],
+      "50,000 lines, just hidden": [50_000, 2000, false, false],
+      "50,000 lines, long hidden": [50_000, LONG_HIDDEN_MS, true, false],
+      "empty, long hidden, by keyboard": [0, LONG_HIDDEN_MS, true, true],
     } as const;
-    const detail: Record<string, unknown> = {};
-    let worst = 0;
-    for (const [name, [scrollbackLines, hiddenMs, busyWhileHidden]] of Object.entries(cases)) {
+    for (const [name, [scrollbackLines, hiddenMs, busyWhileHidden, isByKey]] of Object.entries(
+      cases,
+    )) {
       const latencies = await switchLatencies(
         rig,
-        { scrollbackLines, hiddenMs, busyWhileHidden },
+        { scrollbackLines, hiddenMs, busyWhileHidden, isByKey },
         20,
       );
       detail[name] = summary(latencies);
@@ -105,9 +109,25 @@ const switching: Scenario = async (start) =>
       const [rest = ""] = await rig.terminalIds();
       await rig.page.evaluate((keep) => benchProbe.closeAll(keep), [rest]);
     }
-    const [size] = Object.values((await rig.host.stats()).sessions);
-    return { rows: { B1: worst }, detail: { ...detail, size } };
+    detail.size = Object.values((await rig.host.stats()).sessions)[0];
+    return { rows: {}, detail: {} };
   });
+  // The frames are read in the worker's own terms, which xterm.js's has none of.
+  if (path === "xterm") return { rows: { B1: worst }, detail };
+  let lateFrames = 0;
+  for (const isByKey of [false, true]) {
+    await withRig(await start({ window: { width: 1400, height: 900 } }), async (rig) => {
+      const seen = await switchesOnScreen(rig, { hiddenMs: LONG_HIDDEN_MS, rounds: 2, isByKey });
+      lateFrames += seen.lateFrames.reduce((sum, frames) => sum + frames, 0);
+      detail[isByKey ? "key to pixels" : "press to pixels"] = {
+        ...summary(seen.latencies),
+        lateFrames: seen.lateFrames,
+      };
+      return { rows: {}, detail: {} };
+    });
+  }
+  return { rows: { B1: worst, "B1-blank": lateFrames }, detail };
+};
 
 async function smallValues(rig: Rig): Promise<Values> {
   await rig.open(9);

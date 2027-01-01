@@ -16,7 +16,10 @@ export interface TerminalLines {
   cursorY: number;
 }
 
-/** A line with nothing on it, of any width. */
+/**
+ * A line with nothing on it, of any width. It also stands for lines that are not known: what goes on
+ * from one is not taken for a part of it.
+ */
 export const EMPTY_ROW: ScreenRow = {
   cells: new Uint32Array(0),
   combined: null,
@@ -74,7 +77,7 @@ function widen(after: TerminalLines, oldCols: number): TerminalLines {
   let end = 0;
   for (let start = 0; start < after.lines.length; start = end) {
     end = start + 1;
-    while (after.lines[end]?.isWrapped) end++;
+    if (after.lines[start] !== EMPTY_ROW) while (after.lines[end]?.isWrapped) end++;
     const wrapped = after.lines.slice(start, end);
     // The program draws the line it is on again itself.
     const isTouched = wrapped.length > 1 && (cursor < start || cursor >= end);
@@ -100,7 +103,9 @@ function narrow(after: TerminalLines, oldCols: number): TerminalLines {
   let added = 0;
   const wrappedAt = new Map<number, { end: number; lines: ScreenRow[] }>();
   for (let end = after.lines.length, start = end - 1; end > 0; end = start, start--) {
-    while (start > 0 && after.lines[start]!.isWrapped) start--;
+    while (start > 0 && after.lines[start]!.isWrapped && after.lines[start - 1] !== EMPTY_ROW) {
+      start--;
+    }
     const wrapped = after.lines.slice(start, end);
     if (wrapped.length === 1 && lengthOf(wrapped[0]!, oldCols) <= cols) continue;
     // The program draws the line it is on again itself. As in xterm.js, where that is moves with

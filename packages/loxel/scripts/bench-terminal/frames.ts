@@ -27,12 +27,20 @@ export class FrameRecorder {
   private constructor(
     private readonly rig: Rig,
     private readonly window: CdpTarget,
-    private readonly ids: readonly string[],
+    /** How many terminals are told apart. */
+    private readonly count: number,
     private readonly size: { width: number; height: number; padding: number },
   ) {}
 
-  /** Get ready to record terminals `ids`, whose panels get a padding each can be told by. */
-  static async start(rig: Rig, ids: readonly string[]): Promise<FrameRecorder> {
+  /**
+   * Get ready to record terminals `ids`, whose panels get a padding each can be told by. Tabs of one
+   * group, of which one is on screen at a time, are taken for one (`isOneGroup`).
+   */
+  static async start(
+    rig: Rig,
+    ids: readonly string[],
+    { isOneGroup = false } = {},
+  ): Promise<FrameRecorder> {
     const known = new Set(await rig.app.windows());
     const url = `${demoServer(rig.options.instance)}/frame-recorder`;
     await rig.app.main.evaluate(({ BrowserWindow, session }, address) => {
@@ -77,7 +85,7 @@ export class FrameRecorder {
           .join("\n");
         document.head.append(style);
       },
-      ids.map((id, index) => ({ id, css: PADDINGS[index]!.css })),
+      ids.map((id, index) => ({ id, css: PADDINGS[isOneGroup ? 0 : index]!.css })),
     );
     // Of the display's own pixels: a frame for another display is scaled to as many.
     const size = await rig.page.evaluate(() => ({
@@ -85,7 +93,7 @@ export class FrameRecorder {
       height: Math.round(innerHeight * devicePixelRatio),
       padding: Math.round(12 * devicePixelRatio),
     }));
-    return new FrameRecorder(rig, window, ids, size);
+    return new FrameRecorder(rig, window, isOneGroup ? 1 : ids.length, size);
   }
 
   /** Record what is presented from before `action` until `settle` is done. */
@@ -104,7 +112,7 @@ export class FrameRecorder {
     } = {},
   ): Promise<{ frames: SeenFrame[]; skipped: number; scaledAt: number | null }> {
     const { size } = this;
-    const paddings = this.ids.map((_, index) => PADDINGS[index]!.luma);
+    const paddings = PADDINGS.slice(0, this.count).map(({ luma }) => luma);
     await this.window.evaluate((options) => frameReader.start(options), {
       ...size,
       paddings,

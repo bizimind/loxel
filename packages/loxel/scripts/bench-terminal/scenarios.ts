@@ -3,13 +3,17 @@
  * rows of the budget table. They run the same on both renderers.
  */
 import { FRAME_MS } from "./budgets";
+import type { SeenFrame } from "./frame-reader";
+import { FrameRecorder, PATTERN_COLORS } from "./frames";
 import { type MainThreadReport, watchMainThread } from "./main-thread";
 import type { PageProbe } from "./page-probe";
 import { PanelUser } from "./panel-user";
+import { lineOfCells, patternLine } from "./pattern";
 import { clockNow, type Rig } from "./rig";
 import { styledRow, seededRandom } from "./synthetic";
+import type { WorkerProbe } from "./worker-probe";
 
-declare const benchProbe: PageProbe;
+declare const benchProbe: PageProbe & Pick<WorkerProbe, "cellSize">;
 
 /** Recorded agents, small enough for a cell of the 64-terminal grid. */
 const AGENTS = ["claude-90x21", "codex-90x21", "codex-120x40", "claude-120x40"];
@@ -50,18 +54,22 @@ export interface SwitchCase {
   hiddenMs: number;
   /** Whether it printed heavily while hidden. */
   busyWhileHidden: boolean;
+  /** With the key for the next tab, which gives no warning, instead of a click on its own. */
+  isByKey?: boolean;
 }
 
-/** Activation of a hidden terminal to its first correct frame, in milliseconds. */
+/**
+ * Hidden terminals brought to the front: from when dockview starts to, a frame after the press of the
+ * tab or the key, to the terminal's first correct frame, in milliseconds.
+ */
 export async function switchLatencies(
   rig: Rig,
-  { scrollbackLines, hiddenMs, busyWhileHidden }: SwitchCase,
+  { scrollbackLines, hiddenMs, busyWhileHidden, isByKey = false }: SwitchCase,
   samples: number,
 ): Promise<number[]> {
   const [rest = "", ...ids] = [...(await rig.terminalIds()).slice(0, 1), ...(await rig.open(4))];
   const user = new PanelUser(rig);
   const show = (id: string) => user.clickTab(id);
-  await rig.page.evaluate(() => benchProbe.watchInput());
   // Each is shown once, so it has its size.
   for (const id of ids) {
     await show(id);
@@ -86,13 +94,107 @@ export async function switchLatencies(
       await rig.host.emit([id], markedScreen(cols, rows, mark));
       // Past the frame a terminal still streaming would draw it in, and off the frame clock.
       await Bun.sleep(80 + Math.random() * 17);
-      latencies.push(await sinceInput(rig, id, mark, () => show(id)));
+      await rig.page.evaluate((terminal) => benchProbe.watchActivation(terminal), id);
+      const act = () => (isByKey ? user.nextTab() : show(id));
+      const { shownAt } = await rig.untilShown(id, mark, act);
+      const activatedAt = await rig.page.evaluate(() => benchProbe.activatedAt());
+      if (activatedAt === null) throw new Error("The tab was not brought to the front");
+      latencies.push(shownAt - activatedAt);
       await Bun.sleep(50);
-      await show(rest);
+      // The next tab is one on from the last; otherwise all start from the same one.
+      if (!isByKey || id === ids.at(-1)) await show(rest);
       await Bun.sleep(50);
     }
   }
   return latencies;
+}
+
+export interface SwitchesOnScreen {
+  /** From the press of the tab, or the key, to the first frame presented with the right screen. */
+  latencies: number[];
+  /** Of each switch, the frames that showed the panel without it. */
+  lateFrames: number[];
+}
+
+/**
+ * Switches between tabs that were hidden for `hiddenMs`, by clicking them or with the keyboard, as
+ * the frames that the window presents show them.
+ */
+export async function switchesOnScreen(
+  rig: Rig,
+  { hiddenMs, rounds, isByKey }: { hiddenMs: number; rounds: number; isByKey: boolean },
+): Promise<SwitchesOnScreen> {
+  const user = new PanelUser(rig);
+  const ratio = await rig.page.evaluate(() => devicePixelRatio);
+  const size = await rig.drawing.waitFor((dpr) => benchProbe.cellSize(dpr), [ratio], {
+    what: "the font",
+  });
+  const cells = [{ width: size.width * ratio, height: size.height * ratio, scrollbar: 14 * ratio }];
+  const ids = [...(await rig.terminalIds()).slice(0, 1), ...(await rig.open(5))];
+  for (const id of ids) {
+    await user.clickTab(id);
+    await Bun.sleep(200);
+  }
+  const { cols, rows } = (await rig.host.stats()).sessions[ids[0]!]!;
+  const recorder = await FrameRecorder.start(rig, ids, { isOneGroup: true });
+  const offset = await ticksOffset(rig);
+  await rig.page.evaluate(() => benchProbe.watchInput());
+  const result: SwitchesOnScreen = { latencies: [], lateFrames: [] };
+  for (let round = 0; round < rounds; round++) {
+    // The last tab is on screen: a step on from it is the first.
+    await Bun.sleep(hiddenMs);
+    for (const [index, id] of ids.slice(0, -1).entries()) {
+      // Every terminal has other lines each time, so none is taken for another or for an older one.
+      const first = (round * ids.length + index) * 5;
+      const lines = Array.from({ length: rows }, (_, row) =>
+        patternLine((first + row) % 256, cols),
+      );
+      await rig.host.emit([id], `${PATTERN_COLORS}\x1b[2J\x1b[H${lines.join("\r\n")}`);
+      await Bun.sleep(150);
+      await rig.page.evaluate(() => void benchProbe.takeInputs());
+      const { frames } = await recorder.record(
+        cells,
+        () => (isByKey ? user.nextTab() : user.clickTab(id)),
+        () => Bun.sleep(150),
+      );
+      const [input] = await rig.page.evaluate(() => benchProbe.takeInputs());
+      if (!input) throw new Error("The switch never reached the page");
+      const isRight = ({ terminals }: SeenFrame) =>
+        [2, rows - 3].every(
+          (row) => lineOfCells(terminals[0]?.rows[row] ?? "") === (first + row) % 256,
+        );
+      const after = frames.filter(({ ticks }) => ticks + offset > input.at);
+      const shown = after.findIndex(isRight);
+      if (shown < 0) throw new Error("A terminal did not show its screen");
+      result.latencies.push(after[shown]!.ticks + offset - input.at);
+      // Before it, frames still show the tab it was switched from, with its own text.
+      const isEmpty = ({ terminals }: SeenFrame) =>
+        !!terminals[0] && !terminals[0].rows.some((row) => row.includes("1"));
+      result.lateFrames.push(after.slice(0, shown).filter(isEmpty).length);
+    }
+    await user.clickTab(ids.at(-1)!);
+  }
+  await recorder.stop();
+  return result;
+}
+
+/** What to add to the time of a recorded frame for the clock of the probes. */
+async function ticksOffset({ page }: Rig): Promise<number> {
+  await page.send("Performance.enable");
+  const now = () => page.evaluate(() => benchProbe.clock());
+  let [best, offset] = [Infinity, 0];
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const before = await now();
+    const { metrics } = (await page.send("Performance.getMetrics")) as {
+      metrics: { name: string; value: number }[];
+    };
+    const after = await now();
+    const ticks = metrics.find(({ name }) => name === "Timestamp")!.value * 1000;
+    if (after - before >= best) continue;
+    best = after - before;
+    offset = (before + after) / 2 - ticks;
+  }
+  return offset;
 }
 
 /** From what the user does in `act`, as the page hears of it, to the first frame that shows `text`. */
@@ -281,10 +383,11 @@ export async function transitions(
   if (!isEmpty) await playAgents(rig, Object.keys((await host.stats()).sessions));
   await watch("worktree switch", async () => {
     for (let i = 0; i < 6; i++) {
-      await user.showWorktree(i % 2 ? 2 : 1);
+      const next = i % 2 ? second : rig.worktreePath;
+      await user.showWorktree(next);
       await Bun.sleep(800);
       const shown = await page.evaluate(() => benchProbe.shownWorktree());
-      if (shown !== (i % 2 ? second : rig.worktreePath)) throw new Error("The worktree stayed");
+      if (shown !== next) throw new Error("The worktree stayed");
     }
   });
   return reports;

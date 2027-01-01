@@ -111,6 +111,7 @@ const draws = new Map<string, number[]>();
 const waits = new Map<string, Promise<number>>();
 const inputs: UserInput[] = [];
 let isWatchingInput = false;
+let activation: number | null = null;
 /** Every status line a terminal showed since the page was loaded, however briefly. */
 const messages = new Set<string>();
 new MutationObserver(() => {
@@ -274,6 +275,27 @@ const probe = {
 
   /** What the window's terminals said beside their screens, of an error or an end. */
   terminalMessages: (): string[] => [...messages],
+
+  /** Note when dockview starts to bring a terminal's tab to the front. */
+  watchActivation(terminalId: string): void {
+    const tab = panelOf(terminalId).view.tab.element.closest(".dv-tab")!;
+    activation = null;
+    tab.setAttribute = (name: string, value: string) => {
+      if (name === "aria-selected" && value === "true") activation ??= clock();
+      Element.prototype.setAttribute.call(tab, name, value);
+    };
+  },
+  activatedAt: (): number | null => activation,
+
+  /** The middle of a worktree's entry in the sidebar. */
+  worktreeEntry(path: string): { x: number; y: number } {
+    for (const entry of document.querySelectorAll("[data-sidebar-entry]")) {
+      if (!entry.getAttribute("data-sidebar-entry")!.endsWith(`:${path}`)) continue;
+      const { x, y, width, height } = entry.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    }
+    throw new Error(`The sidebar does not list ${path}`);
+  },
 
   /** Whether a change of the layout is being animated: what is clicked now may be something else. */
   isMoving: (): boolean => document.documentElement.hasAttribute("data-panel-moving"),
