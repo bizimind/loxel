@@ -52,6 +52,8 @@ renderer.onDrawn = (views) => {
   // The frame is submitted: what follows is the GPU's and the display's.
   const at = clock();
   for (const view of views) {
+    // One drawn ahead, in case its tab is clicked, is on no screen.
+    if (!view.isShown) continue;
     watched.get(view.terminalId)?.push(at);
     if (!firstPictures.has(view.terminalId)) {
       const text = view.screenText().join("\n").trim();
