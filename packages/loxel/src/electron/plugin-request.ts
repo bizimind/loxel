@@ -4,6 +4,8 @@
  */
 import { z } from "zod";
 
+import { PluginError } from "../plugins/plugin-error";
+
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 30_000;
@@ -41,12 +43,12 @@ export interface PluginFetchResult {
 export function approvedUrl(url: string, hosts: readonly string[]): URL {
   const parsed = URL.canParse(url) ? new URL(url) : null;
   if (!parsed || parsed.protocol !== "https:")
-    throw new Error("The address must start with https:");
+    throw new PluginError("The address must start with https:");
   if (parsed.port !== "" || parsed.username !== "" || parsed.password !== "") {
-    throw new Error("The address can't have a port or a user name");
+    throw new PluginError("The address can't have a port or a user name");
   }
   if (!hosts.includes(parsed.hostname)) {
-    throw new Error(`The plugin is not allowed to reach ${parsed.hostname}`);
+    throw new PluginError(`The plugin is not allowed to reach ${parsed.hostname}`);
   }
   return parsed;
 }
@@ -62,6 +64,7 @@ export async function pluginFetch(
   const first = url.host;
   let { method, body } = request;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    const { host } = url;
     const response = await send(url.href, {
       method,
       // What the plugin set for one host, such as a token, is not for another.
@@ -70,6 +73,8 @@ export async function pluginFetch(
       redirect: "manual",
       credentials: "omit",
       signal,
+    }).catch((error: unknown) => {
+      throw new PluginError(`Could not reach ${host}`, { cause: error });
     });
     const location = response.headers.get("location");
     if (response.status < 300 || response.status >= 400 || location === null) {
@@ -86,7 +91,7 @@ export async function pluginFetch(
       body = undefined;
     }
   }
-  throw new Error("Too many redirects");
+  throw new PluginError("Too many redirects");
 }
 
 async function limitedText(response: Response): Promise<string> {
@@ -94,7 +99,7 @@ async function limitedText(response: Response): Promise<string> {
   let size = 0;
   for await (const chunk of response.body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_RESPONSE_BYTES) throw new Error("The response is larger than 5 MB");
+    if (size > MAX_RESPONSE_BYTES) throw new PluginError("The response is larger than 5 MB");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");

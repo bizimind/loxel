@@ -7,6 +7,7 @@ import { z } from "zod";
 
 import type { PluginDataRequest } from "../api/plugin-data-model";
 import type { Permissions } from "../plugins/permissions";
+import { PluginError } from "../plugins/plugin-error";
 import {
   type PluginOpenRequest,
   type PluginPage,
@@ -15,7 +16,7 @@ import {
 } from "../plugins/plugin-state";
 import type { RunningPlugin } from "./plugin-registry";
 import { PluginFetchSchema, approvedUrl, pluginFetch } from "./plugin-request";
-import type { PluginStorage } from "./plugin-storage";
+import { MAX_STORAGE_BYTES, type PluginStorage } from "./plugin-storage";
 
 /** The largest `input` a panel can be opened with, as JSON text. It is saved with the layout. */
 const MAX_INPUT_LENGTH = 4096;
@@ -36,7 +37,7 @@ export interface PluginCaller {
 
 /** The worktree the calling panel is about. Main has it from the window, never from the plugin. */
 function worktreeOf({ page }: PluginCaller): string {
-  if (page.worktreePath === null) throw new Error("No worktree is open");
+  if (page.worktreePath === null) throw new PluginError("No worktree is open");
   return page.worktreePath;
 }
 
@@ -52,10 +53,10 @@ function call<Args>(definition: {
     const args = definition.args.safeParse(raw);
     if (!args.success) {
       const [issue] = args.error.issues;
-      throw new Error(`Invalid arguments: ${issue?.path.join(".")} ${issue?.message}`);
+      throw new PluginError(`Invalid arguments: ${issue?.path.join(".")} ${issue?.message}`);
     }
     if (!definition.allows(caller.plugin.manifest.permissions, args.data)) {
-      throw new Error("Not allowed: the plugin's manifest doesn't ask for this");
+      throw new PluginError("Not allowed: the plugin's manifest doesn't ask for this");
     }
     return definition.run(args.data, caller);
   };
@@ -66,6 +67,22 @@ const always = () => true;
 
 const NoArgsSchema = z.strictObject({});
 const PathSchema = z.strictObject({ path: z.string().max(4096) });
+/**
+ * A value of the plugin's own, as JSON text. Its length is checked before it is parsed, so a huge
+ * one costs little.
+ */
+const jsonText = (maxLength: number) =>
+  z
+    .string()
+    .max(maxLength, "is too large")
+    .transform((text, context): unknown => {
+      try {
+        return JSON.parse(text);
+      } catch {
+        context.addIssue({ code: "custom", message: "is not JSON" });
+        return z.NEVER;
+      }
+    });
 const KeySchema = z.strictObject({ key: z.string().min(1).max(200) });
 
 export const PLUGIN_CALLS: Record<string, PluginCall> = {
@@ -75,7 +92,7 @@ export const PLUGIN_CALLS: Record<string, PluginCall> = {
     run: ({ key }, { id, storage }) => storage.get(id, key),
   }),
   "storage.set": call({
-    args: KeySchema.extend({ value: z.json() }),
+    args: KeySchema.extend({ value: jsonText(MAX_STORAGE_BYTES) }),
     allows: always,
     run: ({ key, value }, { id, storage }) => storage.set(id, key, value),
   }),
@@ -85,18 +102,15 @@ export const PLUGIN_CALLS: Record<string, PluginCall> = {
     run: ({ key }, { id, storage }) => storage.remove(id, key),
   }),
   openPanel: call({
-    args: z.strictObject({
-      panelId: z.string(),
-      input: z
-        .json()
-        .refine((input) => JSON.stringify(input).length <= MAX_INPUT_LENGTH, "is too large"),
-    }),
+    args: z.strictObject({ panelId: z.string(), input: jsonText(MAX_INPUT_LENGTH) }),
     allows: always,
     run: ({ panelId, input }, { id, plugin, consumeActivation, open }) => {
       const key = pluginPanelKey(id, panelId);
       const isOwn = plugin.manifest.panels.some((panel) => panel.id === panelId);
-      if (!isOwn || !isPluginPanelKey(key)) throw new Error(`No panel has the id "${panelId}"`);
-      if (!consumeActivation()) throw new Error("openPanel works only right after a click or key");
+      if (!isOwn || !isPluginPanelKey(key))
+        throw new PluginError(`No panel has the id "${panelId}"`);
+      if (!consumeActivation())
+        throw new PluginError("openPanel works only right after a click or key");
       open({ type: "panel", panel: key, input });
     },
   }),
@@ -140,7 +154,8 @@ export const PLUGIN_CALLS: Record<string, PluginCall> = {
     allows: ({ links }) => links.length > 0,
     run: ({ url }, { plugin, consumeActivation, open }) => {
       const link = approvedUrl(url, plugin.manifest.permissions.links);
-      if (!consumeActivation()) throw new Error("openLink works only right after a click or key");
+      if (!consumeActivation())
+        throw new PluginError("openLink works only right after a click or key");
       open({ type: "link", url: link.href });
     },
   }),
@@ -165,6 +180,6 @@ export async function callPlugin(
 ): Promise<unknown> {
   const run =
     typeof method === "string" && Object.hasOwn(PLUGIN_CALLS, method) ? PLUGIN_CALLS[method] : null;
-  if (!run) throw new Error("No such call");
+  if (!run) throw new PluginError("No such call");
   return run(args, caller);
 }

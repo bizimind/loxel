@@ -149,6 +149,10 @@ function PluginPageView({ page }: { page: PluginPageEntry }) {
   );
 }
 
+/** How much of a page's console is logged, until the page loads again. */
+const MAX_LOGGED_MESSAGES = 50;
+const MAX_LOGGED_LENGTH = 1000;
+
 function PluginWebviewElement({
   page,
   pluginId,
@@ -198,10 +202,13 @@ function PluginWebviewElement({
       if (slot) notifyPanelReady(slot.panelId);
     };
     const onGone = () => onCrashRef.current();
+    let logged = 0;
     const onConsole = (event: Event) => {
       const { level, message } = event as Event & { level: number; message: string };
-      // Warnings and errors, for the plugin's author.
-      if (level >= 2) log.warn(`Plugin ${pluginId}: ${message}`);
+      // Warnings and errors, for the plugin's author. Limited, as every window and a file get them.
+      if (level < 2 || logged >= MAX_LOGGED_MESSAGES) return;
+      logged++;
+      log.warn(`Plugin ${pluginId}: ${message.slice(0, MAX_LOGGED_LENGTH)}`);
     };
     view.addEventListener("dom-ready", onReady);
     view.addEventListener("render-process-gone", onGone);

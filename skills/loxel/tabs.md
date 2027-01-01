@@ -38,7 +38,7 @@ Each tab has:
 
 - `id`: identifies the tab in its worktree, also after it moves, a worktree switch or a reload. Treat it as opaque. It is not the `lxp_…` page id that `loxel browser-use` takes.
 - `link`: a URL that takes the user to the tab ([below](#linking-to-worktrees-and-tabs)). The top-level `link` is the worktree's own.
-- `type` (`terminal`, `browser`, `code-editor`, `markdown-editor`, `drawing`, `media`, `diff`, `database`) and `title`.
+- `type` (`terminal`, `browser`, `code-editor`, `markdown-editor`, `drawing`, `media`, `diff`, `database`, `plugin`) and `title`.
 - `source`: what a `diff` shows (`git` changes, a `patch`, or two `files`) or a `code-editor` shows (a `file`, or `virtual` text with no file).
 - `active`: the worktree's active tab. `visible`: the tab in front in its group. `group`: where the tab is now, a name from `layout`. A group keeps its id until it closes, also after its tabs move, a worktree switch, a reload or a restart, but a tab can move to another group, so read it again before using it.
 - `filePath` on tabs showing a file, `url` on browser tabs.

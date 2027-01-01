@@ -101,7 +101,10 @@ export function describePermissions(
     ...asked.read.map((what) => line(`read ${what}`, READ_TEXT[what])),
     ...asked.hosts.map((host) => line(`host ${host}`, `Exchange data with ${host}`)),
     ...asked.links.map((host) =>
-      line(`link ${host}`, `Open pages on ${host} in a browser tab when you click`),
+      line(
+        `link ${host}`,
+        `Open pages on ${host} in a browser tab right after you click or type in the panel`,
+      ),
     ),
     ...Object.entries(asked.commands).map((entry) =>
       line(`command ${JSON.stringify(entry)}`, entry[1].join(" "), true),
@@ -122,7 +125,7 @@ export function permissionWarnings({ read, hosts, links, commands }: Permissions
   return [
     ...(hosts.length > 0 ? [`It can read ${what} and send them to ${list(hosts)}.`] : []),
     ...(links.length > 0
-      ? [`It can read ${what}, and a link you click could carry some of it to ${list(links)}.`]
+      ? [`It can read ${what}, and a link it opens could carry some of it to ${list(links)}.`]
       : []),
   ];
 }

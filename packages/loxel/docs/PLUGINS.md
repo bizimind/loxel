@@ -6,7 +6,7 @@ How Loxel runs panels from folders on the user's computer without trusting them.
 
 - **Manifest** ([manifest.ts](../src/plugins/manifest.ts)): `loxel-plugin.json` in the plugin's folder. The schema is strict, so a misspelled key is an error rather than something the user never hears about.
 - **Registry** ([plugin-registry.ts](../src/electron/plugin-registry.ts)): the plugins the user added, in Electron main. It decides whether a plugin may run (`running`), and everything else asks it.
-- **Session** ([plugin-session.ts](../src/electron/plugin-session.ts)): the browser session each plugin gets, which serves its files and blocks everything else.
+- **Session** ([plugin-session.ts](../src/electron/plugin-session.ts)): the browser session each plugin gets, which serves its files and blocks everything else. Files are read by [plugin-files.ts](../src/electron/plugin-files.ts), which expects links out, endless devices and pipes.
 - **Calls** ([plugin-calls.ts](../src/electron/plugin-calls.ts)): what each SDK call takes, which permission it needs and what it does.
 - **Wiring** ([plugins.ts](../src/electron/plugins.ts)): main's IPC with Loxel's windows and with plugin pages.
 - **Data route** ([plugin-data-routes.ts](../src/server/plugin-data-routes.ts)): `POST /api/plugin-data`, the server's reads for plugins. Only the app can call it.
@@ -17,7 +17,7 @@ How Loxel runs panels from folders on the user's computer without trusting them.
 1. The page calls the SDK, which its preload ([plugin-preload.cjs](../src/electron/plugin-preload.cjs)) sends to main. The preload is not trusted.
 2. Main finds the plugin by the page's **session**, never by anything the page says, and only answers the page's main frame.
 3. Main asks the registry whether the plugin runs now, then checks the call's permission against what the user approved. Turning a plugin off or revoking its access therefore works on pages already open.
-4. Main does the work, or asks the server. It names the worktree from what the **window** said the panel is about. A plugin can't name one, and never gets an absolute path, which would give away the user's name.
+4. Main does the work, or asks the server. It names the worktree from what the **window** said the panel is about. A plugin can't name one, and never gets an absolute path, which would give away the user's name. Errors it may see are `PluginError`s ([plugin-error.ts](../src/plugins/plugin-error.ts)), and any other reaches it only as a vague one.
 
 A new SDK call is an entry in `PLUGIN_CALLS`. `plugin-calls.test.ts` fails until the entry has a case for when it is granted and one for when it is refused.
 
@@ -48,7 +48,7 @@ A page without an origin has no `localStorage` or IndexedDB, which is why the SD
 - **Storage.** Main keeps approvals with the plugins, encrypted with `safeStorage` in its data directory. The CLI, the generic store route and programs in a terminal can't write them.
 - **Files** are read inside the panel's worktree, links followed. Git's own data and the project's other worktrees are refused.
 - **Hosts** are exact names, over https on the standard port. Every redirect is checked too ([plugin-request.ts](../src/electron/plugin-request.ts)).
-- **Links** are a permission because an address can carry data out. They open only after a click.
+- **Links** are a permission because an address can carry data out. They open only right after the user clicked or typed in the page.
 
 ### Commands
 

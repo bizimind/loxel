@@ -120,6 +120,8 @@ export function AppPanelColumn() {
                 out over the next, which fades in */}
             {[leaving, id].map((layerId) => {
               if (!layerId || (layerId === leaving && layerId === id)) return null;
+              // A plugin's page lies over the column, so it can't fade out under the next panel.
+              if (layerId === leaving && isPluginPanelKey(layerId)) return null;
               const layer = appPanelView(layerId);
               // Not while the column slides shut
               const isCurrent = shown !== null && layerId === shown;

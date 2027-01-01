@@ -1,9 +1,8 @@
 /**
  * The plugins the user added: their folders, whether they are on, and their manifests. Only
- * Loxel's windows can change them (install-plugins.ts). See docs/PLUGINS.md.
+ * Loxel's windows can change them (plugins.ts). See docs/PLUGINS.md.
  */
-import { readFileSync, realpathSync } from "node:fs";
-import path from "node:path";
+import { realpathSync } from "node:fs";
 
 import { z } from "zod";
 
@@ -22,6 +21,7 @@ import {
   stillAsked,
 } from "../plugins/permissions";
 import type { PluginInfo, PluginStatus, PluginsState } from "../plugins/plugin-state";
+import { readManifestText } from "./plugin-files";
 
 const SavedSchema = z.object({
   on: z.boolean(),
@@ -84,7 +84,12 @@ export class PluginRegistry {
   running(id: string): RunningPlugin | null {
     const plugin = this.plugins.get(id);
     if (!this.on || !plugin || statusOf(plugin) !== "running") return null;
-    return { root: realpathSync(plugin.folder), manifest: plugin.manifest };
+    try {
+      return { root: realpathSync(plugin.folder), manifest: plugin.manifest };
+    } catch {
+      // Its folder is gone.
+      return null;
+    }
   }
 
   setOn(on: boolean): void {
@@ -213,7 +218,7 @@ export class PluginRegistry {
 function readManifest(folder: string, loxelVersion: string): PluginManifest {
   let text: string;
   try {
-    text = readFileSync(path.join(folder, PLUGIN_MANIFEST_FILE), "utf8");
+    text = readManifestText(folder, PLUGIN_MANIFEST_FILE);
   } catch (error) {
     throw new Error(`No ${PLUGIN_MANIFEST_FILE} could be read in ${folder}`, { cause: error });
   }

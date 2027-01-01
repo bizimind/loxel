@@ -3,11 +3,11 @@
  * plugin has its own, which is also how main knows which plugin a page belongs to. What each rule
  * here stops is listed in docs/PLUGINS.md, and plugin-isolation.test.ts checks them in Electron.
  */
-import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { type Session, type WebContents, type WebPreferences, protocol, session } from "electron";
 
+import { readPageFile } from "./plugin-files";
 import type { RunningPlugin } from "./plugin-registry";
 
 export const PLUGIN_SCHEME = "loxel-plugin";
@@ -68,16 +68,6 @@ function responseHeaders(id: string, file: string): Record<string, string> {
   };
 }
 
-/** The real path of `urlPath` in `root`, or null when it is not a file in it, links followed. */
-async function pluginFile(root: string, urlPath: string): Promise<string | null> {
-  try {
-    const file = await realpath(path.join(root, decodeURIComponent(urlPath)));
-    return file.startsWith(root + path.sep) ? file : null;
-  } catch {
-    return null;
-  }
-}
-
 const pluginOfSession = new WeakMap<Session, string>();
 const sessions = new Map<string, Session>();
 
@@ -102,10 +92,8 @@ function setUpSession(id: string, running: (id: string) => RunningPlugin | null)
     const url = new URL(request.url);
     const plugin = running(id);
     if (!plugin || url.host !== id || request.method !== "GET") return notFound;
-    const file = await pluginFile(plugin.root, url.pathname);
-    if (!file) return notFound;
     try {
-      const body = new Uint8Array(await readFile(file));
+      const { file, body } = await readPageFile(plugin.root, decodeURIComponent(url.pathname));
       return new Response(body, { headers: responseHeaders(id, file) });
     } catch {
       return notFound;

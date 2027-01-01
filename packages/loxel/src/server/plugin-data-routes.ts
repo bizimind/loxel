@@ -4,18 +4,23 @@
  * the user's name. See docs/PLUGINS.md.
  */
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { type PluginDataRequest, PluginDataRequestSchema } from "@/api/plugin-data-model";
 import type { Project } from "@/api/project-model";
 import { commandProblem, fillCommand } from "@/plugins/commands";
+import { PluginError, pluginErrorMessage } from "@/plugins/plugin-error";
 
 import { getLog, getStatus, listWorktrees } from "./git-commands";
+import { logger } from "./logger";
 import { isInside, pathOutsideWorktree } from "./path-containment";
 import { error, json } from "./response-helpers";
 import type { ProjectState } from "./server-state";
 import { type Env, buildSpawnEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
+
+const log = logger.child("server");
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
@@ -37,7 +42,8 @@ export async function handlePluginDataRequest(
   try {
     return json({ value: await read(body.data, ctx) });
   } catch (err) {
-    return error(err instanceof Error ? err.message : String(err));
+    if (!(err instanceof PluginError)) log.warn("Could not read for a plugin", { error: err });
+    return error(pluginErrorMessage(err));
   }
 }
 
@@ -45,7 +51,7 @@ async function read(request: PluginDataRequest, ctx: PluginDataContext): Promise
   if (request.type === "worktrees") return allWorktrees(ctx);
   const { worktree } = request;
   const project = ctx.findProjectForPath(worktree);
-  if (!project) throw new Error("The worktree is not open in Loxel");
+  if (!project) throw new PluginError("The worktree is not open in Loxel");
   switch (request.type) {
     case "git-status": {
       const { branch, upstream, ahead, behind, ...files } = await getStatus(worktree);
@@ -103,7 +109,7 @@ async function containedPath(
   relative: string,
   worktreesDir: string,
 ): Promise<string> {
-  const refused = new Error("No such file in the worktree");
+  const refused = new PluginError("No such file in the worktree");
   if (path.isAbsolute(relative) || relative.includes("\0")) throw refused;
   const orRefuse = () => {
     throw refused;
@@ -121,15 +127,15 @@ async function containedPath(
 
 async function readText(file: string): Promise<string> {
   const info = await stat(file);
-  if (!info.isFile()) throw new Error("Not a file");
-  if (info.size > MAX_FILE_BYTES) throw new Error("The file is larger than 2 MB");
+  if (!info.isFile()) throw new PluginError("Not a file");
+  if (info.size > MAX_FILE_BYTES) throw new PluginError("The file is larger than 2 MB");
   const text = await readFile(file, "utf8");
-  if (text.includes("\0")) throw new Error("Not a text file");
+  if (text.includes("\0")) throw new PluginError("Not a text file");
   return text;
 }
 
 async function list(directory: string) {
-  if (!(await stat(directory)).isDirectory()) throw new Error("Not a folder");
+  if (!(await stat(directory)).isDirectory()) throw new PluginError("Not a folder");
   const entries = await readdir(directory, { withFileTypes: true });
   return entries
     .filter((entry) => entry.name.toLowerCase() !== ".git")
@@ -150,13 +156,13 @@ async function runCommand(
   env: Env,
 ): Promise<unknown> {
   const problem = commandProblem(declared);
-  if (problem !== null) throw new Error(problem);
+  if (problem !== null) throw new PluginError(problem);
   const [name, ...args] = fillCommand(declared, number);
   // Never a program the repository ships under the same name.
   const PATH = pathOutsideWorktree(env.PATH ?? "", worktree);
   const program = Bun.which(name!, { PATH });
   if (!program || isInside(await realpath(program), await realpath(worktree))) {
-    throw new Error(`"${name}" is not installed`);
+    throw new PluginError(`"${name}" is not installed`);
   }
   const child = measureSpawn("plugin-command", () =>
     Bun.spawn([program, ...args], {
@@ -184,11 +190,12 @@ async function runCommand(
     child.exited,
   ]);
   if (exitCode !== 0) {
-    throw new Error(stderr.trim().split("\n")[0] || `"${name}" failed (${exitCode})`);
+    const [said] = stderr.replaceAll(homedir(), "~").trim().split("\n");
+    throw new PluginError(said || `"${name}" failed (${exitCode})`);
   }
   try {
     return JSON.parse(stdout);
   } catch (err) {
-    throw new Error(`"${name}" did not print JSON`, { cause: err });
+    throw new PluginError(`"${name}" did not print JSON`, { cause: err });
   }
 }

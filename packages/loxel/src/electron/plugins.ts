@@ -18,6 +18,7 @@ import { z } from "zod";
 
 import packageJson from "../../package.json";
 import type { PluginDataRequest } from "../api/plugin-data-model";
+import { PluginError, pluginErrorMessage } from "../plugins/plugin-error";
 import {
   type PluginPage,
   PluginPageSchema,
@@ -130,10 +131,12 @@ export function installPlugins(): void {
   });
   ipcMain.handle(PLUGIN_CALL, async (event, method: unknown, args: unknown) => {
     try {
-      if (event.senderFrame !== event.sender.mainFrame) throw new Error("Not the plugin's page");
+      if (event.senderFrame !== event.sender.mainFrame)
+        throw new PluginError("Not the plugin's page");
       return { ok: true, value: await handleCall(event.sender, method, args) };
     } catch (error) {
-      return { ok: false, error: errorMessage(error) };
+      if (!(error instanceof PluginError)) console.warn("[plugins] A plugin's call failed:", error);
+      return { ok: false, error: pluginErrorMessage(error) };
     }
   });
 }
@@ -226,7 +229,7 @@ async function readData(request: PluginDataRequest): Promise<unknown> {
     body: JSON.stringify(request),
   });
   const answer = DataAnswerSchema.parse(await response.json());
-  if ("error" in answer) throw new Error(answer.error);
+  if ("error" in answer) throw new PluginError(answer.error);
   return answer.value;
 }
 
@@ -234,8 +237,8 @@ async function handleCall(guest: WebContents, method: unknown, args: unknown): P
   const id = pluginOfContents(guest);
   const hosted = hostedPages.get(guest);
   const plugin = id === null ? null : registry.running(id);
-  if (id === null || !hosted || !plugin) throw new Error("The plugin is not running");
-  if (hosted.runningCalls >= MAX_RUNNING_CALLS) throw new Error("Too many calls at once");
+  if (id === null || !hosted || !plugin) throw new PluginError("The plugin is not running");
+  if (hosted.runningCalls >= MAX_RUNNING_CALLS) throw new PluginError("Too many calls at once");
   const activation = trackUserActivation(guest);
   hosted.runningCalls++;
   try {

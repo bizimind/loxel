@@ -54,6 +54,12 @@ function exposeSdk() {
     throw new Error(answer.error);
   };
 
+  const toJson = (value) => {
+    const text = JSON.stringify(value);
+    if (text === undefined) throw new Error("The value can't be kept as JSON");
+    return text;
+  };
+
   contextBridge.exposeInMainWorld("loxel", {
     version: 1,
     onContext: (callback) => {
@@ -63,7 +69,7 @@ function exposeSdk() {
         listeners.delete(callback);
       };
     },
-    openPanel: (panelId, input = null) => call("openPanel", { panelId, input }),
+    openPanel: (panelId, input = null) => call("openPanel", { panelId, input: toJson(input) }),
     openLink: (url) => call("openLink", { url }),
     worktrees: { list: () => call("worktrees.list") },
     git: { status: () => call("git.status"), log: (options = {}) => call("git.log", options) },
@@ -75,7 +81,7 @@ function exposeSdk() {
     commands: { run: (name, values = {}) => call("commands.run", { ...values, name }) },
     storage: {
       get: (key) => call("storage.get", { key }),
-      set: (key, value) => call("storage.set", { key, value }),
+      set: (key, value) => call("storage.set", { key, value: toJson(value) }),
       remove: (key) => call("storage.remove", { key }),
     },
   });

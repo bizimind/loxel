@@ -3,6 +3,7 @@
  * `gh pr list --jq env` prints the user's tokens, and `gh api` can write. So besides the user's
  * approval, a command must be one of the read-only forms here, with only these options.
  */
+import { PluginError } from "./plugin-error";
 
 /** In a declared command, the place of the one value a plugin fills in: a positive whole number. */
 export const NUMBER_PLACEHOLDER = "{number}";
@@ -58,10 +59,12 @@ export function commandProblem(command: readonly string[]): string | null {
 export function fillCommand(command: readonly string[], number: number | undefined): string[] {
   const wantsNumber = command.includes(NUMBER_PLACEHOLDER);
   if (wantsNumber !== (number !== undefined)) {
-    throw new Error(wantsNumber ? "The command needs a number" : "The command takes no number");
+    throw new PluginError(
+      wantsNumber ? "The command needs a number" : "The command takes no number",
+    );
   }
   if (number !== undefined && (!Number.isSafeInteger(number) || number <= 0)) {
-    throw new Error("The number must be a positive whole number");
+    throw new PluginError("The number must be a positive whole number");
   }
   return command.map((part) => (part === NUMBER_PLACEHOLDER ? String(number) : part));
 }

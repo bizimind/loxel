@@ -80,13 +80,22 @@ export function appItemsNow(order: readonly AppPanelId[], plugins: PluginsState)
   return [...new Set([...order.filter(isHere), ...added])];
 }
 
+function shownPanel(open: AppPanelId | null, plugins: PluginsState): AppPanelId | null {
+  if (open === null || !isPluginPanelKey(open)) return open;
+  return pluginPanelsIn("right", plugins).includes(open) ? open : null;
+}
+
 /** The panel the column shows now: none once its plugin is gone. */
 export function useShownAppPanel(): AppPanelId | null {
-  const open = useAppPanelsStore((s) => s.open);
-  const plugins = usePluginsStore();
-  return open !== null && appItemsNow([], plugins).concat(TOOLBAR_APP_ITEMS).includes(open)
-    ? open
-    : null;
+  return shownPanel(
+    useAppPanelsStore((s) => s.open),
+    usePluginsStore(),
+  );
+}
+
+/** {@link useShownAppPanel} outside React. */
+export function getShownAppPanel(): AppPanelId | null {
+  return shownPanel(useAppPanelsStore.getState().open, usePluginsStore.getState());
 }
 
 /** A persisted record of the panels' values, keeping only those that pass `valid`. */

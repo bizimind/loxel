@@ -27,7 +27,7 @@
 import type { IDockviewPanel } from "dockview-react";
 
 import { formatWorktreeRef } from "@/api/worktree-ref";
-import { type AppPanelId, opensAsPanel, useAppPanelsStore } from "@/store/app-panels";
+import { type AppPanelId, getShownAppPanel, opensAsPanel } from "@/store/app-panels";
 import { findAdjacentCenterGroup } from "@/store/layout-actions";
 import type { MoveDirection } from "@/store/layout-actions";
 import {
@@ -319,7 +319,7 @@ export function focusSidebarPanel(panelId: PanelId, visible = true): void {
 function focusBarItem({ element, panelId, zone, appPanel }: BarItem): boolean {
   // The app panel column, like a zone: open, it shows the panel landed on; closed, only the icon
   if (appPanel) {
-    const open = useAppPanelsStore.getState().open;
+    const open = getShownAppPanel();
     if (open === null) return focusVisibly(element);
     if (open === appPanel) focusAppPanelContent(appPanel);
     else showAppPanel(appPanel);
@@ -340,7 +340,7 @@ function focusBarItem({ element, panelId, zone, appPanel }: BarItem): boolean {
 function enterBar(bar: Bar): boolean {
   const items = barItems(bar);
   const open = bar === "right" ? null : getActiveSidebarPanel(bar);
-  const openApp = useAppPanelsStore.getState().open;
+  const openApp = getShownAppPanel();
   const isOpen = (i: BarItem) =>
     (open !== null && i.panelId === open) || (openApp !== null && i.appPanel === openApp);
   const item = items.find(isOpen) ?? items[0];
@@ -698,7 +698,7 @@ function toggleAppItem(id: AppPanelId): void {
     openAppItem(id);
     return;
   }
-  if (useAppPanelsStore.getState().open !== id) {
+  if (getShownAppPanel() !== id) {
     showAppPanel(id);
     return;
   }

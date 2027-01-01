@@ -118,7 +118,12 @@ loxel.onContext((context) => {
   if (!isSame) void load();
 });
 
-// Only while someone can see it.
-setInterval(() => {
-  if (document.visibilityState === "visible") void load({ quiet: true });
-}, REFRESH_MS);
+// Only while someone can see it, and at once when it is shown again after longer than that.
+let loadedAt = Date.now();
+function refreshIfOld() {
+  if (document.visibilityState !== "visible" || Date.now() - loadedAt < REFRESH_MS) return;
+  loadedAt = Date.now();
+  void load({ quiet: true });
+}
+setInterval(refreshIfOld, REFRESH_MS / 4);
+document.addEventListener("visibilitychange", refreshIfOld);

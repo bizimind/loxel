@@ -10,9 +10,9 @@ const LIST = ["gh", "pr", "list", "--json", "number"];
 /** What each call needs, or null for one every plugin has. The list must name every call. */
 const CASES: Record<string, { args: unknown; needs: Partial<Permissions> | null }> = {
   "storage.get": { args: { key: "k" }, needs: null },
-  "storage.set": { args: { key: "k", value: 1 }, needs: null },
+  "storage.set": { args: { key: "k", value: "1" }, needs: null },
   "storage.remove": { args: { key: "k" }, needs: null },
-  openPanel: { args: { panelId: "main", input: null }, needs: null },
+  openPanel: { args: { panelId: "main", input: "null" }, needs: null },
   "worktrees.list": { args: {}, needs: { read: ["worktrees"] } },
   "git.status": { args: {}, needs: { read: ["git"] } },
   "git.log": { args: { limit: 5 }, needs: { read: ["git"] } },
@@ -133,9 +133,16 @@ describe("calls", () => {
     expect(open("https://example.com/")).rejects.toThrow("right after a click");
   });
 
+  test("a value that is too large is refused before it is parsed", async () => {
+    const set = (value: unknown) => callPlugin("storage.set", { key: "k", value }, caller({}));
+    expect(set("[".repeat(2_000_000))).rejects.toThrow("is too large");
+    expect(set("{")).rejects.toThrow("is not JSON");
+    expect(set({ not: "text" })).rejects.toThrow("Invalid");
+  });
+
   test("a plugin opens only its own panels", () => {
     expect(
-      callPlugin("openPanel", { panelId: "settings", input: null }, caller(EVERYTHING)),
+      callPlugin("openPanel", { panelId: "settings", input: "null" }, caller(EVERYTHING)),
     ).rejects.toThrow("No panel");
   });
 

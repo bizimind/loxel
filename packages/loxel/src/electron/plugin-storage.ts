@@ -2,6 +2,8 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { PluginError } from "../plugins/plugin-error";
+
 /** The most one plugin can keep, as JSON text. */
 export const MAX_STORAGE_BYTES = 1024 * 1024;
 
@@ -20,7 +22,7 @@ export class PluginStorage {
     const values = await this.load(pluginId);
     const next = JSON.stringify(Object.fromEntries([...values, [key, value]]));
     if (Buffer.byteLength(next) > MAX_STORAGE_BYTES) {
-      throw new Error("The plugin's storage is full (1 MB)");
+      throw new PluginError("The plugin's storage is full (1 MB)");
     }
     values.set(key, value);
     await this.save(pluginId, next);
