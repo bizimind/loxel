@@ -8,6 +8,7 @@
 import { parseArgs } from "node:util";
 
 import type { PageProbe } from "./page-probe";
+import { PanelUser } from "./panel-user";
 import { Rig } from "./rig";
 import { playAgents } from "./scenarios";
 import { expectRight } from "./screen-check";
@@ -37,6 +38,7 @@ interface Sample {
 }
 
 const rig = await Rig.start({ path: "screens", instance: 3060, scrollbackLines: 1000 });
+const user = new PanelUser(rig);
 const samples: Sample[] = [];
 let problem: string | null = null;
 let [switches, checks] = [0, 0];
@@ -46,7 +48,7 @@ try {
   await rig.page.evaluate((keep) => benchProbe.closeAll(keep), firsts);
   const groups = firsts.map((id) => [id]);
   for (const group of groups) {
-    await rig.page.evaluate((id) => benchProbe.activate(id), group[0]!);
+    await user.clickTab(group[0]!);
     group.push(...(await rig.open(count / GROUPS - 1, { focus: false })));
   }
   const ids = groups.flat();
@@ -78,13 +80,13 @@ try {
     for (let turn = 0; turn < 20; turn++) {
       const group = groups[Math.floor(Math.random() * GROUPS)]!;
       const id = group[Math.floor(Math.random() * group.length)]!;
-      await rig.page.evaluate((terminal) => benchProbe.activate(terminal), id);
+      await user.clickTab(id);
       switches++;
       await Bun.sleep(Math.random() * 150);
     }
     const group = groups[Math.floor(Math.random() * GROUPS)]!;
     const id = group[Math.floor(Math.random() * group.length)]!;
-    await rig.page.evaluate((terminal) => benchProbe.activate(terminal), id);
+    await user.clickTab(id);
     await expectRight(rig, [id], 10_000);
     checks++;
     await playAgents(rig, [id]);

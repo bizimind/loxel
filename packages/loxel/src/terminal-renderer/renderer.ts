@@ -214,7 +214,9 @@ export class TerminalRenderer {
         this.focus(mounted, message.isFocused);
         return;
       case "scroll":
-        if (message.to === "top") view.scrollToTop();
+      case "scroll-pixels":
+        if (message.type === "scroll-pixels") view.scrollByPixels(message.by);
+        else if (message.to === "top") view.scrollToTop();
         else if (message.to === "bottom") view.scrollToBottom();
         else view.scrollBy(message.to);
         this.showScrollbar(mounted);
@@ -776,7 +778,7 @@ export class TerminalRenderer {
     if (!cell) return;
     if (action === "start") view.selection.start(cell, clicks, isBlock, view.rowAt);
     else {
-      view.selection.extend(cell, view.rowAt);
+      view.extendSelection(cell, at);
       this.dragOn(mounted, at, clicks);
     }
     view.marksChanged();
@@ -790,7 +792,7 @@ export class TerminalRenderer {
     mounted.dragTimer = setInterval(() => {
       view.scrollBy(lines);
       const cell = view.cellAt(at, clicks === 1);
-      if (cell) view.selection.extend(cell, view.rowAt);
+      if (cell) view.extendSelection(cell, at);
       view.marksChanged();
     }, SCROLL_DRAG_MS);
   }

@@ -10,6 +10,7 @@ import {
   subscriptionOf,
 } from "@/terminal-screen/screen-frame";
 import { ScreenReceiver } from "@/terminal-screen/screen-receiver";
+import { rowText } from "@/terminal-screen/screen-text";
 
 import { seededRandom } from "../../scripts/bench-terminal/synthetic";
 import { ScreenSource } from "./screen-source";
@@ -57,10 +58,108 @@ function session(cols = 80, rows = 24) {
   );
   const print = (text: string) => {
     source.parse(encode(text));
+    stream.printed();
+  };
+  const resize = (newCols: number, newRows: number) => {
+    stream.resizing();
+    terminal.resize(newCols, newRows);
+    source.renumber();
     stream.changed();
   };
-  return { clock, terminal, source, stream, frames, print };
+  /** The rows with text a renderer would show now. */
+  const shownRows = () => {
+    const receiver = new ScreenReceiver();
+    for (const { frame } of frames) receiver.receive(frame, () => {});
+    const rows = receiver.screen?.rows.map((row) => rowText(row).text) ?? [];
+    return rows.filter((text) => text !== "");
+  };
+  return { clock, terminal, source, stream, frames, print, resize, shownRows };
 }
+
+describe("ScreenStream after a resize", () => {
+  const LINES = Array.from({ length: 20 }, (_, line) => `line ${line}`);
+  const screenOf = (word: string) => `\x1b[H${LINES.map((line) => `${word} ${line}`).join("\r\n")}`;
+  const watched = (enter = "") => {
+    const made = session();
+    made.stream.subscribe(1, new ScreenLink(), 60, null);
+    made.print(`${enter}${screenOf("old")}`);
+    made.clock.advance(1000);
+    return made;
+  };
+
+  test("a shell's screen is sent at once", () => {
+    const { clock, frames, resize } = watched();
+    const before = frames.length;
+    resize(60, 24);
+    clock.advance(2);
+    expect(frames).toHaveLength(before + 1);
+  });
+
+  test("a screen that was cleared is sent once it is drawn again", () => {
+    for (const enter of ["", "\x1b[?1049h", "\x1b[?25l"]) {
+      const { clock, resize, print, shownRows } = watched(enter);
+      resize(60, 24);
+      clock.advance(20);
+      print("\x1b[2J");
+      clock.advance(30);
+      expect(shownRows()).toHaveLength(20);
+      print(screenOf("new"));
+      clock.advance(6);
+      expect(shownRows()[0]).toBe("new line 0");
+      expect(shownRows()).toHaveLength(20);
+    }
+  });
+
+  test("what a program draws on the normal screen is not sent wrapped while it may redraw", () => {
+    const { clock, frames, resize, print } = watched("\x1b[?25l");
+    const before = frames.length;
+    // Longer than it can take to answer one size, and never answered in time.
+    for (let cols = 79; cols > 60; cols--) {
+      resize(cols, 24);
+      clock.advance(50);
+    }
+    expect(frames).toHaveLength(before);
+    print(screenOf("new"));
+    clock.advance(6);
+    expect(frames.length).toBeGreaterThan(before);
+  });
+
+  test("a clear at the end of a long drag is not seen either", () => {
+    const { clock, resize, print, shownRows } = watched("\x1b[?25l");
+    for (let cols = 79; cols > 60; cols--) {
+      resize(cols, 24);
+      clock.advance(20);
+      print("\x1b[2J");
+      clock.advance(12);
+      expect(shownRows().length).toBeGreaterThan(0);
+      print(screenOf("new"));
+      clock.advance(1);
+      expect(shownRows().length).toBeGreaterThan(0);
+    }
+  });
+
+  test("a program that does not answer, or leaves the screen cleared, is shown after a while", () => {
+    const silent = watched("\x1b[?25l");
+    const before = silent.frames.length;
+    silent.resize(60, 24);
+    silent.clock.advance(160);
+    expect(silent.frames).toHaveLength(before + 1);
+    const cleared = watched();
+    cleared.resize(60, 24);
+    cleared.print("\x1b[2J");
+    cleared.clock.advance(160);
+    expect(cleared.shownRows()).toHaveLength(0);
+  });
+
+  test("a clear long after a resize is sent as any change", () => {
+    const { clock, resize, print, shownRows } = watched();
+    resize(60, 24);
+    clock.advance(5000);
+    print("\x1b[2J");
+    clock.advance(6);
+    expect(shownRows()).toHaveLength(0);
+  });
+});
 
 describe("ScreenStream", () => {
   test("a new subscriber gets the whole screen, then changes", () => {

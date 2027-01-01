@@ -9,6 +9,7 @@ import { parseArgs } from "node:util";
 
 import { demoServerAnswers } from "../demo/demo-app";
 import type { PageProbe } from "./page-probe";
+import { PanelUser } from "./panel-user";
 import { Rig, type RigOptions } from "./rig";
 import { playAgents } from "./scenarios";
 import { expectRight, isBlank } from "./screen-check";
@@ -24,7 +25,7 @@ const RECOVERY_MS = 25_000;
 /** Show each of `ids`, tabs of one group, and check it. */
 async function expectTabsRight(rig: Rig, ids: readonly string[]): Promise<void> {
   for (const id of ids) {
-    await rig.page.evaluate((tab) => benchProbe.activate(tab), id);
+    await new PanelUser(rig).clickTab(id);
     await expectRight(rig, [id]);
   }
 }
@@ -39,6 +40,17 @@ async function expectTyping(rig: Rig, id: string): Promise<void> {
   });
   await rig.host.echo([id], false);
 }
+
+/** Resize the app's first window, or its second. */
+const resizeWindow = (rig: Rig, index: number, width: number, height: number) =>
+  rig.app.main.evaluate(
+    ({ BrowserWindow }, which, size) => {
+      const windows = BrowserWindow.getAllWindows().toSorted((one, other) => one.id - other.id);
+      windows[which]!.setContentSize(size.width, size.height);
+    },
+    index,
+    { width, height },
+  );
 
 const random = (below: number) => Math.floor(Math.random() * below);
 async function gridOf(rig: Rig, columns: number, rows: number): Promise<string[]> {
@@ -61,8 +73,9 @@ const LIFE: Case[] = [
     run: async (rig) => {
       const ids = await rig.open(6);
       await playAgents(rig, ids);
+      const user = new PanelUser(rig);
       for (let turn = 0; turn < 250; turn++) {
-        await rig.page.evaluate((id) => benchProbe.activate(id), ids[random(ids.length)]!);
+        await user.clickTab(ids[random(ids.length)]!);
         if (turn % 3 === 0) await Bun.sleep(random(40));
       }
       await expectTabsRight(rig, ids);
@@ -74,7 +87,7 @@ const LIFE: Case[] = [
       const ids = await rig.open(3);
       await expectTabsRight(rig, ids);
       await playAgents(rig, ids);
-      await rig.page.evaluate((id) => benchProbe.activate(id), ids[0]!);
+      await new PanelUser(rig).clickTab(ids[0]!);
       await Bun.sleep(11_500);
       await expectTabsRight(rig, ids);
       await expectTyping(rig, ids[1]!);
@@ -84,19 +97,19 @@ const LIFE: Case[] = [
     name: "moves, drags and maximizing while programs print",
     run: async (rig) => {
       const ids = await gridOf(rig, 3, 2);
+      const user = new PanelUser(rig);
+      await user.dragBorder(ids[1]!, 60, 20);
       for (let move = 0; move < 20; move++) {
-        const [one, other] = [ids[random(6)]!, ids[random(6)]!];
-        const side = (["center", "left", "right"] as const)[random(3)]!;
-        if (one !== other) {
-          await rig.page.evaluate((a, b, at) => benchProbe.move(a, b, at), one, other, side);
-        }
+        await user.pick(ids[random(6)]!);
+        if (random(3) === 0) await user.split(random(2) ? "Right" : "Down", true);
+        else await user.moveTab((["Left", "Right", "Up", "Down"] as const)[random(4)]!);
         await Bun.sleep(random(120));
       }
-      await rig.page.evaluate((id) => benchProbe.dragBorder(id, 60), ids[1]!);
       for (const id of ids) {
-        await rig.page.evaluate((terminal) => benchProbe.maximize(terminal), id);
+        await user.pick(id);
+        await user.toggleMaximized();
         await Bun.sleep(random(200));
-        await rig.page.evaluate(() => benchProbe.restore());
+        await user.toggleMaximized();
         await Bun.sleep(random(100));
       }
       await expectTabsRight(rig, ids);
@@ -141,6 +154,18 @@ const LIFE: Case[] = [
       await expectTyping(rig, id);
       const inFirst = (await rig.host.stats()).sessions[id]!;
       if (inOther.cols === inFirst.cols) throw new Error("The window in use did not set the size");
+      await expectRight(other, [id]);
+      await expectRight(rig, [id]);
+      // The window not in use changes its own size: the terminal keeps the other's.
+      await resizeWindow(rig, 1, 900, 600);
+      await Bun.sleep(500);
+      const { resizes } = (await rig.host.stats()).sessions[id]!;
+      if (resizes !== inFirst.resizes) throw new Error("A window not in use took the size over");
+      await resizeWindow(rig, 0, 1200, 800);
+      await Bun.sleep(500);
+      if ((await rig.host.stats()).sessions[id]!.resizes === resizes) {
+        throw new Error("The window in use did not resize the terminal");
+      }
       await expectRight(other, [id]);
       await expectRight(rig, [id]);
     },

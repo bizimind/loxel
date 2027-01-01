@@ -23,7 +23,7 @@ export class Selection {
   private anchor: Span | null = null;
   private head: Span | null = null;
   private unit: Unit = "character";
-  private isBlock = false;
+  isBlock = false;
 
   /** Start over at a cell; with two clicks on its word, with three on its line. */
   start(at: CellPosition, clicks: number, isBlock: boolean, rowAt: RowAt): void {

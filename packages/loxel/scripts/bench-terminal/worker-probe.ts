@@ -38,11 +38,28 @@ function shows(view: TerminalView, text: string): boolean {
   return false;
 }
 
+/** What was drawn of each terminal the first time that it showed any text. */
+export interface FirstPicture {
+  at: number;
+  size: string;
+  /** The size of its panel then, in cells. */
+  panel: string;
+  text: string;
+}
+const firstPictures = new Map<string, FirstPicture>();
+
 renderer.onDrawn = (views) => {
   // The frame is submitted: what follows is the GPU's and the display's.
   const at = clock();
   for (const view of views) {
     watched.get(view.terminalId)?.push(at);
+    if (!firstPictures.has(view.terminalId)) {
+      const text = view.screenText().join("\n").trim();
+      const size = `${view.screen?.cols}x${view.screen?.rows.length}`;
+      const { size: room } = view as unknown as { size: { cols: number; rows: number } | null };
+      const panel = `${room?.cols}x${room?.rows}`;
+      if (text) firstPictures.set(view.terminalId, { at, size, panel, text });
+    }
     for (const wait of pending) {
       if (wait.terminalId !== view.terminalId || !shows(view, wait.text)) continue;
       pending.delete(wait);
@@ -87,6 +104,7 @@ const everyFrame = () => {
 requestAnimationFrame(everyFrame);
 
 const probe = {
+  firstPicture: (terminalId: string): FirstPicture | null => firstPictures.get(terminalId) ?? null,
   arm(token: string, terminalId: string, text: string, timeoutMs: number): void {
     const { promise, resolve, reject } = Promise.withResolvers<number>();
     promise.catch(() => {});
@@ -129,10 +147,12 @@ const probe = {
     });
   },
   /** What a terminal's view holds, and whether all of it is drawn; null without a view. */
-  viewState(terminalId: string): { rows: string[]; isDrawn: boolean } | null {
+  viewState(terminalId: string): { rows: string[]; isDrawn: boolean; why: string } | null {
     const view = renderer.viewOf(terminalId);
     if (!view) return null;
-    return { rows: view.screenText(), isDrawn: view.isShown && !view.isDirty && !!view.canvas };
+    const { isShown, isDirty, canvas, screen } = view;
+    const why = JSON.stringify({ isShown, isDirty, hasCanvas: !!canvas, hasScreen: !!screen });
+    return { rows: view.screenText(), isDrawn: isShown && !isDirty && !!canvas, why };
   },
   /** The size of a cell in CSS pixels. */
   cellSize(devicePixelRatio: number): { width: number; height: number } {

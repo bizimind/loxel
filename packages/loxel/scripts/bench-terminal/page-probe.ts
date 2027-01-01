@@ -64,7 +64,10 @@ const panelId = (terminalId: string) =>
 
 function panelOf(terminalId: string): IDockviewPanel {
   const panel = dockview().getPanel(panelId(terminalId));
-  if (!panel) throw new Error(`No panel shows terminal ${terminalId}`);
+  if (!panel) {
+    const shown = dockview().panels.map(({ id, title }) => `${title} (${id})`);
+    throw new Error(`No panel shows terminal ${terminalId}, only ${shown.join(", ")}`);
+  }
   return panel;
 }
 
@@ -106,13 +109,27 @@ function shows(terminal: XTerm, text: string): boolean {
 /** When each watched xterm.js terminal drew, since `watchDraws`. */
 const draws = new Map<string, number[]>();
 const waits = new Map<string, Promise<number>>();
-const keys: number[] = [];
+const inputs: UserInput[] = [];
+let isWatchingInput = false;
+/** Every status line a terminal showed since the page was loaded, however briefly. */
+const messages = new Set<string>();
+new MutationObserver(() => {
+  for (const { textContent } of document.querySelectorAll("[data-terminal-id] [role=status]")) {
+    if (textContent) messages.add(textContent);
+  }
+}).observe(document, { subtree: true, childList: true, characterData: true });
 const sizes = new Map<string, SizeChange[]>();
 const sizeWatches: { dispose(): void }[] = [];
 const contexts = { created: 0, lost: 0 };
 // Called with its canvas as `this` below.
 // oxlint-disable-next-line typescript/unbound-method
 const originalGetContext = HTMLCanvasElement.prototype.getContext;
+
+/** What the user did, when the page heard of it. */
+export interface UserInput {
+  type: string;
+  at: number;
+}
 
 /** A terminal's size from a moment on, in CSS pixels. */
 export interface SizeChange {
@@ -212,12 +229,15 @@ const probe = {
     }
   },
 
-  activate(terminalId: string): number {
-    const panel = panelOf(terminalId);
-    const startedAt = clock();
-    panel.api.setActive();
-    return startedAt;
-  },
+  hasFocus: (terminalId: string): boolean =>
+    !!document.activeElement?.closest(`[data-terminal-id="${terminalId}"]`) ||
+    !!xtermOf(terminalId)?.element?.contains(document.activeElement),
+
+  /** The terminals on screen. */
+  shownTerminals: (): string[] =>
+    dockview().panels.flatMap(({ api, params }) =>
+      api.isVisible && typeof params?.terminalId === "string" ? [params.terminalId] : [],
+    ),
 
   focus(terminalId: string): void {
     panelOf(terminalId).api.setActive();
@@ -226,49 +246,6 @@ const probe = {
     );
     if (host) host.focus();
     else xtermOf(terminalId)?.focus();
-  },
-
-  maximize(terminalId: string): void {
-    panelOf(terminalId).api.maximize();
-  },
-
-  restore(): void {
-    dockview().exitMaximizedGroup();
-  },
-
-  /** Move a panel beside or into another's group. */
-  move(terminalId: string, targetId: string, position: "center" | "left" | "right"): void {
-    panelOf(terminalId).api.moveTo({ group: panelOf(targetId).group, position });
-  },
-
-  /** Drag the border beside a terminal's group back and forth, a step in each frame. */
-  async dragBorder(terminalId: string, frames: number): Promise<void> {
-    const { group } = panelOf(terminalId);
-    const { width } = group.api;
-    for (let frame = 0; frame < frames; frame++) {
-      group.api.setSize({ width: width + Math.sin((frame / frames) * 2 * Math.PI) * 200 });
-      await new Promise((resolve) => {
-        requestAnimationFrame(resolve);
-      });
-    }
-    group.api.setSize({ width });
-  },
-
-  /** Make a terminal's group `delta` wider, and say when. */
-  widen(terminalId: string, delta: number): number {
-    const { group } = panelOf(terminalId);
-    const startedAt = clock();
-    group.api.setSize({ width: group.api.width + delta });
-    return startedAt;
-  },
-
-  /** Record when each turn of the wheel reached the page. */
-  watchWheel(): void {
-    window.addEventListener(
-      "wheel",
-      (event) => keys.push(performance.timeOrigin + event.timeStamp),
-      true,
-    );
   },
 
   /**
@@ -283,6 +260,39 @@ const probe = {
     const even = (value: number) => Math.floor(value / 2) * 2;
     const [x, y] = [even(card.x + padding), even(card.y + padding)];
     return { x, y, width: even(card.right - padding - x), height: even(card.bottom - padding - y) };
+  },
+
+  /** The cells there is room for in a terminal's panel as it is laid out now. */
+  roomIn(terminalId: string, cell: { width: number; height: number }): string | null {
+    const room = document.querySelector(
+      `[data-terminal-id="${terminalId}"] textarea`,
+    )?.parentElement;
+    if (!room?.clientWidth) return null;
+    const cols = Math.floor((room.clientWidth - 14) / cell.width);
+    return `${cols}x${Math.floor(room.clientHeight / cell.height)}`;
+  },
+
+  /** What the window's terminals said beside their screens, of an error or an end. */
+  terminalMessages: (): string[] => [...messages],
+
+  /** Whether a change of the layout is being animated: what is clicked now may be something else. */
+  isMoving: (): boolean => document.documentElement.hasAttribute("data-panel-moving"),
+
+  /** The middle of a terminal's tab, which is brought into view. */
+  tabOf(terminalId: string): { x: number; y: number } {
+    const tab = panelOf(terminalId).view.tab.element;
+    tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const { x, y, width, height } = tab.getBoundingClientRect();
+    return { x: x + width / 3, y: y + height / 2 };
+  },
+
+  /** Have the next terminal opened get this ID. */
+  nameNext(terminalId: string): void {
+    const original = crypto.randomUUID.bind(crypto);
+    crypto.randomUUID = () => {
+      crypto.randomUUID = original;
+      return terminalId as ReturnType<typeof original>;
+    };
   },
 
   /** A point of the border to drag at the right of a terminal's group. */
@@ -464,15 +474,23 @@ const probe = {
         (element as HTMLElement).checkVisibility() && element.querySelector(".xterm-rows > div"),
     ).length,
 
-  /** Record when each key press reached the page. */
-  watchKeys(): void {
-    window.addEventListener(
-      "keydown",
-      (event) => keys.push(performance.timeOrigin + event.timeStamp),
-      true,
-    );
+  /** Record when each key, press of the pointer, drag and turn of the wheel reached the page. */
+  watchInput(): void {
+    if (isWatchingInput) return;
+    isWatchingInput = true;
+    for (const type of ["keydown", "pointerdown", "pointermove", "wheel"] as const) {
+      window.addEventListener(
+        type,
+        (event) => {
+          // Without a button, moving is not yet doing anything.
+          if (type === "pointermove" && (event as PointerEvent).buttons === 0) return;
+          inputs.push({ type, at: performance.timeOrigin + event.timeStamp });
+        },
+        true,
+      );
+    }
   },
-  takeKeys: () => keys.splice(0),
+  takeInputs: (): UserInput[] => inputs.splice(0),
 };
 
 HTMLCanvasElement.prototype.getContext = function getContext(

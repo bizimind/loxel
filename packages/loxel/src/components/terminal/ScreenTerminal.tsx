@@ -69,8 +69,6 @@ const SETTLED_MS = 200;
 const UNKNOWN_SIZE = { cols: 80, rows: 24 };
 /** How often a panel being resized gives the program its new size. */
 const RESIZE_INTERVAL_MS = 50;
-/** Less than a frame of any display takes, and more than its layout mostly does. */
-const SAME_FRAME_MS = 6;
 
 interface ScreenTerminalProps {
   terminalId: string;
@@ -98,8 +96,8 @@ class TerminalLink {
   size: { cols: number; rows: number } | null = null;
   /** The room there is for the terminal right now, in CSS pixels, while its panel is laid out. */
   room: Room | null = null;
-  /** The cells it is shown at, which follow every step of a layout change. */
-  shownSize: { cols: number; rows: number } | null = null;
+  /** The cells it is shown at, which follow every step of a layout change; undefined at first. */
+  shownSize: { cols: number; rows: number } | null | undefined = undefined;
   isAttached = false;
   hasExited = false;
   /**
@@ -164,7 +162,8 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
   useEffect(() => {
     const ws = wsClientOf(server);
     let isDisposed = false;
-    let isResizing = false;
+    let resizeFrame = 0;
+    let windowSize = `${innerWidth}x${innerHeight}`;
     let changedAt = 0;
     let resizedAt = -Infinity;
     /** The last size the program was given. */
@@ -199,9 +198,18 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
     };
     /** Show the terminal at the size of its panel now, whatever the program knows of it yet. */
     const showSize = () => {
-      const size = link.isActive && link.room ? sizeIn(link.room) : null;
+      // Until it is attached, nobody else's size is known of.
+      const isOwn = link.isActive || !link.isAttached;
+      const size = isOwn ? sizeIn(link.room ?? areaIn(panelApi)) : null;
       const { shownSize } = link;
-      if (size?.cols === shownSize?.cols && size?.rows === shownSize?.rows) return;
+      // Said once it can be, whatever it is.
+      if (!link.metrics) return;
+      if (
+        shownSize !== undefined &&
+        size?.cols === shownSize?.cols &&
+        size?.rows === shownSize?.rows
+      )
+        return;
       link.shownSize = size;
       link.command({ type: "size", size });
     };
@@ -268,16 +276,18 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
         return;
       }
       changedAt = performance.now();
-      if (!isResizing) afterLayout(sendLast);
-      isResizing = true;
+      if (resizeFrame === 0) resizeFrame = requestAnimationFrame(sendLast);
     };
-    /** At the end of each frame after a size that had to wait, until one brings no other. */
-    const sendLast = () => {
-      if (isDisposed) return;
-      const now = performance.now();
-      isResizing = now - changedAt < SAME_FRAME_MS;
-      if (isResizing) afterLayout(sendLast);
-      if (!isResizing || now - resizedAt >= RESIZE_INTERVAL_MS) sendResize();
+    /**
+     * Each frame after a size that had to wait, until one brings no other. What the pointer does in
+     * a frame is known by now, and so is the window's size, which the panels only follow later.
+     */
+    const sendLast = (frameStart: number) => {
+      const window = `${innerWidth}x${innerHeight}`;
+      const isChanging = changedAt >= frameStart || window !== windowSize;
+      windowSize = window;
+      resizeFrame = isChanging ? requestAnimationFrame(sendLast) : 0;
+      if (!isChanging || performance.now() - resizedAt >= RESIZE_INTERVAL_MS) sendResize();
     };
     fitRef.current = fitNow;
 
@@ -313,7 +323,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       if (link.body?.container.contains(document.activeElement)) {
         link.command({ type: "focus", isFocused: true });
       }
-      link.shownSize = null;
+      link.shownSize = undefined;
       showSize();
       setShown(isOnScreen(panelApi));
     };
@@ -326,8 +336,11 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       link.isShown = isShown;
       if (!isShown) {
         link.view.hide();
+        // It may have another when it is shown again.
+        link.room = null;
         return;
       }
+      showSize();
       const { devicePixelRatio } = latestRef.current.look;
       const size = canvasSizeFor(areaIn(panelApi), devicePixelRatio);
       const canvas = link.view.show(size);
@@ -400,6 +413,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
 
     return () => {
       isDisposed = true;
+      cancelAnimationFrame(resizeFrame);
       if (answerTimer !== null) clearTimeout(answerTimer);
       if (link.isAttached && !link.hasExited) ws.send({ type: "terminal_detach", id: terminalId });
       visibility.dispose();

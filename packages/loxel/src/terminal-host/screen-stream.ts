@@ -141,12 +141,13 @@ interface Subscriber {
 interface Resize {
   /** When the last of them was. */
   at: number;
-  /** When the first was that no frame followed yet. */
-  unsentSince: number;
   /** How many rows had text before it. */
   filled: number;
+  /** Whether it printed anything since the last of them. */
   hasPrinted: boolean;
-  wasCleared: boolean;
+  /** When the program last cleared the screen, since the last frame, and whether it still is. */
+  clearedAt: number | null;
+  isCleared: boolean;
 }
 
 const checksumOf = (row: CapturedRow | object): number => (row as CapturedRow).checksum;
@@ -270,21 +271,39 @@ export class ScreenStream {
   /** The emulator is about to be resized. */
   resizing(): void {
     const at = this.clock.now();
-    if (this.resize) this.resize.at = at;
-    else this.resize = this.newResize(at, at);
+    this.endResize(at);
+    if (this.resize) Object.assign(this.resize, { at, hasPrinted: false });
+    else this.resize = this.newResize(at);
   }
 
-  private newResize(at: number, unsentSince: number): Resize {
-    const { filledRows: filled } = this.source;
-    return { at, unsentSince, filled, hasPrinted: false, wasCleared: false };
+  private newResize(at: number): Resize {
+    return {
+      at,
+      filled: this.source.filledRows,
+      hasPrinted: false,
+      clearedAt: null,
+      isCleared: false,
+    };
+  }
+
+  /** Forget a resize that the program had its time to answer. */
+  private endResize(now: number): void {
+    const { resize } = this;
+    if (resize && now - Math.max(resize.at, resize.clearedAt ?? 0) >= MAX_REDRAW_MS) {
+      this.resize = null;
+    }
   }
 
   /** The emulator parsed output, which may have changed the screen. */
   printed(): void {
+    const now = this.clock.now();
+    this.endResize(now);
     const { resize } = this;
     if (resize) {
       resize.hasPrinted = true;
-      resize.wasCleared ||= this.isCleared(resize);
+      const isCleared = this.isCleared(resize);
+      if (isCleared && !resize.isCleared) resize.clearedAt = now;
+      resize.isCleared = isCleared;
     }
     this.changed();
   }
@@ -350,8 +369,8 @@ export class ScreenStream {
     if (this.resize) {
       // Another resize, or the answer to this one, may still be on its way.
       const now = this.clock.now();
-      const isOver = now - this.resize.at >= MAX_REDRAW_MS;
-      this.resize = isOver ? null : this.newResize(this.resize.at, now);
+      this.endResize(now);
+      if (this.resize) this.resize = this.newResize(this.resize.at);
     }
     if (screen === this.screen) return;
     this.screen = screen;
@@ -400,10 +419,12 @@ export class ScreenStream {
 
   /** When the program will have drawn its screen again after a resize, by what it did so far. */
   private redrawnAt(resize: Resize): number {
-    const latest = resize.unsentSince + MAX_REDRAW_MS;
-    const isWaiting = !resize.hasPrinted && this.source.isDrawnByProgram;
-    if (isWaiting || this.isCleared(resize)) return latest;
-    return resize.wasCleared ? Math.min(latest, this.printedAt + REDRAW_QUIET_MS) : -Infinity;
+    const { at, hasPrinted, clearedAt } = resize;
+    // While the size still changes, the program may not get to draw at any one of them.
+    if (!hasPrinted && this.source.isDrawnByProgram) return at + MAX_REDRAW_MS;
+    if (clearedAt === null) return -Infinity;
+    if (resize.isCleared) return clearedAt + MAX_REDRAW_MS;
+    return Math.min(this.printedAt + REDRAW_QUIET_MS, this.dirtySince + MAX_REDRAW_MS);
   }
 
   /** When a subscriber's rate allows its next frame. */

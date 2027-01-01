@@ -252,6 +252,8 @@ export class TerminalSession {
       rows: size.rows,
       scrollback: clampScrollbackLines(options.scrollbackLines),
       allowProposedApi: true,
+      // As the terminal's that programs know: they can ask.
+      cursorBlink: true,
     });
     this.serializer = new SerializeAddon();
     this.emulator.loadAddon(this.serializer);

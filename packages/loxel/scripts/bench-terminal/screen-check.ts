@@ -24,7 +24,7 @@ async function problemWith(rig: Rig, id: string): Promise<string | null> {
   const [host] = await rig.host.screens([id]);
   const view = await rig.drawing.evaluate((terminal) => benchProbe.viewState(terminal), id);
   if (!view) return "has no view";
-  if (!view.isDrawn) return "is not drawn";
+  if (!view.isDrawn) return `is not drawn: ${view.why}`;
   const wanted = host!.rows.map((row) => row.trimEnd());
   const shown = view.rows.map((row) => row.trimEnd());
   if (shown.length !== wanted.length) return `has ${shown.length} rows, not ${wanted.length}`;

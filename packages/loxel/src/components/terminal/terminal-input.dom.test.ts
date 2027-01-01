@@ -207,7 +207,7 @@ describe("the mouse", () => {
     const wheel = (deltaY: number) =>
       container.dispatchEvent(new WheelEvent("wheel", { deltaY, cancelable: true }));
     wheel(-160);
-    expect(commands.at(-1)).toEqual({ type: "scroll", to: -10 });
+    expect(commands.at(-1)).toEqual({ type: "scroll-pixels", by: -200 });
     modes = { ...MODES, isAlternate: true };
     wheel(-160);
     wheel(160);

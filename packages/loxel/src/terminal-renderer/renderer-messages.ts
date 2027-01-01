@@ -57,6 +57,8 @@ export type ToRenderer =
   | { type: "focus"; view: number; isFocused: boolean }
   /** By lines, up when negative, or all the way. */
   | { type: "scroll"; view: number; to: number | "top" | "bottom" }
+  /** By CSS pixels, up when negative. The parts of lines add up. */
+  | { type: "scroll-pixels"; view: number; by: number }
   | {
       type: "select";
       view: number;

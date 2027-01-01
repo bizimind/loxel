@@ -28,6 +28,7 @@ export class FrameRecorder {
     private readonly rig: Rig,
     private readonly window: CdpTarget,
     private readonly ids: readonly string[],
+    private readonly size: { width: number; height: number; padding: number },
   ) {}
 
   /** Get ready to record terminals `ids`, whose panels get a padding each can be told by. */
@@ -78,7 +79,13 @@ export class FrameRecorder {
       },
       ids.map((id, index) => ({ id, css: PADDINGS[index]!.css })),
     );
-    return new FrameRecorder(rig, window, ids);
+    // Of the display's own pixels: a frame for another display is scaled to as many.
+    const size = await rig.page.evaluate(() => ({
+      width: Math.round(innerWidth * devicePixelRatio),
+      height: Math.round(innerHeight * devicePixelRatio),
+      padding: Math.round(12 * devicePixelRatio),
+    }));
+    return new FrameRecorder(rig, window, ids, size);
   }
 
   /** Record what is presented from before `action` until `settle` is done. */
@@ -96,11 +103,7 @@ export class FrameRecorder {
       windows?: readonly { width: number; height: number }[];
     } = {},
   ): Promise<{ frames: SeenFrame[]; skipped: number; scaledAt: number | null }> {
-    const size = await this.rig.page.evaluate(() => ({
-      width: Math.round(innerWidth * devicePixelRatio),
-      height: Math.round(innerHeight * devicePixelRatio),
-      padding: Math.round(12 * devicePixelRatio),
-    }));
+    const { size } = this;
     const paddings = this.ids.map((_, index) => PADDINGS[index]!.luma);
     await this.window.evaluate((options) => frameReader.start(options), {
       ...size,
@@ -155,8 +158,6 @@ export interface Verdict {
 
 export interface Expectation {
   cells: ReaderOptions["cells"];
-  /** Kept free at the right of a terminal, in pixels. */
-  scrollbar: number;
   /** Whether the size only goes one way, so that no line may go and come back. */
   isOneWay: boolean;
   /** Whether its lines are a shell's, which are wrapped at once, or a program's, which are not. */
@@ -170,7 +171,7 @@ const MAX_CROPPED = 2;
 export function judge(
   frames: readonly SeenFrame[],
   index: number,
-  { cells, scrollbar, isOneWay, isShell }: Expectation,
+  { cells, isOneWay, isShell }: Expectation,
 ): Verdict {
   const problems: string[] = [];
   const seen = frames.flatMap(({ at, terminals }) => {
@@ -178,7 +179,7 @@ export function judge(
     return terminal ? [{ at, terminal }] : [];
   });
   const fits = ({ room, cell }: SeenTerminal) => ({
-    cols: Math.floor((room.width - scrollbar + 0.5) / cells[cell]!.width),
+    cols: Math.floor((room.width - cells[cell]!.scrollbar + 0.5) / cells[cell]!.width),
     rows: Math.floor((room.height + 0.5) / cells[cell]!.height),
   });
   const ages: number[] = [];
@@ -197,16 +198,17 @@ export function judge(
       problems.push(`${when}: text is ${terminal.error.toFixed(1)} px off its cells`);
     }
     if (!terminal.rows.some((row) => row.includes("1"))) problems.push(`${when}: blank`);
-    // A panel that just got lower cuts off the bottom, until it is drawn at that size.
-    const recent = seen.slice(Math.max(0, frame - MAX_CROPPED - 1), frame + 1);
-    const isCropped = recent.some(
-      (other, index) =>
-        index > 0 && other.terminal.room.height < recent[index - 1]!.terminal.room.height - 1,
-    );
     for (const line of lines[frame]!) {
       const before = lastShown.get(line);
       const gap = before === undefined ? 0 : frame - before - 1;
-      if (gap > 0 && !(isCropped && gap <= MAX_CROPPED) && (isOneWay || gap <= 3)) {
+      // A terminal that got fewer rows cuts some off, until it is drawn at that size: a shell's at
+      // once, and a program's when the program does.
+      const hadRows = before === undefined ? 0 : fits(seen[before]!.terminal).rows;
+      const isCropped = seen
+        .slice(before ?? frame, frame + 1)
+        .some((other) => fits(other.terminal).rows < hadRows);
+      const isAllowed = isCropped && (!isShell || gap <= MAX_CROPPED);
+      if (gap > 0 && !isAllowed && (isOneWay || gap === 1)) {
         problems.push(`${when}: line ${line} is back after ${gap} frames without it`);
       }
       lastShown.set(line, frame);

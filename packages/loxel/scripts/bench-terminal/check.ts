@@ -1,7 +1,7 @@
 /**
  * Checks the terminal budgets: `pnpm run bench:terminal:check`. Builds the app, runs every scenario
- * five times in hidden demo apps, prints each row's target, baseline and result, and exits with 1
- * if a row misses its budget or was not measured. See docs/TERMINAL_BENCHMARK.md.
+ * five times in hidden demo apps, prints each row's target, baseline and results, and exits with 1
+ * if a row misses its budget in any run or was not measured. See docs/TERMINAL_BENCHMARK.md.
  *
  *   --path xterm      measure today's xterm.js renderer instead (its results are the baseline)
  *   --runs <n>        runs of each scenario
@@ -120,23 +120,25 @@ const table = BUDGETS.map((budget) => {
   const measured = valuesOf(budget.id);
   const complete = measured.length === runs;
   const value = median(measured);
+  // One run that misses is a miss that users meet too.
+  const missed = measured.filter((result) => !budget.passes(result)).length;
+  const verdict = !complete || !budget.passes(value) ? "FAIL" : missed > 0 ? "unstable" : "pass";
   return {
     budget,
     value,
-    passed: complete && budget.passes(value),
+    verdict,
     cells: [
       budget.id,
       budget.metric,
       `${budget.target} ${budget.unit}`.trim(),
       budget.id in baseline ? format(baseline[budget.id]!) : "not applicable",
-      complete
-        ? `${format(value)} (${format(Math.min(...measured))} to ${format(Math.max(...measured))})`
-        : `not measured (${measured.length} of ${runs} runs)`,
-      complete && budget.passes(value) ? "pass" : "FAIL",
+      complete ? format(value) : `not measured (${measured.length} of ${runs} runs)`,
+      measured.map(format).join(" "),
+      verdict,
     ],
   };
 });
-const header = ["#", "Metric", "Target", "Today", "Result", ""];
+const header = ["#", "Metric", "Target", "Today", "Median", "Every run", ""];
 const widths = header.map((name, column) =>
   Math.max(name.length, ...table.map(({ cells }) => cells[column]!.length)),
 );
@@ -152,6 +154,11 @@ if (values["save-baseline"]) {
     `${JSON.stringify(Object.fromEntries(saved.map(({ budget, value }) => [budget.id, value])), null, 2)}\n`,
   );
 }
-const failed = table.filter(({ passed }) => !passed).length;
-console.log(failed === 0 ? "\nEvery budget holds." : `\n${failed} of ${table.length} rows fail.`);
-process.exit(failed === 0 ? 0 : 1);
+const counted = (wanted: string) => table.filter(({ verdict }) => verdict === wanted).length;
+const [failed, unstable] = [counted("FAIL"), counted("unstable")];
+console.log(
+  failed + unstable === 0
+    ? "\nEvery budget holds in every run."
+    : `\nOf ${table.length} rows, ${failed} fail and ${unstable} miss their target in some run.`,
+);
+process.exit(failed + unstable === 0 ? 0 : 1);

@@ -48,6 +48,26 @@ function codeOf(key: string): [code: string, keyCode: number] {
   return [`Key${key.toUpperCase()}`, key.toUpperCase().charCodeAt(0)];
 }
 
+/**
+ * Press a key. `typed` is the text it makes, where that is not the key itself, and "" for none;
+ * `as` is the key's name to the page where the layout gives it another.
+ */
+export async function pressKey(
+  { page }: Rig,
+  key: string,
+  modifiers: readonly Modifier[] = [],
+  { typed, as }: { typed?: string; as?: string } = {},
+): Promise<void> {
+  const [code, windowsVirtualKeyCode] = codeOf(key);
+  const isCommand = modifiers.some((modifier) => modifier !== "shift");
+  const usual = key === "Enter" ? "\r" : key.length === 1 && !isCommand ? key : "";
+  const text = typed ?? usual;
+  const shared = { key: as ?? key, code, windowsVirtualKeyCode, modifiers: maskOf(modifiers) };
+  const type = text ? "keyDown" : "rawKeyDown";
+  await page.send("Input.dispatchKeyEvent", { ...shared, type, text });
+  await page.send("Input.dispatchKeyEvent", { ...shared, type: "keyUp" });
+}
+
 export interface Cell {
   column: number;
   row: number;
@@ -60,23 +80,13 @@ export class TerminalUser {
     private readonly cell: { width: number; height: number },
   ) {}
 
-  /**
-   * Press a key. `typed` is the text it makes, where that is not the key itself, and "" for none;
-   * `as` is the key's name to the page where the layout gives it another.
-   */
-  async key(
+  /** See {@link pressKey}. */
+  key(
     key: string,
     modifiers: readonly Modifier[] = [],
-    { typed, as }: { typed?: string; as?: string } = {},
+    options: { typed?: string; as?: string } = {},
   ): Promise<void> {
-    const [code, windowsVirtualKeyCode] = codeOf(key);
-    const isCommand = modifiers.some((modifier) => modifier !== "shift");
-    const usual = key === "Enter" ? "\r" : key.length === 1 && !isCommand ? key : "";
-    const text = typed ?? usual;
-    const shared = { key: as ?? key, code, windowsVirtualKeyCode, modifiers: maskOf(modifiers) };
-    const type = text ? "keyDown" : "rawKeyDown";
-    await this.rig.page.send("Input.dispatchKeyEvent", { ...shared, type, text });
-    await this.rig.page.send("Input.dispatchKeyEvent", { ...shared, type: "keyUp" });
+    return pressKey(this.rig, key, modifiers, options);
   }
 
   async type(text: string): Promise<void> {

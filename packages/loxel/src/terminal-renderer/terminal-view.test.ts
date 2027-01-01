@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
-import type { HistoryPage } from "@/terminal-screen/screen-frame";
+import { Terminal } from "@xterm/headless";
+
+import { ScreenSource } from "@/terminal-host/screen-source";
+import { encodeFrame, type HistoryPage } from "@/terminal-screen/screen-frame";
 import { DEFAULT_MODES, type ScreenState } from "@/terminal-screen/screen-model";
 import { blankRow, NULL_CONTENT, type ScreenRow } from "@/terminal-screen/screen-row";
 
@@ -73,5 +76,118 @@ describe("TerminalView and its history", () => {
     show(screenAt(200));
     expect(lineOf(view.rowAt(150))).toBe(150);
     expect(requests).toHaveLength(asked);
+  });
+});
+
+/** A terminal of the host's with lines of text, and a view that is sent its screens. */
+function streamed(text: string, cols = 20, rows = 6) {
+  const terminal = new Terminal({ cols, rows, scrollback: 500, allowProposedApi: true });
+  const source = new ScreenSource(terminal, () => {});
+  const { view, requests } = createView();
+  const send = () => {
+    const before = view.receiver.screen;
+    const frame = encodeFrame(null, source.capture());
+    const received = view.receiver.receive(frame, (error) => {
+      throw error;
+    });
+    view.applyFrame(received!, before);
+  };
+  const print = (output: string) => {
+    source.parse(new TextEncoder().encode(output));
+    send();
+  };
+  const resizeHost = (newCols: number, newRows: number) => {
+    terminal.resize(newCols, newRows);
+    source.renumber();
+  };
+  const shown = () => view.screenText().map((row) => row.trimEnd());
+  print(text);
+  return { terminal, view, requests, send, print, resizeHost, shown };
+}
+
+/** Lines as a program prints them, one after another, so that each is seen on the screen. */
+const LINES = Array.from(
+  { length: 12 },
+  (_, line) => `line ${line} ${"word ".repeat(line % 4)}end`,
+);
+
+describe("TerminalView at the size of its panel", () => {
+  const printed = () => {
+    const made = streamed("");
+    for (const line of LINES) made.print(`${line}\r\n`);
+    made.print("$ ");
+    return made;
+  };
+
+  test("shows at once what the host will send, and nothing moves when it does", () => {
+    const { view, resizeHost, send, shown } = printed();
+    for (const [cols, rows] of [
+      [9, 6],
+      [34, 6],
+      [34, 9],
+      [15, 3],
+    ] as const) {
+      view.setSize({ cols, rows });
+      const local = shown();
+      expect(local).toHaveLength(rows);
+      expect(view.state()?.cols).toBe(cols);
+      resizeHost(cols, rows);
+      send();
+      expect(shown()).toEqual(local);
+      expect(local.at(-1)).toBe("$");
+    }
+  });
+
+  test("goes on from the host's screen of a size the panel had before", () => {
+    const { view, resizeHost, send, shown } = printed();
+    view.setSize({ cols: 12, rows: 6 });
+    resizeHost(12, 6);
+    view.setSize({ cols: 9, rows: 6 });
+    const local = shown();
+    send();
+    expect(shown()).toEqual(local);
+    view.setSize({ cols: 40, rows: 8 });
+    resizeHost(40, 8);
+    const wide = shown();
+    send();
+    expect(shown()).toEqual(wide);
+  });
+
+  test("leaves a full-screen program's lines as they are, and keeps its cursor in view", () => {
+    for (const enter of ["\x1b[?1049h", "\x1b[?25l"]) {
+      const { view, print, shown } = streamed("");
+      print(`${enter}\x1b[2J\x1b[H${"=".repeat(20)}\r\nname\r\n\r\n\r\n\r\n> prompt`);
+      view.setSize({ cols: 10, rows: 6 });
+      expect(shown()[0]).toStartWith("=".repeat(10));
+      expect(shown()[1]).toBe("name");
+      view.setSize({ cols: 30, rows: 3 });
+      expect(shown()).toEqual(["", "", "> prompt"]);
+      view.setSize({ cols: 20, rows: 6 });
+      expect(shown()[0]).toBe("=".repeat(20));
+    }
+  });
+
+  test("has another window's size where that one decides it", () => {
+    const { view } = printed();
+    view.setSize({ cols: 9, rows: 4 });
+    view.setSize(null);
+    expect(view.state()).toMatchObject({ cols: 20, rows: 6 });
+  });
+
+  test("asks for the lines it never saw, and for none it did", () => {
+    const seen = printed();
+    seen.view.fillHistory();
+    expect(seen.requests).toEqual([]);
+    const flooded = streamed(LINES.join("\r\n"));
+    flooded.view.fillHistory();
+    expect(flooded.requests).toHaveLength(1);
+  });
+
+  test("lines that are not here yet are blank, not the first there are", () => {
+    const { view, shown } = streamed(LINES.join("\r\n"));
+    const before = shown().filter((row) => row !== "");
+    view.setSize({ cols: 20, rows: 12 });
+    expect(shown().slice(0, 3)).toEqual(["", "", ""]);
+    expect(shown().slice(-before.length)).toEqual(before);
   });
 });

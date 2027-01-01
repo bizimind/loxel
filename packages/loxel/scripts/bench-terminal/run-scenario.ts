@@ -302,10 +302,9 @@ const many: Scenario = async (start, path) => {
   return {
     rows: {
       B2: tabs.hiddenBytes,
-      // The heaps' growth, the more of two: what a hidden terminal adds to its tab with a thousand
-      // tabs in one group, and all that each of a thousand sessions in twenty worktrees adds, its tab
-      // included. The process also grows by what its allocators keep, as much for empty tabs.
-      B3: Math.max(tabs.heapPerTerminal - tabs.heapPerEmptyTab, spread.heapPerSession) / 1024,
+      // The heaps' growth for each of a thousand sessions in twenty worktrees, whatever it is for.
+      // In one group a thousand tabs cost more each, nearly all of it the tab's own: see `tabs`.
+      B3: spread.heapPerSession / 1024,
     },
     detail: { tabs, spread },
   };

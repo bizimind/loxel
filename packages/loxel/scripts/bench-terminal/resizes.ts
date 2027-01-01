@@ -4,15 +4,17 @@
  * A shell's terminal and one with a program that draws full screens are beside each other.
  *
  *   bun scripts/bench-terminal/resizes.ts [--path screens|xterm] [--gpu webgpu|webgl2]
- *     [--latency 0|200] [--only drag,split] [--verbose] [--instance 3060]
+ *     [--latency 0|200] [--program alternate|normal] [--only drag,split] [--verbose] [--instance 3060]
  *
- * Without `--gpu` and `--latency` it runs all four combinations, one after the other.
+ * Without `--gpu`, `--latency` and `--program` it runs every combination, one after the other.
  */
 import { parseArgs } from "node:util";
 
-import type { DrawSpec } from "./bench-host-api";
+import { DEFAULT_FONT_SETTINGS } from "../../src/lib/font-settings";
+import type { SeenCell } from "./frame-reader";
 import { FrameRecorder, judge, PATTERN_COLORS } from "./frames";
 import type { PageProbe, SizeChange } from "./page-probe";
+import { PanelUser } from "./panel-user";
 import {
   lineOfCells,
   OUTPUT_LINES,
@@ -24,7 +26,6 @@ import {
 import { Rig, type TerminalPath } from "./rig";
 import { setDistance } from "./scenarios";
 import { percentile } from "./statistics";
-import { type Modifier, TerminalUser } from "./user-input";
 import type { WorkerProbe } from "./worker-probe";
 
 declare const benchProbe: PageProbe & WorkerProbe;
@@ -34,6 +35,7 @@ const { values } = parseArgs({
     path: { type: "string", default: "screens" },
     gpu: { type: "string" },
     latency: { type: "string" },
+    program: { type: "string" },
     only: { type: "string" },
     instance: { type: "string", default: "3060" },
     dump: { type: "boolean", default: false },
@@ -43,41 +45,41 @@ const { values } = parseArgs({
   },
 });
 
+const isWanted = (action: string) => !values.only || values.only.split(",").includes(action);
+
 /** Frames of the display a picture may be behind its panel, and how late the last size may come. */
 const MAX_AGE = 2;
 const MAX_SIZE_DELAY_MS = 1000 / 60;
 /** Kept free at the right of a terminal, in CSS pixels. */
 const SCROLLBAR = 14;
-const PROGRAM: DrawSpec = { isAlternate: true, delayMs: 15, gapMs: 12 };
+const PROGRAM = { delayMs: 15, gapMs: 12 };
 
 interface Case {
   gpu: string;
   latency: number;
+  /** Whether the program has a screen of its own, or draws on the normal one as agents do. */
+  isAlternate: boolean;
   instance: number;
 }
 
 /** What is done to the panels, and whether their sizes only go one way. */
 interface Resize {
   isOneWay: boolean;
+  /** Whether the cells get another size with it, all at once. */
+  isFont?: boolean;
+  isDisplay?: boolean;
   run: (context: Context) => Promise<unknown>;
 }
 
 interface Context {
   rig: Rig;
-  /** Move the mouse in `steps` from where it is. */
-  move: (to: { x: number; y: number }, steps: number) => Promise<void>;
-  mouse: (type: "mousePressed" | "mouseReleased") => Promise<void>;
-  sash: () => Promise<{ x: number; y: number }>;
-  press: (key: string, modifiers: Modifier[]) => Promise<void>;
+  user: PanelUser;
+  /** The terminal on the left. */
+  shell: string;
 }
 
-const drag = (by: number, steps: number) => async (context: Context) => {
-  const { x, y } = await context.sash();
-  await context.move({ x, y }, 1);
-  await context.mouse("mousePressed");
-  await context.move({ x: x + by, y }, steps);
-  await context.mouse("mouseReleased");
-};
+const drag = (by: number, steps: number) => (context: Context) =>
+  context.user.dragBorder(context.shell, by, steps);
 
 /** The window's sizes as it gets smaller and comes back: one that stays smaller is recorded scaled. */
 const WINDOW_SIZES = [1, 2, 3, 4, 5, 4, 3, 2, 1, 0].map((step) => ({
@@ -98,35 +100,52 @@ const resizeWindow = ({ rig }: Context) =>
     }
   }, WINDOW_SIZES);
 
+const FONT_SIZE = 13;
+const LARGER_FONT = 16;
+const setFontSize = (rig: Rig, size: number) =>
+  rig.putSettings(rig.options.path, {
+    fonts: { ...DEFAULT_FONT_SETTINGS, terminal: { family: null, size } },
+  });
+
+/** As when the window moves to a display with `ratio` pixels to a CSS pixel; 0 for its own. */
+const setDisplay = (rig: Rig, ratio: number) =>
+  ratio === 0
+    ? rig.page.send("Emulation.clearDeviceMetricsOverride")
+    : rig.page.send("Emulation.setDeviceMetricsOverride", {
+        width: 0,
+        height: 0,
+        deviceScaleFactor: ratio,
+        mobile: false,
+      });
+
 const RESIZES: Record<string, Resize> = {
   "drag-narrower": { isOneWay: true, run: drag(-260, 60) },
   "drag-wider": { isOneWay: true, run: drag(260, 60) },
   "drag-fast": { isOneWay: true, run: drag(-240, 6) },
   "drag-back": { isOneWay: true, run: drag(240, 6) },
   window: { isOneWay: false, run: resizeWindow },
-  maximize: { isOneWay: true, run: ({ press }) => press("Enter", ["ctrl", "shift"]) },
-  restore: { isOneWay: true, run: ({ press }) => press("Enter", ["ctrl", "shift"]) },
-  split: {
-    isOneWay: true,
-    run: async ({ press }) => {
-      await press("\\", ["meta"]);
-      await press("ArrowDown", []);
-    },
+  maximize: { isOneWay: true, run: ({ user }) => user.toggleMaximized() },
+  restore: { isOneWay: true, run: ({ user }) => user.toggleMaximized() },
+  split: { isOneWay: true, run: ({ user }) => user.split("Down") },
+  close: { isOneWay: true, run: ({ user }) => user.closeTab() },
+  // Wider and lower at once: lines at the top go and can come back.
+  "move-down": { isOneWay: false, run: ({ user }) => user.split("Down", true) },
+  // Settings are shared between windows, so this is what one shows when another changes the font.
+  "font-larger": { isOneWay: false, isFont: true, run: ({ rig }) => setFontSize(rig, LARGER_FONT) },
+  "font-smaller": { isOneWay: false, isFont: true, run: ({ rig }) => setFontSize(rig, FONT_SIZE) },
+  "display-fewer-pixels": {
+    isOneWay: false,
+    isDisplay: true,
+    run: ({ rig }) => setDisplay(rig, 1),
   },
-  close: { isOneWay: true, run: ({ press }) => press("w", ["meta"]) },
-  "move-down": {
-    isOneWay: true,
-    run: async ({ press }) => {
-      await press("\\", ["meta"]);
-      await press("ArrowDown", ["shift"]);
-    },
-  },
-  "move-back": { isOneWay: true, run: ({ press }) => press("ArrowUp", ["ctrl", "meta"]) },
+  "display-more-pixels": { isOneWay: false, isDisplay: true, run: ({ rig }) => setDisplay(rig, 0) },
+  "move-back": { isOneWay: true, run: ({ user }) => user.moveTab("Up") },
 };
 
-async function runCase({ gpu, latency, instance }: Case): Promise<string[]> {
+async function runCase({ gpu, latency, isAlternate, instance }: Case): Promise<string[]> {
   const path = values.path as TerminalPath;
   const name = `${gpu} +${latency} ms`;
+  const programName = isAlternate ? "program" : "program on the normal screen";
   const failures: string[] = [];
   const rig = await Rig.start({
     path,
@@ -146,9 +165,8 @@ async function runCase({ gpu, latency, instance }: Case): Promise<string[]> {
     const size = await rig.drawing.waitFor((dpr) => benchProbe.cellSize(dpr), [ratio], {
       what: "the font",
     });
-    const user = new TerminalUser(rig, shell, size);
-    await user.key("\\", ["meta"]);
-    await user.key("ArrowRight");
+    const user = new PanelUser(rig);
+    await user.split("Right");
     await rig.page.waitFor(() => benchProbe.terminalIds().length === 2, [], { what: "a split" });
     const program = (await rig.terminalIds()).find((id) => id !== shell)!;
     await rig.host.waitFor([program]);
@@ -159,40 +177,40 @@ async function runCase({ gpu, latency, instance }: Case): Promise<string[]> {
       await rig.host.emit([shell], `${patternLine(line, outputLength(line))}\r\n`);
     }
     await rig.host.emit([shell], PROMPT);
-    await rig.host.draw([program], PROGRAM);
+    await rig.host.draw([program], { ...PROGRAM, isAlternate });
     await Bun.sleep(800);
-    const cells = [{ width: size.width * ratio, height: size.height * ratio }];
+    /** The size of a cell in a frame, as terminals are drawn now for this many pixels a CSS pixel. */
+    const cellNow = async (drawnFor: number): Promise<SeenCell> => {
+      const { width, height } = await rig.drawing.evaluate(
+        (dpr) => benchProbe.cellSize(dpr),
+        drawnFor,
+      );
+      return { width: width * ratio, height: height * ratio, scrollbar: SCROLLBAR * ratio };
+    };
+    const cell = await cellNow(ratio);
+    const usual = [cell];
+    const withFont = [...usual];
+    const withDisplay = [...usual];
+    if (isWanted("font-larger")) {
+      await setFontSize(rig, LARGER_FONT);
+      await Bun.sleep(500 + latency * 2);
+      withFont.push(await cellNow(ratio));
+      await setFontSize(rig, FONT_SIZE);
+      await Bun.sleep(500 + latency * 2);
+    }
+    if (isWanted("display-fewer-pixels")) {
+      await setDisplay(rig, 1);
+      await Bun.sleep(500 + latency * 2);
+      withDisplay.push(await cellNow(1));
+      await setDisplay(rig, 0);
+      await Bun.sleep(500 + latency * 2);
+    }
     const recorder = await FrameRecorder.start(rig, [shell, program]);
     await rig.focus(shell);
-    const at = { x: 0, y: 0 };
-    let isHeld = false;
-    const mouse = async (type: string) => {
-      if (type !== "mouseMoved") isHeld = type === "mousePressed";
-      await rig.page.send("Input.dispatchMouseEvent", {
-        type,
-        ...at,
-        button: isHeld || type !== "mouseMoved" ? "left" : "none",
-        buttons: isHeld ? 1 : 0,
-        clickCount: type === "mouseMoved" ? 0 : 1,
-      });
-    };
-    const context: Context = {
-      rig,
-      mouse,
-      move: async (to, steps) => {
-        const from = { ...at };
-        for (let step = 1; step <= steps; step++) {
-          at.x = Math.round(from.x + ((to.x - from.x) * step) / steps);
-          at.y = Math.round(from.y + ((to.y - from.y) * step) / steps);
-          await mouse("mouseMoved");
-          await Bun.sleep(8);
-        }
-      },
-      sash: () => rig.page.evaluate((left) => benchProbe.sashBeside(left), shell),
-      press: (key, modifiers) => user.key(key, modifiers),
-    };
-    for (const [action, { run, isOneWay }] of Object.entries(RESIZES)) {
-      if (values.only && !values.only.split(",").includes(action)) continue;
+    const context: Context = { rig, user, shell };
+    for (const [action, { run, isOneWay, isFont, isDisplay }] of Object.entries(RESIZES)) {
+      if (!isWanted(action)) continue;
+      const cells = isFont ? withFont : isDisplay ? withDisplay : usual;
       await rig.page.evaluate((terminals) => benchProbe.watchSizes(terminals), [shell, program]);
       const before = (await rig.host.stats()).sessions;
       const recorded = await recorder.record(
@@ -231,25 +249,22 @@ async function runCase({ gpu, latency, instance }: Case): Promise<string[]> {
             return `${room.width}x${room.height} ${cols}x${rows.length} off ${error} lines ${lines[0]}..${lines.at(-1)} ${problemWithOutput(rows, cols) ?? "ok"}`;
           });
           console.log(`  ${frame} ${at.toFixed(0)} | ${told.join(" | ")}`);
-          if (terminals[0] && !told[0]!.endsWith("ok"))
+          if (values.verbose && terminals[0] && !told[0]!.endsWith("ok"))
             console.log(terminals[0].rows.slice(0, 8).join("\n"));
         }
       }
       for (const [index, id] of [shell, program].entries()) {
-        const verdict = judge(frames, index, {
-          cells,
-          scrollbar: SCROLLBAR * ratio,
-          isOneWay,
-          isShell: index === 0,
-        });
+        const verdict = judge(frames, index, { cells, isOneWay, isShell: index === 0 });
         const { problems, ages } = verdict;
         const last = recorded.frames.at(-1)?.terminals[index] ?? null;
         const age = ages.length ? percentile(ages, 95) : 0;
         if (age > MAX_AGE) problems.push(`drawn ${age} frames behind its panel (p95)`);
         const isResized = after[id]!.resizes > before[id]!.resizes;
         const changedAt = lastChange(sizes[id]!, size);
-        const delay = isResized ? after[id]!.resizedAt - changedAt - latency / 2 : 0;
-        if (index === 0 && !isResized) problems.push("the program got no new size");
+        // Of the font or the display, only when the program got the size is known.
+        const isPanel = !isFont && !isDisplay;
+        const delay = isResized && isPanel ? after[id]!.resizedAt - changedAt - latency / 2 : 0;
+        if (index === 0 && !isResized && !isDisplay) problems.push("the program got no new size");
         if (delay > MAX_SIZE_DELAY_MS) {
           problems.push(`the last size reached the program after ${delay.toFixed(1)} ms`);
         }
@@ -266,7 +281,7 @@ async function runCase({ gpu, latency, instance }: Case): Promise<string[]> {
         if (wrong >= 0) {
           problems.push(`row ${wrong} ends as "${shown[wrong]}", not "${wanted[wrong]}"`);
         }
-        const label = `${name} ${action} ${index === 0 ? "shell" : "program"}`;
+        const label = `${name} ${action} ${index === 0 ? "shell" : programName}`;
         const resizes = after[id]!.resizes - before[id]!.resizes;
         console.log(
           `${problems.length ? "FAIL" : "ok  "} ${label}: ${verdict.frames} frames${skipped ? ` (${skipped} scaled by the recording)` : ""}, ${ages.length} changing, ` +
@@ -297,9 +312,16 @@ function lastChange(changes: readonly SizeChange[], cell: { width: number; heigh
 }
 
 const instance = Number(values.instance);
-const cases = (values.gpu ? [values.gpu] : ["webgpu", "webgl2"]).flatMap((gpu) =>
-  (values.latency ? [Number(values.latency)] : [0, 200]).map((latency) => ({ gpu, latency })),
-);
+const cases = (values.gpu ? [values.gpu] : ["webgpu", "webgl2"])
+  .flatMap((gpu) =>
+    (values.latency ? [Number(values.latency)] : [0, 200]).map((latency) => ({ gpu, latency })),
+  )
+  .flatMap((one) =>
+    (values.program ? [values.program] : ["alternate", "normal"]).map((screen) => ({
+      ...one,
+      isAlternate: screen === "alternate",
+    })),
+  );
 const failures: string[] = [];
 for (const one of cases) failures.push(...(await runCase({ ...one, instance })));
 console.log(failures.length ? `${failures.length} FAILED` : "All resizes are right");

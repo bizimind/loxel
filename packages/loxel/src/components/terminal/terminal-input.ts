@@ -54,9 +54,8 @@ export class TerminalInput {
   /** Whether the last key pressed repeats. */
   private isKeyHeld = false;
   private wasPressHandled = false;
-  /** Turns of the wheel too small for a line, for the program and for scrolling. */
+  /** Turns of the wheel too small for a step for the program. */
   private partialSteps = 0;
-  private partialLines = 0;
   /** The clicks of the selection being dragged, or 0. */
   private selecting = 0;
   /** Whether the button held down was reported to the program. */
@@ -447,12 +446,8 @@ export class TerminalInput {
     }
     const pixels = WHEEL_STEP * notchesOf(event) * (event.altKey ? FAST_WHEEL : 1);
     // The slowest turns still move.
-    const whole = pixels < 0 ? Math.floor(pixels) : Math.ceil(pixels);
-    // There is nothing below the bottom to keep a part of a line for.
-    const kept = state.isAtBottom ? Math.min(0, this.partialLines) : this.partialLines;
-    const lines = Math.round(kept + whole / height);
-    this.partialLines = kept + whole / height - lines;
-    if (lines !== 0) this.options.command({ type: "scroll", to: lines });
+    const by = pixels < 0 ? Math.floor(pixels) : Math.ceil(pixels);
+    this.options.command({ type: "scroll-pixels", by });
   }
 }
 

@@ -43,6 +43,14 @@ export interface RigOptions {
   scale?: number;
 }
 
+const openTerminal = (worktreePath: string) => ({
+  terminal: { cwd: worktreePath },
+  pinWtPath: worktreePath,
+  focus: true,
+});
+
+const DEFAULT_WINDOW = { width: 1920, height: 1200 };
+
 /** This process's time on the clock the probes report on. */
 export const clockNow = () => performance.timeOrigin + performance.now();
 
@@ -70,7 +78,7 @@ export class Rig {
   ) {}
 
   static async start(options: RigOptions): Promise<Rig> {
-    const { instance, path, window = { width: 1920, height: 1200 }, zoom = 1 } = options;
+    const { instance, path } = options;
     // Before anything of another run is touched.
     if (await demoServerAnswers(instance)) {
       throw new Error(`Something already runs on demo instance ${instance}`);
@@ -92,36 +100,13 @@ export class Rig {
         .cwd(worktreePath)
         .quiet();
       app = await launchBenchApp({ instance, keepState: true, switches });
-      const page = await firstWindow(app);
-      await page.send("Page.enable");
-      // The hidden window never has the system's focus.
-      await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-      await page.send("Page.addScriptToEvaluateOnNewDocument", { source: await pageProbeSource });
-      if (IS_SABOTAGED) {
-        const source = `(${sabotagePage.toString()})()`;
-        await page.send("Page.addScriptToEvaluateOnNewDocument", { source });
-      }
+      const page = await preparedPage(app);
       const rig = new Rig(options, app, host, page, worktreePath, link);
       await rig.post("/api/projects", { path: worktreePath, name: "bench" });
       await rig.post("/api/repo-trust", { worktreePath, decision: "trusted" });
       await rig.putSettings(path);
       if (path === "screens") await rig.followWorkers();
-      await app.main.evaluate(
-        ({ BrowserWindow }, size, factor) => {
-          for (const win of BrowserWindow.getAllWindows()) {
-            win.setContentSize(size.width, size.height);
-            win.webContents.setZoomFactor(factor);
-          }
-        },
-        window,
-        zoom,
-      );
-      await page.send("Page.reload");
-      await page.waitFor(
-        (height) => document.readyState === "complete" && innerHeight >= height - 2,
-        [Math.floor(window.height / zoom)],
-        { what: "the window at its size" },
-      );
+      await rig.load();
       await rig.openFirst();
       if (path === "screens") await rig.workerStarted.promise;
       return rig;
@@ -132,6 +117,70 @@ export class Rig {
       rmSync(worktreePath, { recursive: true, force: true });
       throw error;
     }
+  }
+
+  /** Load the page, at the size and zoom asked for. */
+  private async load(): Promise<void> {
+    const { window = DEFAULT_WINDOW, zoom = 1 } = this.options;
+    await this.app.main.evaluate(
+      ({ BrowserWindow }, size, factor) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          win.setContentSize(size.width, size.height);
+          win.webContents.setZoomFactor(factor);
+        }
+      },
+      window,
+      zoom,
+    );
+    await this.page.send("Page.reload");
+    await this.page.waitFor(
+      (height) => document.readyState === "complete" && innerHeight >= height - 2,
+      [Math.floor(window.height / zoom)],
+      { what: "the window at its size" },
+    );
+  }
+
+  /** Quit the app and start it again, with the layout and the terminal host it had. */
+  async relaunch(): Promise<Rig> {
+    const { options, host, worktreePath, link } = this;
+    await this.app.main.evaluate(({ Menu }) => {
+      const items = Menu.getApplicationMenu()!.items.flatMap((item) => item.submenu?.items ?? []);
+      const quit = items.find(({ label }) => label === "Quit and Keep Terminals");
+      if (!quit) throw new Error(`No such menu item among ${items.map((item) => item.label)}`);
+      setTimeout(() => quit.click(), 50);
+    });
+    await Promise.race([this.app.process.exited, Bun.sleep(4000)]);
+    await this.app.close();
+    const app = await launchBenchApp({
+      instance: options.instance,
+      keepState: true,
+      switches: options.switches ?? [],
+    });
+    const rig = new Rig(options, app, host, await preparedPage(app), worktreePath, link);
+    if (options.path === "screens") await rig.followWorkers();
+    try {
+      // As it is: another load would be another window's, and not start from the last one's layout.
+      await rig.page.waitFor(() => document.querySelector("#root")?.childElementCount, [], {
+        what: "the page",
+      });
+      await rig.page.evaluateSource(await pageProbeSource);
+      await rig.untilOpened({
+        filePath: join(worktreePath, "README.md"),
+        pinWtPath: worktreePath,
+        focus: true,
+      });
+      await rig.page.waitFor(() => benchProbe.terminalIds().length, [], {
+        what: "the terminals to be restored",
+      });
+      if (options.path === "screens") await rig.workerStarted.promise;
+    } catch (error) {
+      const text = await rig.page.evaluate(() => document.body.innerText).catch(() => "");
+      await rig.stop();
+      throw new Error(`The app did not come back with its terminals: ${text.slice(0, 500)}`, {
+        cause: error,
+      });
+    }
+    return rig;
   }
 
   async post(path: string, body: object, method = "POST"): Promise<unknown> {
@@ -149,8 +198,10 @@ export class Rig {
     return text ? JSON.parse(text) : null;
   }
 
-  private async putSettings(path: TerminalPath): Promise<void> {
+  /** Change the settings as another window does. */
+  async putSettings(path: TerminalPath, others: object = {}): Promise<void> {
     const state = {
+      ...others,
       terminal: {
         scrollbackLines: this.options.scrollbackLines ?? 50_000,
         activatePythonEnv: false,
@@ -180,11 +231,7 @@ export class Rig {
 
   /** Show `worktreePath`, opening another terminal in it as `loxel terminal` does. */
   async showWorktree(worktreePath: string): Promise<void> {
-    await this.post("/api/open", {
-      terminal: { cwd: worktreePath },
-      pinWtPath: worktreePath,
-      focus: true,
-    });
+    await this.post("/api/open", openTerminal(worktreePath));
   }
 
   /** Turn the wheel over a terminal; positive scrolls down. */
@@ -199,19 +246,23 @@ export class Rig {
     });
   }
 
-  /** The first terminal, opened as the CLI does, which also shows its worktree. */
-  private async openFirst(): Promise<void> {
+  /** Open something as the CLI does, once a window has connected. */
+  private async untilOpened(body: object): Promise<void> {
     const deadline = performance.now() + 20_000;
     for (;;) {
       try {
-        await this.showWorktree(this.worktreePath);
-        break;
+        await this.post("/api/open", body);
+        return;
       } catch (error) {
-        // No window has connected yet.
         if (performance.now() > deadline) throw error;
         await Bun.sleep(200);
       }
     }
+  }
+
+  /** The first terminal, opened as the CLI does, which also shows its worktree. */
+  private async openFirst(): Promise<void> {
+    await this.untilOpened(openTerminal(this.worktreePath));
     await this.page.waitFor(() => benchProbe.terminalIds().length, [], {
       what: "the first terminal",
     });
@@ -462,6 +513,20 @@ export class Rig {
     rmSync(this.worktreePath, { recursive: true, force: true });
     clearInstanceState(this.options.instance);
   }
+}
+
+/** The app's window, with the probe in every page it loads from now on. */
+async function preparedPage(app: BenchApp): Promise<CdpTarget> {
+  const page = await firstWindow(app);
+  await page.send("Page.enable");
+  // The hidden window never has the system's focus.
+  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: await pageProbeSource });
+  if (IS_SABOTAGED) {
+    const source = `(${sabotagePage.toString()})()`;
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source });
+  }
+  return page;
 }
 
 async function firstWindow(app: BenchApp): Promise<CdpTarget> {

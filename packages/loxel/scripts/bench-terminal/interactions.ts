@@ -8,6 +8,7 @@
 import { parseArgs } from "node:util";
 
 import type { PageProbe } from "./page-probe";
+import { QUERIES } from "./queries";
 import { Rig } from "./rig";
 import { type Modifier, TerminalUser } from "./user-input";
 import type { WorkerProbe } from "./worker-probe";
@@ -304,6 +305,27 @@ const selectionSteps: Step[] = [
       await Bun.sleep(300);
     },
   },
+  ...(
+    [
+      ["outside the panel", { column: 3, row: -3 }],
+      ["outside the window", { column: 400, row: 3 }],
+    ] as const
+  ).map(([where, to]): Step => ({
+    name: `a drag let go ${where}`,
+    print: TEXT,
+    act: async (user) => {
+      await user.mouse("mousePressed", { column: 4, row: 3 });
+      await user.mouse("mouseMoved", { column: 9, row: 3 }, { isHeld: true });
+      await user.mouse("mouseMoved", to, { isHeld: true });
+      await user.mouse("mouseReleased", to);
+      await settled();
+      const copied = await user.copied();
+      // Nothing is held any more.
+      await user.mouse("mouseMoved", { column: 20, row: 1 }, { button: "none" });
+      await settled();
+      return copied;
+    },
+  })),
   {
     name: "everything",
     print: LINES,
@@ -447,7 +469,40 @@ const mouseSteps: Step[] = [
   },
 ];
 
+/** Every query on its own, from the same place on the screen. */
+const queryStep: Step = {
+  name: "what a program asks the terminal",
+  act: async (user) => {
+    const answers: Record<string, string> = {};
+    for (const [what, query] of QUERIES) {
+      await user.print(`\x1b[5;7H${query}`);
+      await Bun.sleep(40);
+      answers[what] = await user.received();
+    }
+    return answers;
+  },
+};
+
 const scrollSteps: Step[] = [
+  {
+    name: "small steps of a trackpad",
+    print: LINES,
+    act: async (user) => {
+      // One in each frame: the browser joins those that come together.
+      const turn = async (steps: number, delta: number) => {
+        for (let step = 0; step < steps; step++) {
+          await user.wheel({ column: 5, row: 5 }, delta);
+          await Bun.sleep(20);
+        }
+      };
+      await turn(60, -3);
+      await settled();
+      const up = await user.rows();
+      await turn(90, 1);
+      await settled();
+      return up;
+    },
+  },
   {
     name: "scrolling with the wheel",
     print: LINES,
@@ -636,6 +691,7 @@ const STEPS = [
   ...inputMethodSteps,
   ...selectionSteps,
   ...mouseSteps,
+  queryStep,
   ...scrollSteps,
   ...searchSteps,
   ...layoutSteps,

@@ -5,6 +5,7 @@
 import { FRAME_MS } from "./budgets";
 import { type MainThreadReport, watchMainThread } from "./main-thread";
 import type { PageProbe } from "./page-probe";
+import { PanelUser } from "./panel-user";
 import { clockNow, type Rig } from "./rig";
 import { styledRow, seededRandom } from "./synthetic";
 
@@ -58,7 +59,9 @@ export async function switchLatencies(
   samples: number,
 ): Promise<number[]> {
   const [rest = "", ...ids] = [...(await rig.terminalIds()).slice(0, 1), ...(await rig.open(4))];
-  const show = (id: string) => rig.page.evaluate((terminal) => benchProbe.activate(terminal), id);
+  const user = new PanelUser(rig);
+  const show = (id: string) => user.clickTab(id);
+  await rig.page.evaluate(() => benchProbe.watchInput());
   // Each is shown once, so it has its size.
   for (const id of ids) {
     await show(id);
@@ -83,8 +86,7 @@ export async function switchLatencies(
       await rig.host.emit([id], markedScreen(cols, rows, mark));
       // Past the frame a terminal still streaming would draw it in, and off the frame clock.
       await Bun.sleep(80 + Math.random() * 17);
-      const { result: startedAt, shownAt } = await rig.untilShown(id, mark, () => show(id));
-      latencies.push(shownAt - startedAt);
+      latencies.push(await sinceInput(rig, id, mark, () => show(id)));
       await Bun.sleep(50);
       await show(rest);
       await Bun.sleep(50);
@@ -93,20 +95,33 @@ export async function switchLatencies(
   return latencies;
 }
 
-/** A new terminal: its panel's creation to its first frame with the prompt. */
+/** From what the user does in `act`, as the page hears of it, to the first frame that shows `text`. */
+async function sinceInput(
+  rig: Rig,
+  id: string,
+  text: string,
+  act: () => Promise<unknown>,
+): Promise<number> {
+  await rig.page.evaluate(() => void benchProbe.takeInputs());
+  const { shownAt } = await rig.untilShown(id, text, act);
+  const inputs = await rig.page.evaluate(() => benchProbe.takeInputs());
+  // Of a drag, what counts is where it goes.
+  const started = inputs.find(({ type }) => type === "pointermove") ?? inputs[0];
+  if (!started) throw new Error("What the user did never reached the page");
+  return shownAt - started.at;
+}
+
+/** A new terminal: the key that opens it to its first frame with the prompt. */
 export async function openLatencies(rig: Rig, samples: number): Promise<number[]> {
+  const user = new PanelUser(rig);
   const latencies: number[] = [];
+  await rig.page.evaluate(() => benchProbe.watchInput());
   for (let sample = 0; sample < samples; sample++) {
     const id = crypto.randomUUID();
-    const { result: startedAt, shownAt } = await rig.untilShown(id, "bench $", () =>
-      rig.page.evaluate((panels, open) => benchProbe.open(panels, open), [id], {
-        worktreePath: rig.worktreePath,
-      }),
-    );
-    latencies.push(shownAt - startedAt);
+    latencies.push(await sinceInput(rig, id, "bench $", () => user.newTerminal(id)));
     await Bun.sleep(300);
-    await rig.page.evaluate((terminal) => benchProbe.close(terminal), id);
-    await Bun.sleep(100);
+    await user.closeTab();
+    await Bun.sleep(300);
   }
   return latencies;
 }
@@ -117,7 +132,7 @@ export async function keyLatencies(rig: Rig, id: string, samples: number): Promi
   await rig.host.emit([id], "\x1b[!p\x1b[?1049l\x1b[?2026l\x1b[2J\x1b[H");
   await rig.host.echo([id], true);
   await rig.focus(id);
-  await rig.page.evaluate(() => benchProbe.watchKeys());
+  await rig.page.evaluate(() => benchProbe.watchInput());
   await Bun.sleep(300);
   const latencies: number[] = [];
   let line = "";
@@ -129,11 +144,7 @@ export async function keyLatencies(rig: Rig, id: string, samples: number): Promi
     }
     const key = "abcdefghijklmnopqrstuvwxyz"[Math.floor(Math.random() * 26)]!;
     line += key;
-    await rig.page.evaluate(() => void benchProbe.takeKeys());
-    const { shownAt } = await rig.untilShown(id, line, () => rig.press(key));
-    const [pressedAt] = await rig.page.evaluate(() => benchProbe.takeKeys());
-    if (pressedAt === undefined) throw new Error("The key press did not reach the page");
-    latencies.push(shownAt - pressedAt);
+    latencies.push(await sinceInput(rig, id, line, () => rig.press(key)));
     await Bun.sleep(40 + Math.random() * 30);
   }
   await rig.host.echo([id], false);
@@ -210,6 +221,9 @@ export async function transitions(
   { isEmpty = false, isProfiled = true } = {},
 ): Promise<Record<string, MainThreadReport>> {
   const { page, host } = rig;
+  const user = new PanelUser(rig);
+  // An empty panel takes no keyboard.
+  const pick = (id: string) => (isEmpty ? user.clickTab(id) : user.pick(id));
   const reports: Record<string, MainThreadReport> = {};
   const watch = async (name: string, action: () => Promise<unknown>) => {
     ({ report: reports[name] } = await watchMainThread(
@@ -231,33 +245,34 @@ export async function transitions(
 
   await watch("open", async () => {
     for (let i = 0; i < 4; i++) {
-      await rig.open(1, { isEmpty });
+      if (isEmpty) await rig.open(1, { isEmpty });
+      else await user.newTerminal(crypto.randomUUID());
       await Bun.sleep(250);
     }
   });
   await watch("switch", async () => {
     for (let i = 0; i < 18; i++) {
-      await page.evaluate((id) => benchProbe.activate(id), tabs[i % tabs.length]!);
+      await user.clickTab(tabs[i % tabs.length]!);
       await Bun.sleep(200);
     }
   });
   await watch("move", async () => {
-    for (let i = 0; i < 6; i++) {
-      await page.evaluate(
-        (id, target, inside) => benchProbe.move(id, target, inside ? "center" : "right"),
-        tabs[i]!,
-        grid[i % 3]!,
-        i % 2 === 1,
-      );
+    // Out of its group and back, which the last tab cannot be.
+    for (let i = 0; i < 3; i++) {
+      await pick(tabs[i]!);
+      await user.split("Down", true);
+      await Bun.sleep(300);
+      await user.moveTab("Up");
       await Bun.sleep(300);
     }
   });
-  await watch("drag", () => page.evaluate((id) => benchProbe.dragBorder(id, 180), grid[1]!));
+  await watch("drag", () => user.dragBorder(grid[1]!, 180, 60));
   await watch("maximize", async () => {
     for (let i = 0; i < 4; i++) {
-      await page.evaluate((id) => benchProbe.maximize(id), grid[i]!);
+      await pick(grid[i]!);
+      await user.toggleMaximized();
       await Bun.sleep(400);
-      await page.evaluate(() => benchProbe.restore());
+      await user.toggleMaximized();
       await Bun.sleep(400);
     }
   });
@@ -266,8 +281,10 @@ export async function transitions(
   if (!isEmpty) await playAgents(rig, Object.keys((await host.stats()).sessions));
   await watch("worktree switch", async () => {
     for (let i = 0; i < 6; i++) {
-      await rig.showWorktree(i % 2 ? second : rig.worktreePath);
+      await user.showWorktree(i % 2 ? 2 : 1);
       await Bun.sleep(800);
+      const shown = await page.evaluate(() => benchProbe.shownWorktree());
+      if (shown !== (i % 2 ? second : rig.worktreePath)) throw new Error("The worktree stayed");
     }
   });
   return reports;
@@ -316,30 +333,22 @@ export async function remoteInput(
   await Bun.sleep(1000 + rttMs * 4);
   const scroll: number[] = [];
   const rows = (await host.stats()).sessions[id]!.rows;
-  await page.evaluate(() => benchProbe.watchWheel());
+  await page.evaluate(() => benchProbe.watchInput());
   // Up through the history, a third of a screen at a time.
   let top = 5000 - rows;
   for (let sample = 0; sample < samples; sample++) {
-    await page.evaluate(() => void benchProbe.takeKeys());
-    const { shownAt } = await rig.untilShown(id, `LINE-${top - 1}-`, () => rig.wheel(id, -300));
-    const [turnedAt = Number.NaN] = await page.evaluate(() => benchProbe.takeKeys());
-    scroll.push(shownAt - turnedAt);
+    scroll.push(await sinceInput(rig, id, `LINE-${top - 1}-`, () => rig.wheel(id, -300)));
     await Bun.sleep(120);
     top = (await rig.drawing.evaluate((terminal) => benchProbe.topLine(terminal), id)) ?? top;
   }
 
   await host.resizeReply([id], true);
+  const user = new PanelUser(rig);
   const resize: number[] = [];
   for (let sample = 0; sample < samples; sample++) {
     const { resizes } = (await host.stats()).sessions[id]!;
-    const { result: startedAt, shownAt } = await rig.untilShown(id, `SIZE ${resizes + 1} END`, () =>
-      page.evaluate(
-        (terminal, delta) => benchProbe.widen(terminal, delta),
-        id,
-        sample % 2 ? -160 : 160,
-      ),
-    );
-    resize.push(shownAt - startedAt);
+    const drag = () => user.dragBorder(id, sample % 2 ? -160 : 160, 1);
+    resize.push(await sinceInput(rig, id, `SIZE ${resizes + 1} END`, drag));
     // Past any second resize, so that none is taken for the next sample's.
     await Bun.sleep(rttMs + 200);
   }
@@ -462,8 +471,8 @@ export async function manyTabs(
 
 /**
  * What each session adds to the window when a thousand are spread over worktrees, as they are in
- * use: every worktree was visited, and the last one is on screen with its tabs. Counted from the
- * first fifth of them on, so that what the window needs once is not put on the sessions.
+ * use: every worktree was visited, and the last one is on screen with its tabs. All that was added
+ * counts: tabs, what is on screen, and what the window needs once.
  */
 export async function manyWorktrees(
   rig: Rig,
@@ -482,16 +491,13 @@ export async function manyWorktrees(
     await Bun.sleep(12_000);
     return { heap: await rig.heap(), process: await rig.windowMemory() };
   };
-  const first = Math.ceil(worktrees / 5);
-  for (let index = 0; index < first; index++) await visit(index);
-  await playAgents(rig, ids.slice(0, busy));
   const before = await settled();
-  for (let index = first; index < worktrees; index++) await visit(index);
+  for (let index = 0; index < worktrees; index++) await visit(index);
+  await playAgents(rig, ids.slice(0, busy));
   const after = await settled();
-  const added = ids.length - first * tabs;
   return {
     sessions: ids.length,
-    heapPerSession: (after.heap - before.heap) / added,
-    processPerSession: (after.process - before.process) / added,
+    heapPerSession: (after.heap - before.heap) / ids.length,
+    processPerSession: (after.process - before.process) / ids.length,
   };
 }

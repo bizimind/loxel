@@ -20,14 +20,21 @@ const REACH = 5;
 /** How far outside the first place found a padding can start. */
 const MARGIN = STEP + REACH;
 
+export interface SeenCell {
+  width: number;
+  height: number;
+  /** Kept free at the right of a terminal. */
+  scrollbar: number;
+}
+
 export interface ReaderOptions {
   width: number;
   height: number;
   /** The brightness of each terminal's padding, and how wide that is in pixels. */
   paddings: readonly number[];
   padding: number;
-  /** The sizes a cell may have: one, or two where the change is to the font. */
-  cells: readonly { width: number; height: number }[];
+  /** The sizes a cell may have: one, or more where the change is to the font or the display. */
+  cells: readonly SeenCell[];
   keepsPictures: boolean;
   /**
    * The sizes of the app's window in pixels while it changes. Frames of another size are ones the

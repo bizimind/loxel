@@ -28,8 +28,13 @@ import { keysToCell } from "./xterm/move-to-cell";
 
 /** The outline of a search match, over what is around it. */
 const MATCH_OUTLINE_ALPHA = 0x80;
-/** How many screens of history are kept beside the screen, to fill a panel that grows. */
-const SCREENS_KEPT = 2;
+/**
+ * How many screens of history are kept beside the screen, to fill a panel that grows: enough for one
+ * this many columns wide, whose lines take more rows now.
+ */
+const WIDEST_PANEL = 400;
+const MIN_SCREENS_KEPT = 2;
+const MAX_SCREENS_KEPT = 8;
 /** The rows at the top of a screen that say which lines they are. */
 const ROWS_TO_MATCH = 4;
 const SCROLLBAR_WIDTH = 8;
@@ -66,6 +71,8 @@ export class TerminalView {
   private generation: number | null = null;
   /** The line at the top while the user has scrolled up; null while the view follows the output. */
   private scrolledTo: number | null = null;
+  /** How far between two lines the user scrolled, of a line: above the one at the top when negative. */
+  private partOfLine = 0;
   private isScrollbarShown = false;
   matches: readonly SearchMatch[] = [];
   activeMatch = -1;
@@ -85,6 +92,8 @@ export class TerminalView {
   private atlas: GlyphAtlas | null = null;
   /** The size of the panel; null while the terminal has another window's. */
   private size: { cols: number; rows: number } | null = null;
+  /** Whether `size` is known: nothing is drawn before, which would be at another size. */
+  private isSized = false;
   /** The screen as it will be at the panel's size, until the host's is, and the lines above it. */
   private fitted: { screen: ScreenState; above: readonly ScreenRow[] } | null = null;
   /** Rows to paint again, by their place in the view; all when null. */
@@ -174,7 +183,9 @@ export class TerminalView {
    * for the size the terminal has in the window it is used in.
    */
   setSize(size: { cols: number; rows: number } | null): void {
-    if (size?.cols === this.size?.cols && size?.rows === this.size?.rows) return;
+    if (this.isSized && size?.cols === this.size?.cols && size?.rows === this.size?.rows) return;
+    if (!this.isSized) this.redraw();
+    this.isSized = true;
     this.size = size;
     if (!this.receiver.screen) return;
     const was = this.screen;
@@ -190,7 +201,9 @@ export class TerminalView {
 
   /** How many lines above the screen are kept: as many as it can take to fill a larger panel. */
   private linesKept(screen: ScreenState): number {
-    const kept = screen.rows.length * SCREENS_KEPT;
+    const screens = Math.ceil(WIDEST_PANEL / screen.cols);
+    const kept =
+      screen.rows.length * Math.max(MIN_SCREENS_KEPT, Math.min(screens, MAX_SCREENS_KEPT));
     return screen.modes.isAlternate ? 0 : Math.min(kept, screen.top - screen.historyStart);
   }
 
@@ -322,8 +335,20 @@ export class TerminalView {
     if (screen) this.scrollToLine(this.firstLine(screen) + lines);
   }
 
+  scrollByPixels(pixels: number): void {
+    const { screen, atlas } = this;
+    if (!screen || !atlas) return;
+    const lineHeight = atlas.metrics.cellHeight / this.look.devicePixelRatio;
+    const from = this.firstLine(screen) + this.partOfLine;
+    const to = Math.max(screen.historyStart, Math.min(from + pixels / lineHeight, screen.top));
+    const line = Math.round(to);
+    this.scrollToLine(line);
+    this.partOfLine = to - line;
+  }
+
   scrollToLine(line: number): void {
     const { screen } = this;
+    this.partOfLine = 0;
     if (!screen || screen.modes.isAlternate) return;
     const target = Math.max(screen.historyStart, Math.min(line, screen.top));
     if (target === this.firstLine(screen)) return;
@@ -424,6 +449,13 @@ export class TerminalView {
     const height = (screen.rows.length * atlas.metrics.cellHeight) / this.look.devicePixelRatio;
     const past = place.y < 0 ? place.y : Math.max(0, place.y - height);
     return Math.sign(past) * Math.min(15, Math.ceil(Math.abs(past) / 10));
+  }
+
+  /** Take the selection to the cell at `place`, or over the whole line where that is past an edge. */
+  extendSelection(cell: CellPosition, place: PointerPlace): void {
+    const past = this.selection.isBlock ? 0 : this.overshoot(place);
+    const column = past < 0 ? 0 : past > 0 ? (this.screen?.cols ?? 0) : cell.column;
+    this.selection.extend({ ...cell, column }, this.rowAt);
   }
 
   selectAll(): void {
@@ -603,6 +635,7 @@ export class TerminalView {
     backend: GpuBackend,
   ): { surface: GpuSurface; picture: Picture }[] | null {
     const { screen, canvas } = this;
+    if (!this.isSized) return null;
     this.isDirty = false;
     if (!screen || !canvas) return null;
     const { cols } = screen;
