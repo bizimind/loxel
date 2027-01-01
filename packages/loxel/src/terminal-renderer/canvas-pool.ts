@@ -78,21 +78,29 @@ export class CanvasPool {
 
   /** Make what is missing one at a time, whenever the window has nothing to do. */
   fillSoon(): void {
-    if (this.fillRequest) return;
-    const readyAt = (used: CanvasSize) =>
-      this.free.filter((one) => isSame(one.canvas.size, used)).length;
-    const size = this.sizes.find((used, index) => readyAt(used) < READY[index]!);
-    const isShort = this.free.filter(({ canvas }) => !canvas.size).length < SPARE;
-    if (!size && !isShort) return;
+    if (this.fillRequest || !this.missing()) return;
     this.fillRequest = requestIdleCallback(() => {
       this.fillRequest = 0;
+      const missing = this.missing();
+      if (!missing) return;
       const canvas = this.create();
-      canvas.size = size ?? null;
-      if (size) this.prepare(canvas, size);
-      this.free.push({ canvas, since: size ? performance.now() : -Infinity });
+      canvas.size = missing.size;
+      if (missing.size) this.prepare(canvas, missing.size);
+      this.free.push({ canvas, since: missing.size ? performance.now() : -Infinity });
       this.dropOld();
       this.fillSoon();
     });
+  }
+
+  /** What to make next: one ready at a size, or a spare. */
+  private missing(): { size: CanvasSize | null } | null {
+    const has = (isOne: (canvas: PooledCanvas) => boolean) =>
+      this.free.filter(({ canvas }) => isOne(canvas)).length;
+    const size = this.sizes.find(
+      (used, index) => has((canvas) => isSame(canvas.size, used)) < READY[index]!,
+    );
+    if (size) return { size };
+    return has((canvas) => canvas.size === null) < SPARE ? { size: null } : null;
   }
 
   /**

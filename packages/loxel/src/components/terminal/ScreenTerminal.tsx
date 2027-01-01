@@ -202,9 +202,9 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       // Until it is attached, nobody else's size is known of.
       const isOwn = link.isActive || !link.isAttached;
       const size = isOwn ? sizeIn(link.room ?? areaIn(panelApi)) : null;
+      // Not laid out yet, or the font is not here: it is told once it can be.
+      if (isOwn && !size) return;
       const { shownSize } = link;
-      // Said once it can be, whatever it is.
-      if (!link.metrics) return;
       if (
         shownSize !== undefined &&
         size?.cols === shownSize?.cols &&
@@ -387,6 +387,7 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       queueMicrotask(() => {
         isSizeChanging = false;
         fitNow();
+        if (!link.room) showSize();
       });
     });
     const unsubscribe = ws.subscribe((received) => {

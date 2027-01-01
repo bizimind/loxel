@@ -39,6 +39,8 @@ const { values } = parseArgs({
     only: { type: "string" },
     instance: { type: "string", default: "3060" },
     dump: { type: "boolean", default: false },
+    /** A file for what each resize did. */
+    json: { type: "string" },
     /** A folder for pictures of frames in which text is off its cells. */
     pictures: { type: "string" },
     verbose: { type: "boolean", default: false },
@@ -142,11 +144,23 @@ const RESIZES: Record<string, Resize> = {
   "move-back": { isOneWay: true, run: ({ user }) => user.moveTab("Up") },
 };
 
-async function runCase({ gpu, latency, isAlternate, instance }: Case): Promise<string[]> {
+/** What one resize did to one terminal. */
+interface Outcome {
+  label: string;
+  /** Frames that were wrong, and whether the last one was not the host's screen. */
+  wrong: number;
+  /** How many frames old the size drawn was, p95. */
+  behind: number;
+  /** From the last change of size to the program having it, less the way there. */
+  lastSizeMs: number;
+  passes: boolean;
+}
+
+async function runCase({ gpu, latency, isAlternate, instance }: Case): Promise<Outcome[]> {
   const path = values.path as TerminalPath;
   const name = `${gpu} +${latency} ms`;
   const programName = isAlternate ? "program" : "program on the normal screen";
-  const failures: string[] = [];
+  const outcomes: Outcome[] = [];
   const rig = await Rig.start({
     path,
     instance,
@@ -258,6 +272,7 @@ async function runCase({ gpu, latency, isAlternate, instance }: Case): Promise<s
         const { problems, ages } = verdict;
         const last = recorded.frames.at(-1)?.terminals[index] ?? null;
         const age = ages.length ? percentile(ages, 95) : 0;
+        let wrongFrames = problems.length;
         if (age > MAX_AGE) problems.push(`drawn ${age} frames behind its panel (p95)`);
         const isResized = after[id]!.resizes > before[id]!.resizes;
         const changedAt = lastChange(sizes[id]!, size);
@@ -279,6 +294,7 @@ async function runCase({ gpu, latency, isAlternate, instance }: Case): Promise<s
               (row, line) => !row.startsWith(shown[line] ?? "?") || (shown[line] ?? "") !== row,
             );
         if (wrong >= 0) {
+          wrongFrames++;
           problems.push(`row ${wrong} ends as "${shown[wrong]}", not "${wanted[wrong]}"`);
         }
         const label = `${name} ${action} ${index === 0 ? "shell" : programName}`;
@@ -291,14 +307,20 @@ async function runCase({ gpu, latency, isAlternate, instance }: Case): Promise<s
         for (const problem of told) console.log(`       ${problem}`);
         if (problems.length > told.length)
           console.log(`       and ${problems.length - told.length} more`);
-        if (problems.length) failures.push(label);
+        outcomes.push({
+          label,
+          wrong: wrongFrames,
+          behind: age,
+          lastSizeMs: delay,
+          passes: problems.length === 0,
+        });
       }
     }
     await recorder.stop();
   } finally {
     await rig.stop();
   }
-  return failures;
+  return outcomes;
 }
 
 /** When a panel got the size in cells that it ended with. */
@@ -322,7 +344,9 @@ const cases = (values.gpu ? [values.gpu] : ["webgpu", "webgl2"])
       isAlternate: screen === "alternate",
     })),
   );
-const failures: string[] = [];
-for (const one of cases) failures.push(...(await runCase({ ...one, instance })));
-console.log(failures.length ? `${failures.length} FAILED` : "All resizes are right");
-process.exit(failures.length ? 1 : 0);
+const outcomes: Outcome[] = [];
+for (const one of cases) outcomes.push(...(await runCase({ ...one, instance })));
+if (values.json) await Bun.write(values.json, JSON.stringify(outcomes, null, 2));
+const failed = outcomes.filter(({ passes }) => !passes).length;
+console.log(failed ? `${failed} of ${outcomes.length} FAILED` : "All resizes are right");
+process.exit(failed ? 1 : 0);

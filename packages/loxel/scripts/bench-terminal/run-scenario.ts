@@ -5,7 +5,8 @@
  *
  * check.ts runs every scenario this way, each in a process of its own under the machine's lock.
  */
-import { loadavg } from "node:os";
+import { loadavg, tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { $ } from "bun";
 import { z } from "zod";
@@ -50,6 +51,7 @@ type Values = Pick<ScenarioResult, "rows" | "detail">;
 type Scenario = (
   start: (options?: Partial<RigOptions>) => Promise<Rig>,
   path: TerminalPath,
+  instance: number,
 ) => Promise<Values>;
 
 /** At Loxel's default font: 400 columns by 100 rows fill it. */
@@ -354,6 +356,40 @@ const remote: Scenario = async (start) =>
     return { rows, detail };
   });
 
+const OutcomesSchema = z.array(
+  z.object({
+    label: z.string(),
+    wrong: z.number(),
+    behind: z.number(),
+    lastSizeMs: z.number(),
+    passes: z.boolean(),
+  }),
+);
+
+/** Every way to resize a terminal, in every frame presented: resizes.ts, which also runs alone. */
+const resizes: Scenario = async (_start, path, instance): Promise<Values> => {
+  if (path === "xterm") return { rows: {}, detail: {} };
+  const file = join(tmpdir(), `loxel-resizes-${crypto.randomUUID()}.json`);
+  const script = join(import.meta.dirname, "resizes.ts");
+  // It fails where a resize is wrong, which is for the rows to say.
+  await $`${process.execPath} ${script} --json ${file} --instance ${instance}`.quiet().nothrow();
+  const outcomes = OutcomesSchema.parse(JSON.parse(await Bun.file(file).text()));
+  await Bun.file(file).delete();
+  const worst = (of: "behind" | "lastSizeMs") => Math.max(...outcomes.map((one) => one[of]));
+  return {
+    rows: {
+      "R1-wrong": outcomes.reduce((sum, { wrong }) => sum + wrong, 0),
+      "R1-behind": worst("behind"),
+      "R1-last-size": worst("lastSizeMs"),
+    },
+    detail: {
+      resizes: outcomes.length,
+      lastSize: summary(outcomes.map(({ lastSizeMs }) => lastSizeMs).filter((ms) => ms !== 0)),
+      failed: outcomes.filter(({ passes }) => !passes),
+    },
+  };
+};
+
 /** Costs at the three scales the design names, which have no budget, and what each terminal is sent. */
 const tiers: Scenario = async (start, path) => {
   const detail: Record<string, unknown> = {};
@@ -401,6 +437,7 @@ export const SCENARIOS = {
   host,
   fallback,
   remote,
+  resizes,
   tiers,
 } satisfies Record<string, Scenario>;
 export type ScenarioName = keyof typeof SCENARIOS;
@@ -429,7 +466,7 @@ if (import.meta.main) {
     void Promise.race([rigs.at(-1)?.stop(), Bun.sleep(20_000)]).finally(() => process.exit(1));
   }, MAX_MINUTES * 60_000);
   const load = median(loadavg().slice(0, 1));
-  const { rows, detail } = await SCENARIOS[name as ScenarioName](start, path);
+  const { rows, detail } = await SCENARIOS[name as ScenarioName](start, path, Number(instance));
   clearTimeout(late);
   awake?.kill();
   const result: ScenarioResult = {
