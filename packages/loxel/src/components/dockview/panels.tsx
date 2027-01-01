@@ -12,7 +12,7 @@
 import type { IDockviewPanelProps } from "dockview-react";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangleIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { BrowserPageSlot } from "@/components/browser/BrowserPagePool";
 import type { BrowserPanelParams } from "@/components/browser/BrowserPanel";
@@ -29,9 +29,14 @@ import { CommentsPanel } from "@/components/panels/CommentsPanel";
 import { FileTreePanel } from "@/components/panels/FileTreePanel";
 import { LogsPanel } from "@/components/panels/LogsPanel";
 import { ProjectFilesPanel } from "@/components/panels/ProjectFilesPanel";
+import { PluginPanelSlot } from "@/components/plugins/PluginPanel";
+import { PluginPlaceholder } from "@/components/plugins/PluginPlaceholder";
 import { Terminal } from "@/components/terminal/Terminal";
-import type { PatchDiffParams } from "@/lib/panel-creators";
+import type { PatchDiffParams, PluginTabParams } from "@/lib/panel-creators";
+import { activeLayoutKey, layoutWorktree } from "@/store/active-worktree";
 import { CENTER_PANELS, SIDEBAR_PANELS, type PanelId } from "@/store/panel-config";
+import { pluginTabPageKey } from "@/store/plugin-pages";
+import { usePluginPanel } from "@/store/plugins";
 
 import { BrowserTab } from "./browser-tab";
 import { CodeEditorTab } from "./code-editor-tab";
@@ -41,9 +46,10 @@ import { ExcalidrawEditorTab } from "./excalidraw-editor-tab";
 import { LocalDbTab } from "./localdb-tab";
 import { MarkdownEditorTab } from "./markdown-editor-tab";
 import { MediaTab } from "./media-tab";
-import { LayeredPanelContent } from "./panel-content-layer";
+import { LayeredPanelContent, activatePanel } from "./panel-content-layer";
 import { PanelWorktreeProvider } from "./panel-context";
 import { PanelErrorBoundary } from "./panel-error-boundary";
+import { PluginTab } from "./plugin-tab";
 import { TerminalTab } from "./terminal-tab";
 import { VirtualDocumentTab } from "./virtual-document-tab";
 
@@ -66,6 +72,9 @@ function getPanelIcon(componentName: string): LucideIcon {
 // the standard layout div so individual panels never need to think about it.
 // ---------------------------------------------------------------------------
 
+/** Components whose content is in a page pool. */
+const POOLED_COMPONENTS = new Set(["browser", "plugin"]);
+
 function wrapPanelComponents(
   raw: Record<string, React.FunctionComponent<IDockviewPanelProps>>,
   center: boolean,
@@ -81,9 +90,9 @@ function wrapPanelComponents(
       </PanelErrorBoundary>
     );
     // An editor-area panel's content lives in the layer over its slot (panel-content-layer.tsx);
-    // a browser page already does, in the page pool.
+    // a browser or plugin page already does, in its page pool.
     wrapped[name] =
-      center && name !== "browser"
+      center && !POOLED_COMPONENTS.has(name)
         ? (props: IDockviewPanelProps) => (
             <LayeredPanelContent api={props.api}>{content(props)}</LayeredPanelContent>
           )
@@ -226,6 +235,32 @@ function MediaViewerPanelComponent(
   );
 }
 
+/** A plugin's panel: a slot for its page, or why the plugin isn't running. */
+function PluginPanelComponent({ api, params }: IDockviewPanelProps<PluginTabParams>) {
+  const known = usePluginPanel(params.panel);
+  // The layout the panel is in is the one shown when it mounts.
+  const [layoutKey] = useState(activeLayoutKey);
+  const worktree = useMemo(() => layoutWorktree(layoutKey), [layoutKey]);
+  const onFocus = useCallback(() => activatePanel(api), [api]);
+  if (known?.plugin.status !== "running") {
+    return (
+      <LayeredPanelContent api={api}>
+        <PluginPlaceholder known={known} />
+      </LayeredPanelContent>
+    );
+  }
+  return (
+    <PluginPanelSlot
+      known={known}
+      pageKey={pluginTabPageKey(layoutKey, api.id)}
+      worktree={worktree}
+      input={params.input}
+      panelId={api.id}
+      onFocus={onFocus}
+    />
+  );
+}
+
 function LocalDbPanelComponent(_props: IDockviewPanelProps) {
   return <LocalDbPanel />;
 }
@@ -281,6 +316,7 @@ export const centerComponents = wrapPanelComponents(
     browser: BrowserPanelComponent,
     media: MediaViewerPanelComponent,
     localDb: LocalDbPanelComponent,
+    plugin: PluginPanelComponent,
   },
   true,
 );
@@ -297,6 +333,7 @@ export const centerTabComponents = {
   mediaTab: MediaTab,
   terminalTab: TerminalTab,
   localDbTab: LocalDbTab,
+  pluginTab: PluginTab,
   virtualDocumentTab: VirtualDocumentTab,
 };
 

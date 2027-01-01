@@ -37,6 +37,7 @@ const PUBLIC_TYPES: Record<
   diff: { type: "diff", source: "git" },
   patchDiff: { type: "diff", source: "patch" },
   compare: { type: "diff", source: "files" },
+  plugin: { type: "plugin" },
   localDb: { type: "database" },
 };
 

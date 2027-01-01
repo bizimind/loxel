@@ -64,6 +64,12 @@ export function stubElectronAPI(overrides: Partial<ElectronAPI> = {}): ElectronA
     onQuitQuestionWithdrawn: () => () => {},
     quitQuestionShown: () => {},
     answerQuitQuestion: () => {},
+    getPlugins: async () => ({ on: false, plugins: [] }),
+    requestPlugins: async () => ({ ok: true }),
+    onPluginsChanged: () => () => {},
+    setPluginPage: () => {},
+    setPluginTheme: () => {},
+    onPluginOpen: () => () => {},
     ...overrides,
   };
 }

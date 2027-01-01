@@ -81,7 +81,7 @@ describe("app-only channels", () => {
 
 /**
  * The channels registered on `ipcMain` directly: those pages send (the webview and service worker
- * preloads), which decide by the sending frame, and the quit question's, added per question and
+ * preloads, and the plugin pages'), which decide by the sending frame or session, and the quit question's, added per question and
  * checked with `isAppWindowSender`. Every other channel is app-only and goes through the helpers.
  */
 const RAW_IPC_CHANNELS = new Set([
@@ -92,6 +92,8 @@ const RAW_IPC_CHANNELS = new Set([
   "BROWSER_NOTIFICATION_SHOW",
   "JAVASCRIPT_DIALOG_RUN",
   "LOXEL_LINK_CLICKED",
+  "PLUGIN_CALL",
+  "PLUGIN_START",
   "POINTER_LOCK_CHANGE",
   "QUIT_ANSWER",
   "QUIT_QUESTION_SHOWN",

@@ -10,6 +10,7 @@ import {
   ImageIcon,
   MessageSquareIcon,
   PencilRulerIcon,
+  PuzzleIcon,
   ScrollTextIcon,
   SquareTerminalIcon,
 } from "lucide-react";
@@ -261,6 +262,23 @@ export const CENTER_PANELS = [
     titlePrefix: "Database",
     kind: "state-view" as const,
     singleton: true,
+    needsWorktree: true,
+  },
+  {
+    // Every plugin's tabs share this type, so a tab stays when its plugin is turned off or removed.
+    type: "plugin",
+    idPrefix: "plugin-",
+    component: "plugin",
+    tabComponent: "pluginTab",
+    icon: PuzzleIcon,
+    quickstartLabel: null,
+    actionId: null,
+    // Nothing listens: a plugin's panel has one tab, so a split has no second one to make.
+    createEvent: "loxel-create-plugin",
+    openEvent: null,
+    titlePrefix: "Plugin",
+    kind: "state-view" as const,
+    singleton: false,
     needsWorktree: true,
   },
 ] as const satisfies readonly CenterPanelDef[];

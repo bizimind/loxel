@@ -39,6 +39,7 @@ import { queryClient } from "@/query-client";
 
 import { layoutKeyOf } from "./active-worktree";
 import { closeLayoutBrowserPages } from "./browser-pages";
+import { closePluginPages } from "./plugin-pages";
 import { type ListedProject, projectOf, projectRef, useProjectStore } from "./projects";
 import { serverWorktreesStorage } from "./server-storage";
 import { purgeWorktreeCache, transitionWorktreeState } from "./worktree-cache";
@@ -868,6 +869,7 @@ export function isListedWorktree(wt: WorktreeRef): boolean {
 function releaseWorktree(wt: WorktreeRef, discarded = false): void {
   purgeWorktreeStores(wt);
   closeLayoutBrowserPages(layoutKeyOf(wt));
+  closePluginPages((page) => page.worktree !== null && sameWorktreeRef(page.worktree, wt));
   purgeWorktreeCache(wt);
   const homeServer = localServerId();
   queryClient.removeQueries({

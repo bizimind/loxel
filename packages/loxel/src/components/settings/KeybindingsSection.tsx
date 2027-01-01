@@ -11,10 +11,11 @@ import { Input } from "@/components/ui/input";
 import { KeyBindingDisplay, LIGHT_KEYCAP_CLASS } from "@/components/ui/key-binding-display";
 import { cn } from "@/lib/utils";
 import type { ActionCategory, ActionId } from "@/store/keybindings/action-registry";
-import { ACTIONS } from "@/store/keybindings/action-registry";
+import { ACTIONS, allActions } from "@/store/keybindings/action-registry";
 import type { KeyBinding } from "@/store/keybindings/key-combo";
 import { TEMPLATES } from "@/store/keybindings/keybinding-schema";
 import { useKeybindingStore } from "@/store/keybindings/keybinding-store";
+import { usePluginsStore } from "@/store/plugins";
 
 import { KeyRecorder } from "./KeyRecorder";
 
@@ -28,6 +29,7 @@ const CATEGORY_LABELS: Record<ActionCategory, string> = {
   editor: "Editor",
   terminal: "Terminal",
   language: "Languages",
+  plugin: "Plugins",
   app: "Application",
 };
 
@@ -41,20 +43,24 @@ const CATEGORY_ORDER: ActionCategory[] = [
   "editor",
   "terminal",
   "language",
+  "plugin",
   "app",
 ];
 
 export function KeybindingsSection() {
   const activeTemplate = useKeybindingStore((s) => s.activeTemplate);
   const overrides = useKeybindingStore((s) => s.overrides);
+  const plugins = usePluginsStore();
   const [search, setSearch] = useState("");
   const [editingAction, setEditingAction] = useState<ActionId | null>(null);
 
   const filteredActions = useMemo(() => {
-    if (!search) return ACTIONS;
+    // `plugins` adds and removes actions.
+    const actions = plugins.on ? allActions() : ACTIONS;
+    if (!search) return actions;
     const q = search.toLowerCase();
-    return ACTIONS.filter((a) => a.label.toLowerCase().includes(q));
-  }, [search]);
+    return actions.filter((a) => a.label.toLowerCase().includes(q));
+  }, [search, plugins]);
 
   const handleConfirmRemap = useCallback((actionId: ActionId, bindings: KeyBinding[]) => {
     useKeybindingStore.getState().setOverride(actionId, bindings);

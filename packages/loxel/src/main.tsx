@@ -14,6 +14,7 @@ import { frontendLog } from "./lib/frontend-logger";
 import { startPerfMonitor } from "./lib/perf-monitor";
 import { initSaveOutbox } from "./lib/save-outbox";
 import { queryClient } from "./query-client";
+import { loadPlugins } from "./store/plugins";
 
 const log = frontendLog.child("ui");
 
@@ -57,7 +58,13 @@ void Promise.race([
     setTimeout(resolve, OUTBOX_INIT_WAIT_MS);
   }),
 ]).finally(async () => {
-  await serverKnown;
+  // Plugins too, so a saved layout shows their panels at once.
+  await Promise.all([
+    serverKnown,
+    loadPlugins().catch((error: unknown) => {
+      log.error("Could not load the plugins", { error: String(error) });
+    }),
+  ]);
   startLanguageServers();
   createRoot(root).render(
     <StrictMode>

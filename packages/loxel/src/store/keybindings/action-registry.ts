@@ -18,8 +18,10 @@ import { getActiveEditorFile } from "@/lib/reveal-in-explorer";
 import { canRenameActiveTab } from "@/lib/tab-rename";
 import type { ThemePreference } from "@/lib/theme-preference";
 import { THEME_PREFERENCE_LABELS, THEME_PREFERENCES } from "@/lib/theme-preference";
+import { type PluginPanelKey, isPluginPanelKey } from "@/plugins/plugin-state";
 import { useEditorIndentationStore } from "@/store/editor-indentation";
 import { panelTypeNeedsWorktree } from "@/store/panel-config";
+import { pluginPanels, usePluginsStore } from "@/store/plugins";
 import { useSettingsStore } from "@/store/settings-store";
 import { useWorktreeStore } from "@/store/worktrees";
 
@@ -28,6 +30,7 @@ import { useWorktreeStore } from "@/store/worktrees";
  * makes it available for keybinding and command palette lookup.
  */
 export type ActionId =
+  | PluginPanelKey
   | "panel.new.terminal"
   | "panel.new.markdown"
   | "panel.new.drawing"
@@ -161,6 +164,7 @@ export type ActionCategory =
   | "editor"
   | "terminal"
   | "language"
+  | "plugin"
   | "app";
 
 export interface ActionDef {
@@ -500,7 +504,23 @@ export const ACTIONS: readonly ActionDef[] = [
 
 const actionDefMap = new Map<ActionId, ActionDef>(ACTIONS.map((a) => [a.id, a]));
 
+/** An action per plugin panel, which opens it. They come and go with the plugins. */
+function pluginActions(): ActionDef[] {
+  return pluginPanels(usePluginsStore.getState()).map(({ key, plugin, panel }) => ({
+    id: key,
+    label: plugin.name === panel.title ? `Open ${panel.title}` : `${plugin.name}: ${panel.title}`,
+    category: "plugin",
+    isEnabled: hasActiveWorktree,
+  }));
+}
+
+/** Every action there is now: Loxel's own, then the plugins'. */
+export function allActions(): ActionDef[] {
+  return [...ACTIONS, ...pluginActions()];
+}
+
 export function getActionDef(id: ActionId): ActionDef | undefined {
+  if (isPluginPanelKey(id)) return pluginActions().find((action) => action.id === id);
   return actionDefMap.get(id);
 }
 
@@ -513,9 +533,13 @@ export function getActionsByCategory(category: ActionCategory): ActionDef[] {
   return ACTIONS.filter((a) => a.category === category);
 }
 
-/** All action IDs as a set, for fast membership checks. */
+/** The IDs of Loxel's own actions. */
 export const ACTION_IDS = new Set<ActionId>(ACTIONS.map((a) => a.id));
 
+/**
+ * Whether `id` can name an action. Any plugin panel's can, also while its plugin is off or removed,
+ * so the user's shortcut for it is kept.
+ */
 export function isActionId(id: string): id is ActionId {
-  return (ACTION_IDS as ReadonlySet<string>).has(id);
+  return isPluginPanelKey(id) || (ACTION_IDS as ReadonlySet<string>).has(id);
 }

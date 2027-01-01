@@ -231,3 +231,21 @@ export const QUIT_QUESTION_WITHDRAWN = "quit:question-withdrawn";
 export const QUIT_QUESTION_SHOWN = "quit:question-shown";
 /** Renderer → main: the user answered a question (`QuitReply`). */
 export const QUIT_ANSWER = "quit:answer";
+/** Renderer → main (invoke): the plugins (`PluginsState`). */
+export const PLUGINS_GET = "plugins:get";
+/** Renderer → main (invoke): add, remove or change a plugin (`PluginRequest`). */
+export const PLUGINS_REQUEST = "plugins:request";
+/** Main → renderer: the plugins changed (`PluginsState`). */
+export const PLUGINS_CHANGED = "plugins:changed";
+/** Renderer → main: a plugin page the window is about to show, or what changed about one. */
+export const PLUGIN_PAGE = "plugins:page";
+/** Renderer → main: the window's theme for plugin pages (`PluginTheme`). */
+export const PLUGIN_THEME = "plugins:theme";
+/** Main → renderer: a plugin page asked to open something (`PluginOpenRequest`). */
+export const PLUGIN_OPEN = "plugins:open";
+/** Plugin page → main (sync): the page's context. */
+export const PLUGIN_START = "plugin:start";
+/** Plugin page → main (invoke): an SDK call. Args: the method and its arguments. */
+export const PLUGIN_CALL = "plugin:call";
+/** Main → plugin page: its context changed. */
+export const PLUGIN_CONTEXT = "plugin:context";
