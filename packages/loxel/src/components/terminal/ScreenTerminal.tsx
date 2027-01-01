@@ -29,7 +29,9 @@ import { WINDOW_ID } from "@/lib/window-id";
 import { useFileIndexQuery } from "@/queries/use-file-index";
 import { useSettingsStore } from "@/store/settings-store";
 import {
+  CANVAS_STEP,
   type RendererView,
+  type SizedCanvas,
   terminalRenderer,
   type ViewCommand,
   type ViewMessage,
@@ -116,14 +118,10 @@ class TerminalLink {
   readonly command = (sent: ViewCommand): void => this.view?.send(sent);
 
   /** Put a canvas in the panel, under the one it has until that goes. */
-  readonly place = (
-    canvas: HTMLCanvasElement,
-    size: CanvasSize,
-    devicePixelRatio: number,
-  ): void => {
-    fitCanvas(canvas, size, devicePixelRatio);
-    this.body?.container.prepend(canvas);
-    this.canvas = canvas;
+  readonly place = ({ element, size }: SizedCanvas, devicePixelRatio: number): void => {
+    fitCanvas(element, size, devicePixelRatio);
+    this.body?.container.prepend(element);
+    this.canvas = element;
     this.canvasSize = size;
     this.devicePixelRatio = devicePixelRatio;
   };
@@ -228,11 +226,12 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
         width: Math.max(area.width, link.room?.width ?? 0),
         height: Math.max(area.height, link.room?.height ?? 0),
       };
-      const isForDisplay = link.devicePixelRatio === devicePixelRatio;
-      if (isForDisplay && isCanvasFit(canvasSize, room, devicePixelRatio)) return;
+      const misfit = canvasMisfit(canvasSize, room, devicePixelRatio);
+      if (!misfit && link.devicePixelRatio === devicePixelRatio) return;
+      // One that is too large is no hurry, and is not to be replaced by another such.
       const size = canvasSizeFor(room, devicePixelRatio);
-      const larger = view.changeCanvas(size);
-      if (larger) link.place(larger, size, devicePixelRatio);
+      const other = view.changeCanvas(size, misfit === "large");
+      if (other) link.place(other, devicePixelRatio);
     };
 
     const attach = () => {
@@ -344,9 +343,8 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
       }
       showSize();
       const { devicePixelRatio } = latestRef.current.look;
-      const size = canvasSizeFor(areaIn(panelApi), devicePixelRatio);
-      const canvas = link.view.show(size);
-      if (canvas !== link.canvas) link.place(canvas, size, devicePixelRatio);
+      const canvas = link.view.show(canvasSizeFor(areaIn(panelApi), devicePixelRatio));
+      if (canvas.element !== link.canvas) link.place(canvas, devicePixelRatio);
       else keepCanvasFit();
       // Now, or the panel would show without its terminal for a frame or more.
       if (link.body) setHasBody(true);
@@ -356,9 +354,9 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
     const warm = () => {
       if (link.isShown || link.canvas || !link.view) return;
       const { devicePixelRatio } = latestRef.current.look;
-      const size = canvasSizeFor(areaIn(panelApi), devicePixelRatio);
       showSize();
-      link.place(link.view.warm(size), size, devicePixelRatio);
+      const size = canvasSizeFor(areaIn(panelApi), devicePixelRatio);
+      link.place(link.view.warm(size), devicePixelRatio);
       setHasBody(true);
     };
 
@@ -731,9 +729,6 @@ function afterLayout(run: () => void): void {
 
 const cssColor = (color: number): string => `#${color.toString(16).padStart(6, "0")}`;
 
-/** Canvases come in steps of this many device pixels, so that a panel seldom needs another. */
-const CANVAS_STEP = 256;
-
 /** The size of a canvas for a terminal with this much room, in device pixels: some more than it. */
 function canvasSizeFor(room: Room, devicePixelRatio: number): CanvasSize {
   const side = (length: number) => {
@@ -744,17 +739,21 @@ function canvasSizeFor(room: Room, devicePixelRatio: number): CanvasSize {
   return { width: side(room.width), height: side(room.height) };
 }
 
-/** Whether a terminal needs another canvas than one of `size`: a larger one, or a much smaller. */
-function isCanvasFit(size: CanvasSize, room: Room, devicePixelRatio: number): boolean {
-  const wanted = canvasSizeFor(room, devicePixelRatio);
-  return (["width", "height"] as const).every(
-    (side) =>
-      room[side] * devicePixelRatio + CANVAS_MARGIN <= size[side] &&
-      wanted[side] >= size[side] - CANVAS_STEP * 2,
-  );
-}
 /** A canvas is replaced before the terminal needs all of it, in device pixels. */
 const CANVAS_MARGIN = 16;
+
+/** Whether a canvas of `size` is too small for a terminal, or much larger than it needs to be. */
+function canvasMisfit(
+  size: CanvasSize,
+  room: Room,
+  devicePixelRatio: number,
+): "small" | "large" | null {
+  const wanted = canvasSizeFor(room, devicePixelRatio);
+  const sides = ["width", "height"] as const;
+  if (sides.some((side) => room[side] * devicePixelRatio + CANVAS_MARGIN > size[side]))
+    return "small";
+  return sides.some((side) => wanted[side] < size[side] - CANVAS_STEP * 2) ? "large" : null;
+}
 
 /** Have a canvas show its pixels as the display's, whatever size it had before. */
 function fitCanvas(canvas: HTMLCanvasElement, size: CanvasSize, devicePixelRatio: number): void {

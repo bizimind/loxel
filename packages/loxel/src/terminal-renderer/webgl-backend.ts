@@ -237,7 +237,16 @@ export class WebGlBackend implements GpuBackend {
   }
 
   createSurface(canvas: OffscreenCanvas): GpuSurface {
+    // Before the first picture of this size is waited for.
+    this.reserve(Math.min(this.maxSize, canvas.width), Math.min(this.maxSize, canvas.height));
     return new WebGlSurface(this.gl, canvas);
+  }
+
+  /** Have the shared canvas hold this much. Grown only: a new size makes the browser replace it. */
+  private reserve(width: number, height: number): void {
+    const { canvas } = this;
+    if (canvas.width < width) canvas.width = width;
+    if (canvas.height < height) canvas.height = height;
   }
 
   get atlasBytes(): number {
@@ -274,9 +283,7 @@ export class WebGlBackend implements GpuBackend {
     const { canvas } = this;
     const width = Math.max(...batch.map((placed) => placed.x + placed.width));
     const height = Math.max(...batch.map((placed) => placed.y + placed.height));
-    // Grown only: a new size makes the browser replace the canvas's memory.
-    if (canvas.width < width) canvas.width = width;
-    if (canvas.height < height) canvas.height = height;
+    this.reserve(width, height);
     for (const placed of batch) this.drawPicture(placed);
     for (const { surface, picture, x, y, width: w, height: h } of batch) {
       const { context } = surface;

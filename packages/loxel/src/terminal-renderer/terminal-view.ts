@@ -45,6 +45,7 @@ const pack = (color: number, alpha = 0xff): number =>
 
 /** A canvas to draw on, for a display with this many pixels to a CSS pixel. */
 interface PanelSurface {
+  canvasId: number;
   surface: GpuSurface;
   devicePixelRatio: number;
 }
@@ -90,6 +91,7 @@ export class TerminalView {
   /** Null while the view is hidden for long: canvases are what a hidden terminal costs most. */
   canvas: OffscreenCanvas | null = null;
   private canvasSize: CanvasSize = { width: 1, height: 1 };
+  private canvasId = 0;
   private surface: PanelSurface | null = null;
   /** Those of the canvases before, drawn on until the page shows the newest. */
   private replaced: PanelSurface[] = [];
@@ -601,11 +603,12 @@ export class TerminalView {
    * Draw on `canvas` from now on, which has `size` for as long as the view does: the page shows a
    * canvas that gets another size at its old one for a frame, stretched.
    */
-  setCanvas(canvas: OffscreenCanvas, size: CanvasSize): void {
+  setCanvas(canvas: OffscreenCanvas, size: CanvasSize, id: number): void {
     if (this.surface) this.replaced.push(this.surface);
     this.surface = null;
     this.canvas = canvas;
     this.canvasSize = size;
+    this.canvasId = id;
     this.stale = null;
   }
 
@@ -637,10 +640,13 @@ export class TerminalView {
     this.history.forgetRequests();
   }
 
-  /** The canvases before the newest are not this view's any more. */
-  dropReplaced(): void {
-    for (const { surface } of this.replaced) surface.dispose(this.look.theme.background);
-    this.replaced = [];
+  /** These canvases from before the newest are not this view's any more; all, where none is said. */
+  dropReplaced(ids?: readonly number[]): void {
+    const isDropped = ({ canvasId }: PanelSurface) => !ids || ids.includes(canvasId);
+    for (const replaced of this.replaced.filter(isDropped)) {
+      replaced.surface.dispose(this.look.theme.background);
+    }
+    this.replaced = this.replaced.filter((replaced) => !isDropped(replaced));
   }
 
   /** Leave the canvas blank for the next terminal to use it. */
@@ -695,6 +701,7 @@ export class TerminalView {
       // With its first picture, or it would show blank until then.
       sizeCanvas(canvas, this.canvasSize);
       this.surface = {
+        canvasId: this.canvasId,
         surface: backend.createSurface(canvas),
         devicePixelRatio: this.look.devicePixelRatio,
       };

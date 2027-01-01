@@ -218,7 +218,7 @@ export class TerminalRenderer {
         this.show(mounted, message.canvas, message.size);
         return;
       case "settled":
-        view.dropReplaced();
+        view.dropReplaced(message.canvases);
         return;
       case "hide":
         this.hide(mounted);
@@ -383,7 +383,7 @@ export class TerminalRenderer {
     const { view } = mounted;
     const canvas = this.canvases.get(id);
     if (!canvas || canvas === view.canvas) return;
-    view.setCanvas(canvas, size);
+    view.setCanvas(canvas, size, id);
     mounted.newCanvas = id;
     // The panel forgot it with its last canvas.
     mounted.reported = "";

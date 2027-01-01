@@ -209,12 +209,14 @@ export function judge(
     for (const line of lines[frame]!) {
       const before = lastShown.get(line);
       const gap = before === undefined ? 0 : frame - before - 1;
-      // A terminal that got fewer rows cuts some off, until it is drawn at that size: a shell's at
-      // once, and a program's when the program does.
+      // A terminal that got fewer rows cuts some off until it is drawn at that size, a shell's at
+      // once and a program's when the program does; and one that gets more may be drawn with them
+      // before the page has the room.
       const hadRows = before === undefined ? 0 : fits(seen[before]!.terminal).rows;
-      const isCropped = seen
-        .slice(before ?? frame, frame + 1)
-        .some((other) => fits(other.terminal).rows < hadRows);
+      const around = seen.slice(before ?? frame, frame + 1 + (isShell ? MAX_CROPPED : 0));
+      const isCropped = around.some(({ terminal: other }) =>
+        isShell ? fits(other).rows !== hadRows : fits(other).rows < hadRows,
+      );
       const isAllowed = isCropped && (!isShell || gap <= MAX_CROPPED);
       if (gap > 0 && !isAllowed && (isOneWay || gap === 1)) {
         problems.push(`${when}: line ${line} is back after ${gap} frames without it`);

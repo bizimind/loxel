@@ -16,8 +16,14 @@ const MAX_MISSED_PINGS = 3;
 /** How often the worker may be started again within `RESTART_WINDOW_MS`. */
 const MAX_RESTARTS = 4;
 const RESTART_WINDOW_MS = 60_000;
-/** How long a canvas stays over the one that replaced it. */
-const REPLACED_MS = 250;
+/** Canvases come in steps of this many device pixels, so that a panel seldom needs another. */
+export const CANVAS_STEP = 256;
+/** How long the page has to take one off the display: less than until it is used again. */
+const REMOVED_MS = 100;
+/** How long a canvas drawn on for the first time can take to show it. */
+const UNREADY_MS = 50;
+/** What a canvas shows of itself until it takes another's place: enough to be drawn at all. */
+const CLIPPED = "inset(0 calc(100% - 1px) calc(100% - 1px) 0)";
 
 export type ViewMessage = Exclude<
   Extract<FromRenderer, { view: number }>,
@@ -43,20 +49,26 @@ export interface ViewListener {
   onUnavailable(): void;
 }
 
+/** A canvas, and the size it has for as long as it is a view's: the one asked for, or larger. */
+export interface SizedCanvas {
+  element: HTMLCanvasElement;
+  size: CanvasSize;
+}
+
 export interface RendererView {
   send(command: ViewCommand): void;
   /**
    * Have the terminal drawn, and return the canvas that shows it: the one it had, unless it was
    * hidden for long, when a new one gets this size. It keeps the canvas until `onReleased`.
    */
-  show(size: CanvasSize): HTMLCanvasElement;
+  show(size: CanvasSize): SizedCanvas;
   /** As `show`, for a terminal that stays hidden for now. */
-  warm(size: CanvasSize): HTMLCanvasElement;
+  warm(size: CanvasSize): SizedCanvas;
   /**
    * Have the terminal drawn on another canvas from now on, of this size, and return that. It is to
    * lie under the old one, which goes once the new one is sure to have a picture.
    */
-  changeCanvas(size: CanvasSize): HTMLCanvasElement | null;
+  changeCanvas(size: CanvasSize, isExact: boolean): SizedCanvas | null;
   hide(): void;
   unmount(): void;
 }
@@ -77,11 +89,12 @@ function bundledFonts(): FontFaceSource[] {
   ];
 }
 
+type ViewCanvas = ReturnType<CanvasPool["take"]>;
+
 interface MountedView {
   terminalId: string;
   listener: ViewListener;
-  canvas: PooledCanvas | null;
-  size: CanvasSize;
+  canvas: ViewCanvas | null;
   /** The ones it was shown on until it is drawn on `canvas`. */
   replaced: PooledCanvas[];
   isShown: boolean;
@@ -94,6 +107,10 @@ class RendererClient {
     handOver: (id, canvas) => this.post({ type: "canvas", id, canvas }, [canvas]),
     prepare: (id, size) => this.post({ type: "prepare-canvas", id, size }),
     drop: (id) => this.post({ type: "drop-canvas", id }),
+    largest: () => ({
+      width: Math.ceil((innerWidth * devicePixelRatio) / CANVAS_STEP) * CANVAS_STEP,
+      height: Math.ceil((innerHeight * devicePixelRatio) / CANVAS_STEP) * CANVAS_STEP,
+    }),
   });
   private lastView = 0;
   private look: TerminalLook | null = null;
@@ -131,40 +148,33 @@ class RendererClient {
       terminalId: options.terminalId,
       listener,
       canvas: null,
-      size: { width: 1, height: 1 },
       replaced: [],
       isShown: false,
     };
     this.views.set(view, mounted);
     this.post({ type: "mount", view, ...options });
     const isMounted = () => this.views.get(view) === mounted;
-    const canvasFor = (size: CanvasSize): PooledCanvas => {
-      if (!mounted.canvas) {
-        mounted.canvas = this.canvases.take(size);
-        mounted.size = size;
-      }
-      return mounted.canvas;
-    };
+    const canvasFor = (size: CanvasSize) => (mounted.canvas ??= this.canvases.take(size));
     return {
       show: (size) => {
         const canvas = canvasFor(size);
         mounted.isShown = true;
-        if (isMounted()) this.showOn(view, canvas, mounted.size);
-        return canvas.element;
+        if (isMounted()) this.showOn(view, canvas);
+        return canvas;
       },
       warm: (size) => {
         const canvas = canvasFor(size);
-        if (isMounted()) this.post({ type: "warm", view, canvas: canvas.id, size: mounted.size });
-        return canvas.element;
+        if (isMounted()) this.post({ type: "warm", view, canvas: canvas.id, size: canvas.size });
+        return canvas;
       },
-      changeCanvas: (size) => {
+      changeCanvas: (size, isExact) => {
         if (!mounted.canvas || !isMounted()) return null;
         mounted.replaced.push(mounted.canvas);
-        mounted.canvas = this.canvases.take(size);
-        mounted.size = size;
+        mounted.canvas = this.canvases.take(size, isExact);
+        mounted.canvas.element.style.clipPath = CLIPPED;
         // A hidden one is given it when it is shown.
-        if (mounted.isShown) this.showOn(view, mounted.canvas, size);
-        return mounted.canvas.element;
+        if (mounted.isShown) this.showOn(view, mounted.canvas);
+        return mounted.canvas;
       },
       hide: () => {
         mounted.isShown = false;
@@ -188,15 +198,15 @@ class RendererClient {
     if (!mounted?.canvas) return;
     if (mounted.isShown) {
       // Shown again before it could hear of it: the canvas is still this view's.
-      this.showOn(view, mounted.canvas, mounted.size);
+      this.showOn(view, mounted.canvas);
       return;
     }
     this.takeBack(mounted);
     mounted.listener.onReleased();
   }
 
-  private showOn(view: number, canvas: PooledCanvas, size: CanvasSize): void {
-    this.post({ type: "show", view, canvas: canvas.id, size });
+  private showOn(view: number, { id, size }: ViewCanvas): void {
+    this.post({ type: "show", view, canvas: id, size });
   }
 
   private takeBack(mounted: MountedView): void {
@@ -207,18 +217,25 @@ class RendererClient {
   }
 
   /**
-   * A view was drawn on a canvas: the ones it had before can go, once the page shows that one. What
-   * a worker draws gets there later than its messages, and nothing says when.
+   * A view was drawn on a canvas: it takes the place of the ones before, in one step, once what was
+   * drawn is sure to show. That gets to the page later than the worker's messages, and nothing says
+   * when.
    */
   private showCanvas(view: number, canvas: number): void {
     const mounted = this.views.get(view);
     if (mounted?.canvas?.id !== canvas || mounted.replaced.length === 0) return;
-    setTimeout(() => {
+    const { isReady, element } = mounted.canvas;
+    const show = () => {
       if (mounted.canvas?.id !== canvas) return;
-      this.post({ type: "settled", view });
+      element.style.clipPath = "";
+      const canvases = mounted.replaced.map(({ id }) => id);
       for (const replaced of mounted.replaced) this.canvases.give(replaced);
       mounted.replaced = [];
-    }, REPLACED_MS);
+      // The worker blanks them, which must not be seen: they are on display for a frame yet.
+      setTimeout(() => this.post({ type: "settled", view, canvases }), REMOVED_MS);
+    };
+    if (isReady) requestAnimationFrame(() => requestAnimationFrame(show));
+    else setTimeout(show, UNREADY_MS);
   }
 
   private post(message: ToRenderer, transfer: Transferable[] = []): void {

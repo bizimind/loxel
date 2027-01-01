@@ -47,8 +47,8 @@ export type ToRenderer =
    * is for the same display, until `settled`.
    */
   | { type: "show"; view: number; canvas: number; size: CanvasSize }
-  /** The page shows the view's newest canvas: the ones before it are not its any more. */
-  | { type: "settled"; view: number }
+  /** The page shows the view's newest canvas, and these of the ones before it no more. */
+  | { type: "settled"; view: number; canvases: number[] }
   | { type: "hide"; view: number }
   /**
    * The user may show a hidden panel next: have its screen here for a while, and drawn on `canvas`,

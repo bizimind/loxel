@@ -10,11 +10,12 @@ import type { CanvasSize } from "./renderer-messages";
 /** Made ahead, for a switch to a worktree with this many terminals on screen. */
 const SPARE = 8;
 /**
- * How many are kept ready at the last size asked for, and at the one before it. Each holds as much of
- * the GPU's memory as one on display.
+ * How many are kept ready at the last size asked for, and at the one before it. Another is as large
+ * as the window, for a panel that grows to any size. Each holds as much of the GPU's memory as one on
+ * display.
  */
 const READY = [2, 1] as const;
-const MAX_READY = 4;
+const MAX_READY = 5;
 /** How long the worker has to blank a canvas before another terminal shows on it. */
 const SETTLE_MS = 200;
 
@@ -24,6 +25,8 @@ export interface PooledCanvas {
   element: HTMLCanvasElement;
   /** What it was drawn on at; null for one that never was. */
   size: CanvasSize | null;
+  /** Whether it was on display at that size before, so that what is drawn next shows at once. */
+  isReady: boolean;
 }
 
 export interface CanvasPoolOptions {
@@ -32,7 +35,13 @@ export interface CanvasPoolOptions {
   /** Have the worker draw the background on a canvas at a size. */
   prepare: (id: number, size: CanvasSize) => void;
   drop: (id: number) => void;
+  /** The size of a canvas that any panel of the window fits in. */
+  largest: () => CanvasSize;
 }
+
+const covers = (size: CanvasSize | null, needed: CanvasSize): boolean =>
+  size !== null && size.width >= needed.width && size.height >= needed.height;
+const areaOf = (size: CanvasSize | null): number => (size ? size.width * size.height : Infinity);
 
 const isSame = (one: CanvasSize | null, other: CanvasSize): boolean =>
   one?.width === other.width && one.height === other.height;
@@ -46,24 +55,30 @@ export class CanvasPool {
 
   constructor(private readonly options: CanvasPoolOptions) {}
 
-  take(size: CanvasSize): PooledCanvas {
+  /**
+   * A canvas of this size, or, unless it has to be this one (`isExact`), a larger one that shows at
+   * once what is drawn on it.
+   */
+  take(size: CanvasSize, isExact = false): PooledCanvas & { size: CanvasSize } {
     this.sizes = [size, ...this.sizes.filter((known) => !isSame(known, size))].slice(
       0,
       READY.length,
     );
     this.fillSoon();
-    const isSettled = ({ since }: { since: number }) => performance.now() - since > SETTLE_MS;
-    const ready = this.free.findIndex((one) => isSettled(one) && isSame(one.canvas.size, size));
-    const index =
-      ready >= 0 ? ready : this.free.findIndex((one) => isSettled(one) && !one.canvas.size);
-    const canvas = index >= 0 ? this.free.splice(index, 1)[0]!.canvas : this.create();
-    canvas.size = size;
-    return canvas;
+    const settled = this.free.filter(({ since }) => performance.now() - since > SETTLE_MS);
+    const [ready] = settled
+      .map(({ canvas }) => canvas)
+      .filter((canvas) => (isExact ? isSame(canvas.size, size) : covers(canvas.size, size)))
+      .toSorted((one, other) => areaOf(one.size) - areaOf(other.size));
+    const canvas = ready ?? settled.find((one) => !one.canvas.size)?.canvas ?? this.create();
+    this.free = this.free.filter((one) => one.canvas !== canvas);
+    return Object.assign(canvas, { isReady: ready !== undefined, size: canvas.size ?? size });
   }
 
   /** The worker blanks it meanwhile. */
   give(canvas: PooledCanvas): void {
     canvas.element.remove();
+    canvas.element.style.clipPath = "";
     this.free.push({ canvas, since: performance.now() });
     this.dropOld();
   }
@@ -100,6 +115,10 @@ export class CanvasPool {
       (used, index) => has((canvas) => isSame(canvas.size, used)) < READY[index]!,
     );
     if (size) return { size };
+    const largest = this.options.largest();
+    if (this.sizes.length > 0 && has((canvas) => covers(canvas.size, largest)) === 0) {
+      return { size: largest };
+    }
     return has((canvas) => canvas.size === null) < SPARE ? { size: null } : null;
   }
 
@@ -129,6 +148,6 @@ export class CanvasPool {
     element.height = 1;
     const id = ++this.lastId;
     this.options.handOver(id, element.transferControlToOffscreen());
-    return { id, element, size: null };
+    return { id, element, size: null, isReady: false };
   }
 }
