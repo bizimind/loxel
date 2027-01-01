@@ -5,6 +5,7 @@
 import { z } from "zod";
 
 import type { PluginPanel } from "./manifest";
+import { type Permissions, PermissionsSchema } from "./permissions";
 
 /** Identifies a plugin's panel: in saved layouts, as an action and as a toolbar item. */
 export type PluginPanelKey = `plugin:${string}/${string}`;
@@ -20,9 +21,10 @@ export function isPluginPanelKey(value: string): value is PluginPanelKey {
 /**
  * - `running`: its panels load.
  * - `disabled`: the user turned it off.
+ * - `needs-approval`: it asks for something the user has not approved.
  * - `broken`: its folder or manifest can't be used; `problem` says why.
  */
-export type PluginStatus = "running" | "disabled" | "broken";
+export type PluginStatus = "running" | "disabled" | "needs-approval" | "broken";
 
 export interface PluginInfo {
   id: string;
@@ -33,6 +35,10 @@ export interface PluginInfo {
   problem?: string;
   /** From the last manifest that could be read, so a broken plugin keeps its panels' names. */
   panels: PluginPanel[];
+  /** What its manifest asks for. */
+  asked: Permissions;
+  /** What the user approved of it, or null before the first answer. */
+  approved: Permissions | null;
   /** Changes each time the plugin is loaded again, so its open pages reload. */
   generation: number;
 }
@@ -51,6 +57,9 @@ export const PluginRequestSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("remove"), id: z.string() }),
   z.strictObject({ type: z.literal("set-enabled"), id: z.string(), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("reload"), id: z.string() }),
+  /** `permissions` is what the user was shown. */
+  z.strictObject({ type: z.literal("approve"), id: z.string(), permissions: PermissionsSchema }),
+  z.strictObject({ type: z.literal("revoke"), id: z.string() }),
 ]);
 export type PluginRequest = z.infer<typeof PluginRequestSchema>;
 
@@ -70,6 +79,8 @@ export const PluginPageSchema = z.strictObject({
   pluginId: z.string(),
   panelId: z.string(),
   worktree: PluginWorktreeSchema.nullable(),
+  /** Where that worktree is. Main never tells the plugin. */
+  worktreePath: z.string().nullable(),
   /** What the panel was opened with (`openPanel`). */
   input: z.unknown(),
 });
@@ -82,10 +93,7 @@ export const PluginThemeSchema = z.strictObject({
 });
 export type PluginTheme = z.infer<typeof PluginThemeSchema>;
 
-/** Main to the window hosting a page: open one of the plugin's own panels. */
-export interface PluginOpenRequest {
-  /** The webContents id of the page that asked. */
-  from: number;
-  panel: PluginPanelKey;
-  input: unknown;
-}
+/** Main to the window hosting a page: open one of the plugin's own panels, or an approved link. */
+export type PluginOpenRequest =
+  | { type: "panel"; panel: PluginPanelKey; input: unknown }
+  | { type: "link"; url: string };

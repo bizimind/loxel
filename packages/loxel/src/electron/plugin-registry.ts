@@ -14,6 +14,13 @@ import {
   isAtLeastVersion,
   parseManifest,
 } from "../plugins/manifest";
+import {
+  type Permissions,
+  PermissionsSchema,
+  covers,
+  samePermissions,
+  stillAsked,
+} from "../plugins/permissions";
 import type { PluginInfo, PluginStatus, PluginsState } from "../plugins/plugin-state";
 
 const SavedSchema = z.object({
@@ -22,6 +29,7 @@ const SavedSchema = z.object({
     z.object({
       folder: z.string(),
       enabled: z.boolean(),
+      approved: PermissionsSchema.nullable(),
       /** The last manifest that could be read. */
       manifest: PluginManifestSchema,
     }),
@@ -32,6 +40,7 @@ type SavedState = z.infer<typeof SavedSchema>;
 interface Plugin {
   folder: string;
   enabled: boolean;
+  approved: Permissions | null;
   manifest: PluginManifest;
   problem: string | null;
   generation: number;
@@ -41,6 +50,7 @@ interface Plugin {
 export interface RunningPlugin {
   /** Its folder's real path, so links in the path to it don't matter. */
   root: string;
+  /** The user approved all of its permissions. */
   manifest: PluginManifest;
 }
 
@@ -59,8 +69,9 @@ export class PluginRegistry {
   ) {
     const saved = this.readSaved();
     this.on = saved.on;
-    for (const { folder, enabled, manifest } of saved.plugins) {
-      this.plugins.set(manifest.id, { folder, enabled, manifest, problem: null, generation: 0 });
+    for (const plugin of saved.plugins) {
+      const { manifest } = plugin;
+      this.plugins.set(manifest.id, { ...plugin, problem: null, generation: 0 });
       this.loadManifest(manifest.id);
     }
   }
@@ -93,6 +104,7 @@ export class PluginRegistry {
     this.plugins.set(manifest.id, {
       folder,
       enabled: true,
+      approved: null,
       manifest,
       problem: null,
       generation: 0,
@@ -107,6 +119,26 @@ export class PluginRegistry {
 
   setEnabled(id: string, enabled: boolean): void {
     this.require(id).enabled = enabled;
+    this.changed();
+  }
+
+  /**
+   * Approve `shown`, what the user saw. Refused when the manifest asks for something else by now.
+   */
+  approve(id: string, shown: Permissions): void {
+    const plugin = this.require(id);
+    this.loadManifest(id);
+    if (!samePermissions(plugin.manifest.permissions, shown)) {
+      this.changed();
+      throw new Error(`${plugin.manifest.name} changed what it asks for. Review it again.`);
+    }
+    plugin.approved = plugin.manifest.permissions;
+    this.changed();
+  }
+
+  /** Take the approval back. The plugin stops until it is approved again. */
+  revoke(id: string): void {
+    this.require(id).approved = null;
     this.changed();
   }
 
@@ -128,7 +160,8 @@ export class PluginRegistry {
   /** Returns whether anything changed. */
   private loadManifest(id: string): boolean {
     const plugin = this.require(id);
-    const before = JSON.stringify([plugin.manifest, plugin.problem]);
+    const state = () => JSON.stringify([plugin.manifest, plugin.problem, plugin.approved]);
+    const before = state();
     try {
       const manifest = readManifest(plugin.folder, this.options.loxelVersion);
       if (manifest.id !== id) {
@@ -136,10 +169,12 @@ export class PluginRegistry {
       }
       plugin.manifest = manifest;
       plugin.problem = null;
+      // What it stopped asking for needs a new question if it asks again.
+      plugin.approved &&= stillAsked(plugin.approved, manifest.permissions);
     } catch (error) {
       plugin.problem = error instanceof Error ? error.message : String(error);
     }
-    return JSON.stringify([plugin.manifest, plugin.problem]) !== before;
+    return state() !== before;
   }
 
   private require(id: string): Plugin {
@@ -151,9 +186,10 @@ export class PluginRegistry {
   private changed(): void {
     const saved: SavedState = {
       on: this.on,
-      plugins: [...this.plugins.values()].map(({ folder, enabled, manifest }) => ({
+      plugins: [...this.plugins.values()].map(({ folder, enabled, approved, manifest }) => ({
         folder,
         enabled,
+        approved,
         manifest,
       })),
     };
@@ -191,11 +227,14 @@ function readManifest(folder: string, loxelVersion: string): PluginManifest {
 function statusOf(plugin: Plugin): PluginStatus {
   if (!plugin.enabled) return "disabled";
   if (plugin.problem !== null) return "broken";
+  if (!plugin.approved || !covers(plugin.approved, plugin.manifest.permissions)) {
+    return "needs-approval";
+  }
   return "running";
 }
 
 function infoOf(plugin: Plugin): PluginInfo {
-  const { manifest, folder, problem, generation } = plugin;
+  const { manifest, folder, problem, generation, approved } = plugin;
   return {
     id: manifest.id,
     name: manifest.name,
@@ -204,6 +243,8 @@ function infoOf(plugin: Plugin): PluginInfo {
     status: statusOf(plugin),
     ...(problem === null ? {} : { problem }),
     panels: manifest.panels,
+    asked: manifest.permissions,
+    approved,
     generation,
   };
 }

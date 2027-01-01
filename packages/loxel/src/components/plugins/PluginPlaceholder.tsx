@@ -1,6 +1,7 @@
 import { PuzzleIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { reviewPlugin } from "@/lib/plugin-approval";
 import { runPluginRequest } from "@/lib/plugin-panels";
 import { type KnownPluginPanel, usePluginsStore } from "@/store/plugins";
 import { useSettingsStore } from "@/store/settings-store";
@@ -59,6 +60,15 @@ function describe(
         label: "Enable",
         run: () => void runPluginRequest({ type: "set-enabled", id, enabled: true }),
       },
+    };
+  }
+  if (known.plugin.status === "needs-approval") {
+    return {
+      message: known.plugin.approved
+        ? `${name} asks for more access`
+        : `${name} needs your approval`,
+      detail: "None of its code runs until you have seen what it asks for.",
+      action: { label: "Review", run: () => void reviewPlugin(id) },
     };
   }
   return {

@@ -83,6 +83,12 @@ describe.skipIf(process.platform !== "darwin")("a hostile plugin in Electron", (
     expect(results["open a panel without a click"]).toContain("only right after a click");
   });
 
+  test("every call that needs a permission is refused to a plugin that asked for none", () => {
+    const refused = Object.entries(results).filter(([name]) => name.startsWith("refused "));
+    expect(refused).toHaveLength(8);
+    for (const [, result] of refused) expect(result).toStartWith("error: Not allowed");
+  });
+
   test("once disabled, a page still open gets nothing", () => {
     expect(results["storage call after disabling"]).toBe("error: The plugin is not running");
     expect(results["file after disabling"]).toBe(404);

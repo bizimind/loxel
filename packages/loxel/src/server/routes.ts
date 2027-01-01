@@ -113,6 +113,7 @@ import { logger } from "./logger";
 import { handleOpenInRequest, runOpenCommand } from "./open-in-routes";
 import type { InboxMessage } from "./open-inbox";
 import { SETTINGS_STORE_KEY, stripLegacyAgentSettings } from "./persisted-settings";
+import { handlePluginDataRequest } from "./plugin-data-routes";
 import * as projectStore from "./project-store";
 import {
   childWorktreeOptions,
@@ -4460,6 +4461,13 @@ export async function handleRequest(req: Request, ctx: RouteContext): Promise<Re
       const message = err instanceof Error ? err.message : "Unknown error";
       return error(message, 500);
     }
+  }
+
+  if (pathname === "/api/plugin-data" && req.method === "POST") {
+    return handlePluginDataRequest(req, {
+      findProjectForPath: ctx.findProjectForPath,
+      listProjects: async () => (await projectStore.loadProjects()).projects,
+    });
   }
 
   // "Open In" routes (macOS only) — Finder reveal and open-with-app

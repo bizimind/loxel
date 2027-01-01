@@ -13,6 +13,8 @@ export function testPlugin(
     folder: "/plugins/demo",
     status: "running",
     panels: [{ id: "main", title: "Main", icon: "puzzle", place, page: "index.html" }],
+    asked: { read: [], hosts: [], links: [], commands: {} },
+    approved: { read: [], hosts: [], links: [], commands: {} },
     generation: 0,
     ...changes,
   };

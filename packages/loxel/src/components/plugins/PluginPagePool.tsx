@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { PANEL_OWNER_ATTR, focusAreaProps } from "@/lib/focus-targets";
 import { frontendLog } from "@/lib/frontend-logger";
 import { notifyPanelReady, registerPanelFocus } from "@/lib/panel-focus";
-import { openPluginPanel, pluginWorktree } from "@/lib/plugin-panels";
+import { openForPlugin, pluginWorktree } from "@/lib/plugin-panels";
 import { readPluginTheme } from "@/lib/plugin-theme";
 import { onWebviewFocus } from "@/lib/webview-focus";
 import { type PluginPageEntry, setPluginPageContents, usePluginPages } from "@/store/plugin-pages";
@@ -37,10 +37,7 @@ export function PluginPagePool() {
     return () => cancelAnimationFrame(frame);
   }, [darkMode, themes]);
 
-  useEffect(
-    () => window.electronAPI?.onPluginOpen(({ panel, input }) => openPluginPanel(panel, input)),
-    [],
-  );
+  useEffect(() => window.electronAPI?.onPluginOpen(openForPlugin), []);
 
   return Object.values(pages).map((page) => <PluginPageHost key={page.key} page={page} />);
 }
@@ -147,6 +144,7 @@ function PluginWebviewElement({
   const projects = useProjectStore((s) => s.projects);
   const worktree = JSON.stringify(pluginWorktree(page.worktree ?? active, projects, byProject));
   const { key, input } = page;
+  const worktreePath = (page.worktree ?? active)?.path ?? null;
 
   // Main reads this as the webview attaches, which is after this commit's layout effects.
   useLayoutEffect(() => {
@@ -155,9 +153,10 @@ function PluginWebviewElement({
       pluginId,
       panelId,
       worktree: JSON.parse(worktree),
+      worktreePath,
       input,
     });
-  }, [key, pluginId, panelId, worktree, input]);
+  }, [key, pluginId, panelId, worktree, worktreePath, input]);
 
   const onCrashRef = useRef(onCrash);
   useEffect(() => {

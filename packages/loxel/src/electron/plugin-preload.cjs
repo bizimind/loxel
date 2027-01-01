@@ -64,6 +64,15 @@ function exposeSdk() {
       };
     },
     openPanel: (panelId, input = null) => call("openPanel", { panelId, input }),
+    openLink: (url) => call("openLink", { url }),
+    worktrees: { list: () => call("worktrees.list") },
+    git: { status: () => call("git.status"), log: (options = {}) => call("git.log", options) },
+    files: {
+      read: (path) => call("files.read", { path }),
+      list: (path = ".") => call("files.list", { path }),
+    },
+    request: (url, options = {}) => call("request", { ...options, url }),
+    commands: { run: (name, values = {}) => call("commands.run", { ...values, name }) },
     storage: {
       get: (key) => call("storage.get", { key }),
       set: (key, value) => call("storage.set", { key, value }),

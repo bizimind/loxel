@@ -4,6 +4,7 @@ import { formatWorktreeRef } from "@/api/worktree-ref";
 import { worktreeLabel } from "@/components/sidebar/worktree-labels";
 import { showToast } from "@/components/ui/toast";
 import type {
+  PluginOpenRequest,
   PluginPage,
   PluginPanelKey,
   PluginRequest,
@@ -13,13 +14,19 @@ import { findPluginPanel, requestPlugins } from "@/store/plugins";
 import { type ListedProject, projectOf, projectRef } from "@/store/projects";
 import type { useWorktreeStore } from "@/store/worktrees";
 
-import { openPluginTab } from "./panel-creators";
+import { createBrowser, openPluginTab } from "./panel-creators";
 
 /** Open a plugin's panel where it lives. `input` is what the plugin opened it with. */
 export function openPluginPanel(key: PluginPanelKey, input?: unknown): void {
   const known = findPluginPanel(key);
   if (!known) return;
   openPluginTab(key, known.panel.title, input);
+}
+
+/** Open what a plugin's page asked for. Main has checked that it may. */
+export function openForPlugin(request: PluginOpenRequest): void {
+  if (request.type === "link") createBrowser(request.url);
+  else openPluginPanel(request.panel, request.input);
 }
 
 /** Ask main for a change to the plugins, and say so if it can't be made. */

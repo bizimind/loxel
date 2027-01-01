@@ -14,10 +14,11 @@ import {
   ipcMain,
   safeStorage,
 } from "electron";
+import { z } from "zod";
 
 import packageJson from "../../package.json";
+import type { PluginDataRequest } from "../api/plugin-data-model";
 import {
-  type PluginOpenRequest,
   type PluginPage,
   PluginPageSchema,
   PluginRequestSchema,
@@ -26,6 +27,7 @@ import {
   type PluginTheme,
   PluginThemeSchema,
 } from "../plugins/plugin-state";
+import { serverFetch } from "./app-server";
 import { appWindowList, handleAppWindowInvoke, onAppWindowMessage } from "./app-windows";
 import { IS_DEMO } from "./env";
 import {
@@ -164,6 +166,12 @@ async function handleRequest(
     case "reload":
       registry.reload(request.id);
       return undefined;
+    case "approve":
+      registry.approve(request.id, request.permissions);
+      return undefined;
+    case "revoke":
+      registry.revoke(request.id);
+      return undefined;
     default: {
       const exhaustive: never = request;
       throw new Error(`Unknown request: ${String(exhaustive)}`);
@@ -205,6 +213,23 @@ function sendContext(guest: WebContents): void {
   if (context && !guest.isDestroyed()) guest.send(PLUGIN_CONTEXT, context);
 }
 
+const DataAnswerSchema = z.union([
+  z.object({ error: z.string() }),
+  z.object({ value: z.unknown() }),
+]);
+
+/** Ask the server for something a plugin may read. */
+async function readData(request: PluginDataRequest): Promise<unknown> {
+  const response = await serverFetch("/api/plugin-data", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  const answer = DataAnswerSchema.parse(await response.json());
+  if ("error" in answer) throw new Error(answer.error);
+  return answer.value;
+}
+
 async function handleCall(guest: WebContents, method: unknown, args: unknown): Promise<unknown> {
   const id = pluginOfContents(guest);
   const hosted = hostedPages.get(guest);
@@ -225,9 +250,9 @@ async function handleCall(guest: WebContents, method: unknown, args: unknown): P
         return isActive;
       },
       open: (request) => {
-        const open: PluginOpenRequest = { from: guest.id, ...request };
-        if (!hosted.host.isDestroyed()) hosted.host.send(PLUGIN_OPEN, open);
+        if (!hosted.host.isDestroyed()) hosted.host.send(PLUGIN_OPEN, request);
       },
+      readData,
     });
   } finally {
     hosted.runningCalls--;

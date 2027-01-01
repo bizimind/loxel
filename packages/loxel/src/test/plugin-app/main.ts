@@ -150,6 +150,7 @@ async function main(): Promise<Record<string, unknown>> {
   const inWindow = (expression: string) => host.executeJavaScript(expression) as Promise<unknown>;
   const request = (body: PluginRequest) =>
     inWindow(`electronAPI.requestPlugins(${JSON.stringify(body)})`);
+  const none = { read: [], hosts: [], links: [], commands: {} };
 
   const results: Record<string, unknown> = {};
   for (const name of ["victim", "evil"]) {
@@ -158,6 +159,7 @@ async function main(): Promise<Record<string, unknown>> {
       filePaths: [path.join(scratch!, name)],
     })) as typeof dialog.showOpenDialog;
     results[`add ${name}`] = await request({ type: "add" });
+    await request({ type: "approve", id: name, permissions: none });
   }
   await inWindow(`electronAPI.setPluginTheme({ type: "dark", values: { background: "#101010" } })`);
 
@@ -181,6 +183,7 @@ async function main(): Promise<Record<string, unknown>> {
     pluginId,
     panelId: "main",
     worktree: { name: "fix-login", branch: "fix/login", project: "shop" },
+    worktreePath: "/Users/someone/shop",
     input: null,
   });
   const index = (id: string) => `${pluginOrigin(id)}/index.html`;
@@ -252,6 +255,21 @@ async function main(): Promise<Record<string, unknown>> {
   });
 
   step("lookups done");
+
+  // Every call that needs a permission, from a plugin that asked for none.
+  const refused = {
+    "worktrees.list": "loxel.worktrees.list()",
+    "git.status": "loxel.git.status()",
+    "git.log": "loxel.git.log()",
+    "files.read": `loxel.files.read("README.md")`,
+    "files.list": "loxel.files.list()",
+    request: `loxel.request("https://api.example.com/")`,
+    openLink: `loxel.openLink("https://example.com/")`,
+    "commands.run": `loxel.commands.run("anything")`,
+  };
+  for (const [name, source] of Object.entries(refused)) {
+    results[`refused ${name}`] = await probe(evil, `() => ${source}`);
+  }
 
   results["storage call after disabling"] = await (async () => {
     await request({ type: "set-enabled", id: "evil", enabled: false });

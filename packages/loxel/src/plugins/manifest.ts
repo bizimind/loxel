@@ -4,6 +4,8 @@
  */
 import { z } from "zod";
 
+import { PermissionsSchema } from "./permissions";
+
 export const PLUGIN_MANIFEST_FILE = "loxel-plugin.json";
 
 /** Ids appear in URLs, file names and saved layouts. */
@@ -61,6 +63,7 @@ export const PluginManifestSchema = z.strictObject({
       (panels) => new Set(panels.map((panel) => panel.id)).size === panels.length,
       "must have different ids",
     ),
+  permissions: PermissionsSchema.prefault({}),
 });
 export type PluginManifest = z.infer<typeof PluginManifestSchema>;
 

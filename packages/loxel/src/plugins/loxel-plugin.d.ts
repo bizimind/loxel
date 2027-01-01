@@ -28,6 +28,46 @@ declare namespace Loxel {
     input: unknown;
   }
 
+  interface GitStatus {
+    branch: string | null;
+    upstream: string | null;
+    ahead: number;
+    behind: number;
+    staged: FileChange[];
+    unstaged: FileChange[];
+    conflicted: FileChange[];
+    untracked: string[];
+  }
+
+  interface FileChange {
+    path: string;
+    oldPath?: string;
+    status: "A" | "M" | "D" | "R" | "C" | "U";
+  }
+
+  interface Commit {
+    hash: string;
+    message: string;
+    author: string;
+    date: string;
+  }
+
+  interface RequestOptions {
+    method?: "GET" | "POST";
+    headers?: Record<string, string>;
+    body?: string;
+  }
+
+  interface Response {
+    status: number;
+    headers: Record<string, string>;
+    body: string;
+  }
+
+  /**
+   * Calls that need a permission say which. Without it in the manifest they are refused. Every call
+   * rejects with an error that says what went wrong.
+   */
   interface Sdk {
     /** The SDK's version. It only changes when something existing changes meaning. */
     readonly version: 1;
@@ -37,6 +77,37 @@ declare namespace Loxel {
 
     /** Opens another of this plugin's panels. Works only right after the user clicked or typed. */
     openPanel(panelId: string, input?: unknown): Promise<void>;
+
+    /** Needs `read: ["worktrees"]`. */
+    readonly worktrees: { list(): Promise<Worktree[]> };
+
+    /** About this panel's worktree. Needs `read: ["git"]`. */
+    readonly git: {
+      status(): Promise<GitStatus>;
+      /** The latest commits, 50 unless `limit` says otherwise (at most 200). */
+      log(options?: { limit?: number }): Promise<Commit[]>;
+    };
+
+    /** In this panel's worktree, by path from its root. Needs `read: ["files"]`. */
+    readonly files: {
+      read(path: string): Promise<string>;
+      list(path?: string): Promise<{ name: string; type: "file" | "folder" | "link" }[]>;
+    };
+
+    /** Sends an https request. Needs the address's host in `hosts`. */
+    request(url: string, options?: RequestOptions): Promise<Response>;
+
+    /**
+     * Opens a page in a browser tab. Needs its host in `links`, and works only right after the user
+     * clicked or typed.
+     */
+    openLink(url: string): Promise<void>;
+
+    /**
+     * Runs a command from the manifest's `commands` in this panel's worktree, and returns the JSON
+     * it prints. `number` goes where the command says `{number}`.
+     */
+    readonly commands: { run(name: string, values?: { number?: number }): Promise<unknown> };
 
     /** The plugin's own storage, shared by its panels and kept until the plugin is removed. */
     readonly storage: {

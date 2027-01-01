@@ -1,8 +1,10 @@
 import { FolderPlusIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
 
+import { PluginPermissions } from "@/components/plugins/PluginPermissions";
 import { Button } from "@/components/ui/button";
 import { requestConfirmation } from "@/components/ui/confirm-dialog-host";
 import { Switch } from "@/components/ui/switch";
+import { reviewPlugin } from "@/lib/plugin-approval";
 import { runPluginRequest } from "@/lib/plugin-panels";
 import type { PluginInfo } from "@/plugins/plugin-state";
 import { usePluginsStore } from "@/store/plugins";
@@ -17,8 +19,8 @@ export function PluginsSection() {
         <div>
           <h3 className="text-foreground text-sm font-medium">Plugins</h3>
           <p className="text-muted-foreground mt-1 text-xs">
-            Experimental. A plugin adds panels to Loxel from a folder on your computer. It runs cut
-            off from your files, Loxel and the network.
+            Experimental. A plugin adds panels to Loxel from a folder on your computer. It can reach
+            only what you approve.
           </p>
         </div>
         <Switch
@@ -40,11 +42,7 @@ export function PluginsSection() {
               ))}
             </ul>
           )}
-          <Button
-            variant="outline"
-            size="xs"
-            onClick={() => void runPluginRequest({ type: "add" })}
-          >
+          <Button variant="outline" size="xs" onClick={() => void addPlugin()}>
             <FolderPlusIcon />
             Add Plugin From Folder
           </Button>
@@ -52,6 +50,12 @@ export function PluginsSection() {
       )}
     </div>
   );
+}
+
+/** Add a plugin, then ask what it may do. */
+async function addPlugin(): Promise<void> {
+  const result = await runPluginRequest({ type: "add" });
+  if (result.ok && result.added !== undefined) await reviewPlugin(result.added);
 }
 
 async function removePlugin({ id, name }: PluginInfo): Promise<void> {
@@ -65,7 +69,7 @@ async function removePlugin({ id, name }: PluginInfo): Promise<void> {
 }
 
 function PluginRow({ plugin }: { plugin: PluginInfo }) {
-  const { id, name, version, folder, status, problem } = plugin;
+  const { id, name, version, folder, status, problem, asked, approved } = plugin;
   return (
     <li aria-label={name} className="space-y-2 px-3 py-2.5">
       <div className="flex items-center gap-2">
@@ -103,6 +107,35 @@ function PluginRow({ plugin }: { plugin: PluginInfo }) {
         />
       </div>
       {problem !== undefined && <p className="text-warning text-[11px]">{problem}</p>}
+      {status === "needs-approval" && (
+        <div className="flex items-center gap-2">
+          <p className="text-warning flex-1 text-[11px]">
+            {approved
+              ? "It asks for more access, and is stopped until you answer."
+              : "Not approved yet."}
+          </p>
+          <Button size="xs" onClick={() => void reviewPlugin(id)}>
+            Review
+          </Button>
+        </div>
+      )}
+      {approved !== null && status !== "needs-approval" && (
+        <details className="text-muted-foreground text-xs">
+          <summary className="hover:text-foreground cursor-pointer text-[11px]">
+            What it can do
+          </summary>
+          <div className="space-y-2 pt-2">
+            <PluginPermissions asked={asked} approved={approved} />
+            <Button
+              variant="destructive-outline"
+              size="xs"
+              onClick={() => void runPluginRequest({ type: "revoke", id })}
+            >
+              Revoke Access
+            </Button>
+          </div>
+        </details>
+      )}
     </li>
   );
 }
