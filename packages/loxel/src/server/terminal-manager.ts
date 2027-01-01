@@ -366,12 +366,14 @@ export class TerminalManager {
     if (pending) pending.input.push(data);
   }
 
-  /** Resize a terminal from a screen-stream viewer. */
+  /** Resize a terminal from a screen-stream viewer, keeping fanout `ptySize` authoritative. */
   resizeScreen(id: string, cols: number, rows: number): void {
     const session = this.sessions.get(id);
     if (session) {
-      this.host.resize(id, cols, rows);
+      if (session.clients.setPtySize({ cols, rows })) this.resizeHost(id, session);
+      return;
     }
+    this.starting.get(id)?.clients.setPtySize({ cols, rows });
   }
 
   /**

@@ -19,6 +19,7 @@ const sentInputs: { id: string; data: string }[] = [];
 const sentPreedits: { id: string; text: string }[] = [];
 const sentPointers: { id: string; kind: string }[] = [];
 const sentTiers: { id: string; tier: string; focused: boolean }[] = [];
+const sentResizes: { id: string; widthPx: number; heightPx: number; claim: boolean }[] = [];
 let registeredCallbacks: TerminalPanelCallbacks | null = null;
 
 mock.module("./worker-client", () => ({
@@ -45,7 +46,9 @@ mock.module("./worker-client", () => ({
     setTier: (id: string, tier: string, focused: boolean) => {
       sentTiers.push({ id, tier, focused });
     },
-    resizeTerminal: () => {},
+    resizeTerminal: (id: string, widthPx: number, heightPx: number, claim: boolean) => {
+      sentResizes.push({ id, widthPx, heightPx, claim });
+    },
     sendInput: (id: string, data: string) => {
       sentInputs.push({ id, data });
     },
@@ -66,24 +69,35 @@ mock.module("./worker-client", () => ({
 
 const { GpuTerminal } = await import("./GpuTerminal");
 
-function fakePanelApi(): DockviewPanelApi {
+function fakePanelApi(hooks?: {
+  onGroupChange?: (cb: () => void) => void;
+  onVisibilityChange?: (cb: () => void) => void;
+}): DockviewPanelApi {
   return {
     id: "terminal-test-1",
     isVisible: true,
     group: { api: { isVisible: true } },
-    onDidVisibilityChange: () => ({ dispose: () => {} }),
+    onDidVisibilityChange: (cb: () => void) => {
+      hooks?.onVisibilityChange?.(cb);
+      return { dispose: () => {} };
+    },
     onDidActiveChange: () => ({ dispose: () => {} }),
     onDidFocusChange: () => ({ dispose: () => {} }),
+    onDidDimensionsChange: () => ({ dispose: () => {} }),
+    onDidGroupChange: (cb: () => void) => {
+      hooks?.onGroupChange?.(cb);
+      return { dispose: () => {} };
+    },
   } as unknown as DockviewPanelApi;
 }
 
-function renderGpuTerminal(id: string) {
+function renderGpuTerminal(id: string, panelApi: DockviewPanelApi = fakePanelApi()) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <LayoutServerContext.Provider value={localServerId()}>
         <PanelWorktreeProvider worktreePath={null}>
-          <GpuTerminal terminalId={id} cwd="/tmp" panelApi={fakePanelApi()} />
+          <GpuTerminal terminalId={id} cwd="/tmp" panelApi={panelApi} />
         </PanelWorktreeProvider>
       </LayoutServerContext.Provider>
     </QueryClientProvider>,
@@ -96,6 +110,7 @@ describe("C4 & C8: GpuTerminal interaction and accessibility mirror", () => {
     sentPreedits.length = 0;
     sentPointers.length = 0;
     sentTiers.length = 0;
+    sentResizes.length = 0;
     registeredCallbacks = null;
   });
 
@@ -152,5 +167,43 @@ describe("C4 & C8: GpuTerminal interaction and accessibility mirror", () => {
     });
 
     expect(mirror.textContent).toBe("$ ls -la\nREADME.md  package.json\n$ ");
+  });
+
+  test("canvas never stretches with w-full/h-full and syncs size immediately on group move", () => {
+    const id = "33333333-3333-4333-8333-333333333333";
+    let triggerGroupChange: (() => void) | null = null;
+    const panelApi = fakePanelApi({
+      onGroupChange: (cb) => {
+        triggerGroupChange = cb;
+      },
+    });
+    const { container } = renderGpuTerminal(id, panelApi);
+    const canvas = container.querySelector("canvas");
+    expect(canvas).not.toBeNull();
+    // Canvas must never use CSS width:100%/height:100% which stretches text proportions on resize
+    expect(canvas!.className).not.toContain("w-full");
+    expect(canvas!.className).not.toContain("h-full");
+    expect(canvas!.style.position).toBe("absolute");
+    expect(canvas!.style.transformOrigin).toBe("0 0");
+    expect(canvas!.style.transform).toContain("scale(");
+
+    // Moving the panel to a differently sized group triggers an immediate PTY resize
+    const host = canvas!.parentElement!;
+    host.getBoundingClientRect = () =>
+      ({
+        width: 640,
+        height: 400,
+        top: 0,
+        left: 0,
+        right: 640,
+        bottom: 400,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    act(() => {
+      triggerGroupChange?.();
+    });
+    expect(sentResizes).toContainEqual({ id, widthPx: 640, heightPx: 400, claim: true });
   });
 });

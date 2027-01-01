@@ -40,7 +40,8 @@ import type { GpuTerminalTheme } from "./color-contrast";
 import { translateTerminalKeyEvent } from "./key-encoder";
 import { fontConfigFromResolved, terminalWorkerClient } from "./worker-client";
 
-const RESIZE_DEBOUNCE_MS = 60;
+/** Leading + trailing throttle interval for host PTY `SIGWINCH` during continuous border drags. */
+const PTY_RESIZE_THROTTLE_MS = 32;
 
 function isOnScreen(panelApi: DockviewPanelApi): boolean {
   return panelApi.isVisible && panelApi.group.api.isVisible;
@@ -135,12 +136,20 @@ export function GpuTerminal({ terminalId, cwd, panelApi }: GpuTerminalProps) {
 
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modesRef = useRef(0);
   const focusedRef = useRef(false);
   const exitedRef = useRef(false);
   const composingRef = useRef(false);
-  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resizeRafRef = useRef<number | null>(null);
+  const ptyResizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const windowMouseUpCleanupRef = useRef<(() => void) | null>(null);
+  const lastPtyResizeAtRef = useRef(0);
+  const lastSentSizeRef = useRef<{ widthPx: number; heightPx: number }>({
+    widthPx: 0,
+    heightPx: 0,
+  });
 
   const [cursorStyle, setCursorStyle] = useState<"text" | "pointer" | "default">("text");
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
@@ -196,17 +205,19 @@ export function GpuTerminal({ terminalId, cwd, panelApi }: GpuTerminalProps) {
     };
     const onDprChange = () => {
       syncFontAndDpr();
+      const curDpr = window.devicePixelRatio || 1;
+      if (canvasElRef.current) {
+        canvasElRef.current.style.transform = `scale(${1 / curDpr})`;
+      }
       const hostEl = canvasHostRef.current;
       if (hostEl && isOnScreen(panelApi)) {
         const rect = hostEl.getBoundingClientRect();
-        const curDpr = window.devicePixelRatio || 1;
         if (rect.width > 0 && rect.height > 0) {
-          terminalWorkerClient.resizeTerminal(
-            terminalId,
-            Math.round(rect.width * curDpr),
-            Math.round(rect.height * curDpr),
-            true,
-          );
+          const widthPx = Math.round(rect.width * curDpr);
+          const heightPx = Math.round(rect.height * curDpr);
+          lastSentSizeRef.current = { widthPx, heightPx };
+          lastPtyResizeAtRef.current = performance.now();
+          terminalWorkerClient.resizeTerminal(terminalId, widthPx, heightPx, true);
         }
       }
       watchDpr();
@@ -245,14 +256,28 @@ export function GpuTerminal({ terminalId, cwd, panelApi }: GpuTerminalProps) {
       heightPx: number;
     } | null => {
       hostEl.replaceChildren();
-      const canvasEl = document.createElement("canvas");
-      canvasEl.className = "block h-full w-full";
-      canvasEl.setAttribute("aria-hidden", "true");
-      hostEl.appendChild(canvasEl);
       const rect = hostEl.getBoundingClientRect();
       const curDpr = window.devicePixelRatio || 1;
       const widthPx = rect.width > 0 ? Math.round(rect.width * curDpr) : 0;
       const heightPx = rect.height > 0 ? Math.round(rect.height * curDpr) : 0;
+      const canvasEl = document.createElement("canvas");
+      // Never style with width:100%/height:100% — that stretches the old bitmap whenever the panel
+      // resizes before the worker commits the new size. Leaving CSS width/height as `auto` with
+      // `scale(1 / dpr)` anchors the canvas at exact 1:1 physical pixels: Chromium atomically
+      // updates its layout size on the exact compositor frame the worker resizes the OffscreenCanvas,
+      // while the overflow-hidden container clips on shrink and shows background filler on grow.
+      canvasEl.width = Math.max(1, widthPx);
+      canvasEl.height = Math.max(1, heightPx);
+      canvasEl.style.position = "absolute";
+      canvasEl.style.top = "0";
+      canvasEl.style.left = "0";
+      canvasEl.style.display = "block";
+      canvasEl.style.transformOrigin = "0 0";
+      canvasEl.style.transform = `scale(${1 / curDpr})`;
+      canvasEl.setAttribute("aria-hidden", "true");
+      hostEl.appendChild(canvasEl);
+      canvasElRef.current = canvasEl;
+      lastSentSizeRef.current = { widthPx, heightPx };
       if (typeof canvasEl.transferControlToOffscreen !== "function") return null;
       const offscreen = canvasEl.transferControlToOffscreen();
       return { canvas: offscreen, widthPx, heightPx };
@@ -331,10 +356,67 @@ export function GpuTerminal({ terminalId, cwd, panelApi }: GpuTerminalProps) {
 
     notifyPanelReady(panelApi.id);
 
+    const syncSize = (immediatePty: boolean) => {
+      if (!isOnScreen(panelApi)) return;
+      const rect = hostEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const curDpr = window.devicePixelRatio || 1;
+      if (canvasElRef.current) {
+        canvasElRef.current.style.transform = `scale(${1 / curDpr})`;
+      }
+      const widthPx = Math.round(rect.width * curDpr);
+      const heightPx = Math.round(rect.height * curDpr);
+      const sizeChanged =
+        widthPx !== lastSentSizeRef.current.widthPx ||
+        heightPx !== lastSentSizeRef.current.heightPx;
+      if (!sizeChanged && !immediatePty) return;
+
+      lastSentSizeRef.current = { widthPx, heightPx };
+      const now = performance.now();
+      const shouldClaimNow =
+        immediatePty || now - lastPtyResizeAtRef.current >= PTY_RESIZE_THROTTLE_MS;
+
+      if (shouldClaimNow) {
+        if (ptyResizeTimerRef.current) {
+          clearTimeout(ptyResizeTimerRef.current);
+          ptyResizeTimerRef.current = null;
+        }
+        lastPtyResizeAtRef.current = now;
+        terminalWorkerClient.resizeTerminal(terminalId, widthPx, heightPx, true);
+      } else {
+        // Update GPU surface immediately (1:1 text proportions + clean clip/filler) and schedule
+        // a trailing PTY resize so the final (cols, rows) always reaches the host after drag stops.
+        terminalWorkerClient.resizeTerminal(terminalId, widthPx, heightPx, false);
+        if (ptyResizeTimerRef.current) clearTimeout(ptyResizeTimerRef.current);
+        ptyResizeTimerRef.current = setTimeout(() => {
+          ptyResizeTimerRef.current = null;
+          if (!isOnScreen(panelApi)) return;
+          const finalRect = hostEl.getBoundingClientRect();
+          if (finalRect.width <= 0 || finalRect.height <= 0) return;
+          const finalDpr = window.devicePixelRatio || 1;
+          const finalW = Math.round(finalRect.width * finalDpr);
+          const finalH = Math.round(finalRect.height * finalDpr);
+          lastSentSizeRef.current = { widthPx: finalW, heightPx: finalH };
+          lastPtyResizeAtRef.current = performance.now();
+          terminalWorkerClient.resizeTerminal(terminalId, finalW, finalH, true);
+        }, PTY_RESIZE_THROTTLE_MS);
+      }
+    };
+
+    const scheduleResize = () => {
+      if (resizeRafRef.current !== null) return;
+      resizeRafRef.current = requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        syncSize(false);
+      });
+    };
+
     const updateTier = (forceVisible = false) => {
       const visible = forceVisible || isOnScreen(panelApi);
       const tier = !visible ? "long_hidden" : focusedRef.current ? "focused" : "visible";
       terminalWorkerClient.setTier(terminalId, tier, focusedRef.current);
+      // Panels moved between groups or resized while hidden need an immediate size sync on show.
+      if (visible) syncSize(true);
     };
 
     const visDisposable = panelApi.onDidVisibilityChange(() => {
@@ -343,31 +425,33 @@ export function GpuTerminal({ terminalId, cwd, panelApi }: GpuTerminalProps) {
     const activeDisposable = panelApi.onDidActiveChange((ev) => {
       if (ev.isActive && panelApi.group.api.isVisible) updateTier(true);
     });
-
-    const scheduleResize = () => {
-      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
-      resizeTimerRef.current = setTimeout(() => {
-        if (!isOnScreen(panelApi)) return;
-        const rect = hostEl.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        const curDpr = window.devicePixelRatio || 1;
-        terminalWorkerClient.resizeTerminal(
-          terminalId,
-          Math.round(rect.width * curDpr),
-          Math.round(rect.height * curDpr),
-          true,
-        );
-      }, RESIZE_DEBOUNCE_MS);
-    };
+    const dimDisposable = panelApi.onDidDimensionsChange?.(() => {
+      scheduleResize();
+    });
+    const groupDisposable = panelApi.onDidGroupChange?.(() => {
+      if (isOnScreen(panelApi)) syncSize(true);
+    });
 
     const ro = new ResizeObserver(scheduleResize);
     ro.observe(hostEl);
 
     return () => {
-      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+      if (ptyResizeTimerRef.current) {
+        clearTimeout(ptyResizeTimerRef.current);
+        ptyResizeTimerRef.current = null;
+      }
+      windowMouseUpCleanupRef.current?.();
+      windowMouseUpCleanupRef.current = null;
       ro.disconnect();
       visDisposable.dispose();
       activeDisposable.dispose();
+      dimDisposable?.dispose();
+      groupDisposable?.dispose();
+      canvasElRef.current = null;
       terminalWorkerClient.unregisterTerminal(terminalId, false);
     };
   }, [terminalId, panelApi]);
@@ -522,14 +606,44 @@ export function GpuTerminal({ terminalId, cwd, panelApi }: GpuTerminalProps) {
 
   const handleMouseDown = useCallback(
     (ev: React.MouseEvent) => {
+      // Prevent browser default mousedown focus shift from immediately blurring the hidden textarea
+      if (ev.button === 0) ev.preventDefault();
       textareaRef.current?.focus({ preventScroll: true });
       if (ev.detail === 3) {
         sendPointer("tripleclick", ev);
       } else {
         sendPointer("down", ev);
+        if (ev.button === 0) {
+          windowMouseUpCleanupRef.current?.();
+          const onWindowMouseUp = (upEv: MouseEvent) => {
+            windowMouseUpCleanupRef.current?.();
+            windowMouseUpCleanupRef.current = null;
+            const hostEl = canvasHostRef.current;
+            if (!hostEl) return;
+            const rect = hostEl.getBoundingClientRect();
+            terminalWorkerClient.sendPointer({
+              type: "pointer",
+              id: terminalId,
+              kind: "up",
+              xCss: upEv.clientX - rect.left,
+              yCss: upEv.clientY - rect.top,
+              button: upEv.button,
+              buttons: upEv.buttons,
+              shiftKey: upEv.shiftKey,
+              altKey: upEv.altKey,
+              ctrlKey: upEv.ctrlKey,
+              metaKey: upEv.metaKey,
+              deltaY: 0,
+            });
+          };
+          window.addEventListener("mouseup", onWindowMouseUp);
+          windowMouseUpCleanupRef.current = () => {
+            window.removeEventListener("mouseup", onWindowMouseUp);
+          };
+        }
       }
     },
-    [sendPointer],
+    [sendPointer, terminalId],
   );
 
   return (

@@ -85,6 +85,8 @@ export interface BuildInstancesOptions {
   searchHighlights: readonly SearchHighlight[];
   hoveredLink: HoveredLinkRange | null;
   imePreedit: string;
+  /** Optional predictive local echo overlay rendered in normal terminal cell colors (no IME chrome). */
+  predictiveEcho?: { x: number; y: number; chars: string } | null;
   /** Reusable output buffer (grown automatically if needed). */
   outBuffer: Uint32Array;
 }
@@ -132,7 +134,9 @@ function buildCellInstancesPass(opts: BuildInstancesOptions): {
 } {
   const { grid, palette, atlas } = opts;
   const { cols, rows } = grid;
-  const preeditLen = opts.imePreedit ? opts.imePreedit.length : 0;
+  const preeditLen =
+    (opts.imePreedit ? opts.imePreedit.length : 0) +
+    (opts.predictiveEcho ? opts.predictiveEcho.chars.length : 0);
   const maxCells = cols * rows + Math.max(64, preeditLen + 8);
   let out = opts.outBuffer;
   if (out.length < maxCells * INSTANCE_WORDS) {
@@ -300,6 +304,41 @@ function buildCellInstancesPass(opts: BuildInstancesOptions): {
       out[base + 6] = palette.cursorRgba;
       out[base + 7] = palette.cursorAccentRgba;
       count++;
+    }
+  }
+
+  // Predictive local echo overlay (rendered with normal terminal cell colors, never IME preedit chrome)
+  if (opts.predictiveEcho && !opts.imePreedit && opts.viewportOffsetLines === 0) {
+    let px = opts.predictiveEcho.x;
+    const py = opts.predictiveEcho.y;
+    if (py >= 0 && py < rows) {
+      const row = grid.lines[py]!;
+      for (const ch of opts.predictiveEcho.chars) {
+        if (px < 0 || px >= cols) break;
+        const st = grid.styles.get(row.styles[px] ?? 0);
+        const isBold = (st.flags & STYLE_BOLD) !== 0;
+        const isItalic = (st.flags & STYLE_ITALIC) !== 0;
+        const resolved = resolveCellColors(st.fg, st.bg, st.flags, palette);
+        const fgRgba = reverseScreen ? resolved.bg : resolved.fg;
+        const bgRgba = reverseScreen ? resolved.fg : resolved.bg;
+        const glyph = atlas.getOrRasterize(ch, 1, isBold, isItalic);
+        const base = count * INSTANCE_WORDS;
+        let instFlags = 0;
+        if (glyph) {
+          instFlags |= INST_FLAG_HAS_GLYPH;
+          if (glyph.isColor) instFlags |= INST_FLAG_COLOR_EMOJI;
+        }
+        out[base + 0] = (px & 0xffff) | ((py & 0xffff) << 16);
+        out[base + 1] = bgRgba;
+        out[base + 2] = fgRgba;
+        out[base + 3] = glyph ? (glyph.x & 0xffff) | ((glyph.y & 0xffff) << 16) : 0;
+        out[base + 4] = glyph ? (glyph.w & 0xffff) | ((glyph.h & 0xffff) << 16) : 0;
+        out[base + 5] = (1 & 0xffff) | ((instFlags & 0xffff) << 16);
+        out[base + 6] = palette.cursorRgba;
+        out[base + 7] = palette.cursorAccentRgba;
+        count++;
+        px += 1;
+      }
     }
   }
 

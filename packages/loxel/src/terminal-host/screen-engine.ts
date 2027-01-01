@@ -161,6 +161,10 @@ export class XtermScreenEngine implements ScreenEngine {
   private sgrMouse = false;
   private reverseVideo = false;
   private title = "";
+  private scrollbackVersion = 0;
+  private lastScrollbackBaseY = 0;
+  private lastScrollbackLine0: unknown = null;
+  private lastScrollbackLine0Text = "";
   private readonly disposables: { dispose(): void }[] = [];
   private readonly workCell: IBufferCell;
 
@@ -238,7 +242,7 @@ export class XtermScreenEngine implements ScreenEngine {
       }),
     );
 
-    // RIS (ESC c) full reset restores default cursor/modes
+    // RIS (ESC c) full reset restores default cursor/modes and invalidates cached scrollback
     this.disposables.push(
       emulator.parser.registerEscHandler({ final: "c" }, () => {
         this.cursorVisible = true;
@@ -247,6 +251,10 @@ export class XtermScreenEngine implements ScreenEngine {
         this.sgrMouse = false;
         this.reverseVideo = false;
         this.title = "";
+        this.scrollbackVersion = (this.scrollbackVersion + 1) >>> 0;
+        this.lastScrollbackBaseY = 0;
+        this.lastScrollbackLine0 = null;
+        this.lastScrollbackLine0Text = "";
         return false;
       }),
     );
@@ -271,7 +279,25 @@ export class XtermScreenEngine implements ScreenEngine {
       readBufferLine(buf.getLine(baseY + y), cols, target.lines[y]!, target.styles, this.workCell);
     }
 
-    target.scrollbackLength = buf.type === "alternate" ? 0 : baseY;
+    const sbLen = buf.type === "alternate" ? 0 : baseY;
+    if (buf.type !== "alternate") {
+      // Detect both `ESC[3J` clears and circular-buffer eviction at the scrollback cap:
+      // either shrinks `baseY` or replaces the line at absolute index 0.
+      const line0 = sbLen > 0 ? buf.getLine(0) : null;
+      const line0Text = line0 ? line0.translateToString(true) : "";
+      if (
+        sbLen < this.lastScrollbackBaseY ||
+        (sbLen > 0 &&
+          (line0 !== this.lastScrollbackLine0 || line0Text !== this.lastScrollbackLine0Text))
+      ) {
+        this.scrollbackVersion = (this.scrollbackVersion + 1) >>> 0;
+      }
+      this.lastScrollbackBaseY = sbLen;
+      this.lastScrollbackLine0 = line0;
+      this.lastScrollbackLine0Text = line0Text;
+    }
+    target.scrollbackLength = sbLen;
+    target.scrollbackVersion = this.scrollbackVersion;
     target.cursorX = buf.cursorX;
     target.cursorY = buf.cursorY;
     target.cursorVisible = this.cursorVisible;

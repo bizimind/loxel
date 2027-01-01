@@ -13,6 +13,7 @@
 import { Terminal as HeadlessTerminal } from "@xterm/headless";
 
 import {
+  CURSOR_STYLE_TO_BYTE,
   type ScreenGridState,
   type ScrollShiftHint,
   createScreenGrid,
@@ -55,11 +56,12 @@ function hashMeta(grid: ScreenGridState): number {
   h = Math.imul(h ^ grid.cols, 0x01000193);
   h = Math.imul(h ^ grid.rows, 0x01000193);
   h = Math.imul(h ^ grid.scrollbackLength, 0x01000193);
+  h = Math.imul(h ^ grid.scrollbackVersion, 0x01000193);
   h = Math.imul(h ^ grid.cursorX, 0x01000193);
   h = Math.imul(h ^ grid.cursorY, 0x01000193);
   h = Math.imul(h ^ (grid.cursorVisible ? 1 : 0), 0x01000193);
   h = Math.imul(h ^ (grid.cursorBlink ? 1 : 0), 0x01000193);
-  h = Math.imul(h ^ grid.cursorStyle.charCodeAt(0), 0x01000193);
+  h = Math.imul(h ^ CURSOR_STYLE_TO_BYTE[grid.cursorStyle], 0x01000193);
   h = Math.imul(h ^ grid.modes, 0x01000193);
   for (let i = 0; i < grid.title.length; i++) {
     h = Math.imul(h ^ grid.title.charCodeAt(i), 0x01000193);

@@ -259,7 +259,14 @@ export function createWebGl2Backend(onContextLost: () => void): GpuBackend | nul
   // Panel surfaces use lightweight ImageBitmapRenderingContext (0 WebGL contexts per panel!)
   const surfaces = new Map<
     string,
-    { canvas: OffscreenCanvas; ctx: ImageBitmapRenderingContext; width: number; height: number }
+    {
+      canvas: OffscreenCanvas;
+      ctx: ImageBitmapRenderingContext;
+      width: number;
+      height: number;
+      pendingWidth: number;
+      pendingHeight: number;
+    }
   >();
 
   return {
@@ -273,19 +280,21 @@ export function createWebGl2Backend(onContextLost: () => void): GpuBackend | nul
       canvas.height = h;
       const ctx = canvas.getContext("bitmaprenderer");
       if (!ctx) throw new Error(`Could not acquire bitmaprenderer context for ${terminalId}`);
-      surfaces.set(terminalId, { canvas, ctx, width: w, height: h });
+      surfaces.set(terminalId, {
+        canvas,
+        ctx,
+        width: w,
+        height: h,
+        pendingWidth: w,
+        pendingHeight: h,
+      });
     },
 
     resizeSurface(terminalId, width, height) {
       const s = surfaces.get(terminalId);
       if (!s) return;
-      const w = Math.max(1, Math.round(width));
-      const h = Math.max(1, Math.round(height));
-      if (s.width === w && s.height === h) return;
-      s.width = w;
-      s.height = h;
-      s.canvas.width = w;
-      s.canvas.height = h;
+      s.pendingWidth = Math.max(1, Math.round(width));
+      s.pendingHeight = Math.max(1, Math.round(height));
     },
 
     unregisterSurface(terminalId) {
@@ -305,7 +314,15 @@ export function createWebGl2Backend(onContextLost: () => void): GpuBackend | nul
     renderTerminal(terminalId, bgRgba, cellWidthPx, cellHeightPx, dpr, instances, instanceCount) {
       if (lost) return;
       const s = surfaces.get(terminalId);
-      if (!s || s.width === 0 || s.height === 0) return;
+      if (!s) return;
+      // Apply deferred resize right before transferring the new frame so the canvas never flashes blank
+      if (s.width !== s.pendingWidth || s.height !== s.pendingHeight) {
+        s.width = s.pendingWidth;
+        s.height = s.pendingHeight;
+        s.canvas.width = s.width;
+        s.canvas.height = s.height;
+      }
+      if (s.width === 0 || s.height === 0) return;
 
       if (sharedCanvas.width !== s.width || sharedCanvas.height !== s.height) {
         sharedCanvas.width = s.width;

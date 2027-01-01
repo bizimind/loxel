@@ -1367,6 +1367,15 @@ function handleScreenSocketMessage(ws: ServerWebSocket<WsData>, raw: string): vo
         if (msg.scrollbackLines !== undefined) {
           terminalManager.setScrollback(msg.id, msg.scrollbackLines);
         }
+        // When a visible panel subscribes to an already-running session (e.g. after moving to a
+        // different-sized Dockview group or remounting), align the PTY size unless another viewer
+        // is already actively viewing it.
+        if (
+          msg.tier !== "long_hidden" &&
+          (!terminalScreenFanout.hasViewers(msg.id) || msg.tier === "focused")
+        ) {
+          terminalManager.resizeScreen(msg.id, msg.cols, msg.rows);
+        }
         terminalScreenFanout.subscribe(msg.id, sink, msg.tier, msg.maxFps);
       };
 

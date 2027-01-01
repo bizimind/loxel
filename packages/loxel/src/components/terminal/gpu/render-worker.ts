@@ -90,6 +90,9 @@ interface TerminalEntry {
   heightPx: number;
   cols: number;
   rows: number;
+  /** Last (cols, rows) sent to the host via `screen_subscribe` or `screen_resize`. */
+  lastSentCols: number;
+  lastSentRows: number;
   /** Null while `long_hidden` so renderer memory per hidden session stays tiny (B3 <= 50 KB). */
   grid: ScreenGridState | null;
   dirty: boolean;
@@ -217,9 +220,10 @@ class TerminalRenderWorker {
             cellWidthCss: this.atlas.metrics.cellWidthCss,
             cellHeightCss: this.atlas.metrics.cellHeightCss,
           });
-          // Recompute cols/rows for every active terminal
+          // Recompute cols/rows for every active terminal (claim PTY size for any non-hidden terminal,
+          // since font changes usually happen from Settings while the terminal textarea is blurred)
           for (const t of this.terminals.values()) {
-            this.updateTerminalDimensions(t, t.widthPx, t.heightPx, t.focused);
+            this.updateTerminalDimensions(t, t.widthPx, t.heightPx, t.tier !== "long_hidden");
           }
           this.markAllVisibleDirty();
         }
@@ -248,6 +252,8 @@ class TerminalRenderWorker {
           heightPx: msg.heightPx,
           cols,
           rows,
+          lastSentCols: cols,
+          lastSentRows: rows,
           grid: msg.tier === "long_hidden" ? null : createScreenGrid(cols, rows),
           dirty: msg.tier !== "long_hidden",
           viewportOffsetLines: 0,
@@ -373,9 +379,9 @@ class TerminalRenderWorker {
           if (msg.sentAtMs !== undefined && msg.predictiveChar) {
             t.pendingKeyProbe = { sentAtMs: msg.sentAtMs, expectedChar: msg.predictiveChar };
           }
-          // E11: Predictive local echo when link latency > 15ms and not in alt screen
+          // E11: Predictive local echo when link latency > 30ms and not in alt screen
           if (
-            this.estimatedRttMs > 15 &&
+            this.estimatedRttMs > 30 &&
             msg.predictiveChar &&
             t.grid &&
             (t.grid.modes & MODE_ALT_SCREEN) === 0 &&
@@ -740,6 +746,8 @@ class TerminalRenderWorker {
 
   private sendSubscribe(t: TerminalEntry): void {
     if (!this.wsConnected) return;
+    t.lastSentCols = t.cols;
+    t.lastSentRows = t.rows;
     this.sendJson({
       type: "screen_subscribe",
       id: t.id,
@@ -775,10 +783,18 @@ class TerminalRenderWorker {
       t.grid = createScreenGrid(frame.cols, frame.rows);
     }
 
+    const prevScrollbackVersion = t.grid.scrollbackVersion;
     const applied = applyScreenFrame(t.grid, frame);
     if (!applied.applied || applied.checksumMismatch) {
       this.sendJson({ type: "screen_resync", id: t.id });
       return;
+    }
+    if (t.grid.scrollbackVersion !== prevScrollbackVersion) {
+      t.scrollbackPages.clear();
+      t.inFlightPages.clear();
+      if (t.viewportOffsetLines > 0) {
+        this.prefetchScrollbackAroundViewport(t);
+      }
     }
 
     // Reconcile any predictive local echo against authoritative host screen
@@ -861,6 +877,16 @@ class TerminalRenderWorker {
         try {
           const rawBytes = Uint8Array.from(atob(pageObj.rowsBase64), (c) => c.charCodeAt(0));
           const decoded = decodeScrollbackRows(rawBytes, pageObj.cols);
+          // Do not cache empty pages (race with scrollback trim) or stale-width pages
+          if (
+            decoded.rows.length === 0 ||
+            (t.grid && pageObj.cols !== t.grid.cols) ||
+            (t.grid &&
+              typeof pageObj.totalScrollbackLines === "number" &&
+              pageObj.startLine >= pageObj.totalScrollbackLines)
+          ) {
+            return;
+          }
           t.scrollbackPages.set(pending.pageIndex, {
             startLine: pageObj.startLine,
             styles: decoded.styles,
@@ -952,9 +978,14 @@ class TerminalRenderWorker {
     claim: boolean,
   ): void {
     if (widthPx <= 0 || heightPx <= 0) return;
-    t.widthPx = Math.max(1, Math.round(widthPx));
-    t.heightPx = Math.max(1, Math.round(heightPx));
-    this.backend?.resizeSurface(t.id, t.widthPx, t.heightPx);
+    const nextW = Math.max(1, Math.round(widthPx));
+    const nextH = Math.max(1, Math.round(heightPx));
+    const surfaceChanged = nextW !== t.widthPx || nextH !== t.heightPx;
+    if (surfaceChanged) {
+      t.widthPx = nextW;
+      t.heightPx = nextH;
+      this.backend?.resizeSurface(t.id, t.widthPx, t.heightPx);
+    }
     const { cols, rows } = this.computeColsRows(t.widthPx, t.heightPx);
     if (cols !== t.cols || rows !== t.rows) {
       if (cols !== t.cols) {
@@ -965,17 +996,18 @@ class TerminalRenderWorker {
       t.cols = cols;
       t.rows = rows;
       post({ type: "terminal_size", id: t.id, cols, rows });
-      if (claim) {
-        t.immediateRenderPending = true;
-        this.sendJson({ type: "screen_resize", id: t.id, cols, rows });
-      }
     }
+    if (claim && (cols !== t.lastSentCols || rows !== t.lastSentRows)) {
+      t.lastSentCols = cols;
+      t.lastSentRows = rows;
+      t.immediateRenderPending = true;
+      this.sendJson({ type: "screen_resize", id: t.id, cols, rows });
+    }
+    if (!surfaceChanged) return;
     t.dirty = true;
-    const renderFocusedNow =
-      t.immediateRenderPending ||
-      (t.focused && this.backend?.kind === "webgl2" && performance.now() - t.lastPresentedAt >= 12);
-    if (renderFocusedNow && t.canvas && this.backend && this.atlas && this.palette) {
-      t.immediateRenderPending = false;
+    // Redraw immediately at exact 1:1 cell proportions into the new surface size so dragging
+    // shows crisp text + background filler / clean clipping with zero stretching or flashing.
+    if (t.canvas && this.backend && this.atlas && this.palette && t.tier !== "long_hidden") {
       const start = performance.now();
       if (this.renderSingleTerminal(t)) {
         const frameMs = performance.now() - start;
@@ -983,10 +1015,10 @@ class TerminalRenderWorker {
         if (this.workerFrameSamplesMs.length > MAX_FRAME_SAMPLES) {
           this.workerFrameSamplesMs.shift();
         }
+        return;
       }
-    } else {
-      this.scheduleRender();
     }
+    this.scheduleRender();
   }
 
   private markAllVisibleDirty(): void {
@@ -1042,8 +1074,6 @@ class TerminalRenderWorker {
       }
     }
 
-    const preedit = t.imePreedit || t.predictiveEcho?.chars || "";
-
     const built = buildCellInstances({
       grid,
       palette: this.palette,
@@ -1056,7 +1086,8 @@ class TerminalRenderWorker {
       selection: t.selection,
       searchHighlights,
       hoveredLink: t.hoveredLink,
-      imePreedit: preedit,
+      imePreedit: t.imePreedit,
+      predictiveEcho: t.imePreedit ? null : t.predictiveEcho,
       outBuffer: this.instanceScratch,
     });
     this.instanceScratch = built.buffer;
@@ -1334,6 +1365,9 @@ class TerminalRenderWorker {
     }
 
     if (msg.kind === "move") {
+      if (t.selecting && (msg.buttons & 1) === 0) {
+        t.selecting = false;
+      }
       if (t.selecting && t.selectionAnchor) {
         t.selection = {
           startLine: t.selectionAnchor.line,

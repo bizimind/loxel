@@ -264,7 +264,14 @@ export async function createWebGpuBackend(onDeviceLost: () => void): Promise<Gpu
 
   const surfaces = new Map<
     string,
-    { canvas: OffscreenCanvas; context: GPUCanvasContext; width: number; height: number }
+    {
+      canvas: OffscreenCanvas;
+      context: GPUCanvasContext;
+      width: number;
+      height: number;
+      pendingWidth: number;
+      pendingHeight: number;
+    }
   >();
 
   return {
@@ -279,20 +286,21 @@ export async function createWebGpuBackend(onDeviceLost: () => void): Promise<Gpu
       const context = canvas.getContext("webgpu");
       if (!context) throw new Error(`Could not acquire WebGPU context for ${terminalId}`);
       context.configure({ device, format, alphaMode: "opaque" });
-      surfaces.set(terminalId, { canvas, context, width: w, height: h });
+      surfaces.set(terminalId, {
+        canvas,
+        context,
+        width: w,
+        height: h,
+        pendingWidth: w,
+        pendingHeight: h,
+      });
     },
 
     resizeSurface(terminalId, width, height) {
       const s = surfaces.get(terminalId);
       if (!s) return;
-      const w = Math.max(1, Math.round(width));
-      const h = Math.max(1, Math.round(height));
-      if (s.width === w && s.height === h) return;
-      s.width = w;
-      s.height = h;
-      s.canvas.width = w;
-      s.canvas.height = h;
-      s.context.configure({ device, format, alphaMode: "opaque" });
+      s.pendingWidth = Math.max(1, Math.round(width));
+      s.pendingHeight = Math.max(1, Math.round(height));
     },
 
     unregisterSurface(terminalId) {
@@ -331,7 +339,16 @@ export async function createWebGpuBackend(onDeviceLost: () => void): Promise<Gpu
     renderTerminal(terminalId, bgRgba, cellWidthPx, cellHeightPx, dpr, instances, instanceCount) {
       if (lost) return;
       const s = surfaces.get(terminalId);
-      if (!s || s.width === 0 || s.height === 0) return;
+      if (!s) return;
+      // Apply deferred resize right before drawing so the backing buffer never clears blank
+      if (s.width !== s.pendingWidth || s.height !== s.pendingHeight) {
+        s.width = s.pendingWidth;
+        s.height = s.pendingHeight;
+        s.canvas.width = s.width;
+        s.canvas.height = s.height;
+        s.context.configure({ device, format, alphaMode: "opaque" });
+      }
+      if (s.width === 0 || s.height === 0) return;
 
       const byteLen = instanceCount * INSTANCE_BYTES;
       if (byteLen > instanceBufferCapacity) {

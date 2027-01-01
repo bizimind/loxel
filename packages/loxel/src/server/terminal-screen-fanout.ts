@@ -20,8 +20,7 @@ import {
   decodeScreenFrame,
 } from "@/api/terminal-screen-protocol";
 import type { TerminalEnd, TerminalNotice } from "@/api/ws-protocol";
-import { SessionScreenDeltaEncoder } from "@/terminal-host/screen-delta-encoder";
-import type { ScreenEngine } from "@/terminal-host/screen-engine";
+import { type ScreenEngine, SessionScreenDeltaEncoder } from "@/terminal-host";
 
 import { logger } from "./logger";
 
@@ -102,6 +101,7 @@ class MirrorEngine implements ScreenEngine {
       }
     }
     target.scrollbackLength = this.source.scrollbackLength;
+    target.scrollbackVersion = this.source.scrollbackVersion;
     target.cursorX = this.source.cursorX;
     target.cursorY = this.source.cursorY;
     target.cursorVisible = this.source.cursorVisible;
@@ -281,6 +281,10 @@ export class TerminalScreenFanout {
     if (!viewer || viewer.maxFps === 0) return;
 
     if (state.mirrorEncoder) {
+      if (viewer.flushTimer !== null) {
+        clearTimeout(viewer.flushTimer);
+        viewer.flushTimer = null;
+      }
       state.mirrorEncoder.requestResync(viewerId);
       this.flushMirrorViewer(state, viewer);
       return;
@@ -394,8 +398,8 @@ export class TerminalScreenFanout {
   private flushMirrorViewer(state: SessionScreenState, viewer: ViewerEntry): void {
     if (!state.mirrorEncoder || viewer.maxFps <= 0) return;
     const frame = state.mirrorEncoder.encodeNextFrame(viewer.sink.id);
-    viewer.dirty = false;
     if (!frame) return;
+    viewer.dirty = false;
     viewer.lastSentAt = performance.now();
     viewer.sink.sendBinary(frame);
   }

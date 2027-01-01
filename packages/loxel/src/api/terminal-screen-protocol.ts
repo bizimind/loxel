@@ -160,12 +160,18 @@ export interface ScreenRow {
   styles: Uint16Array;
 }
 
+export const MAX_SCREEN_COLS = 1000;
+export const MAX_SCREEN_ROWS = 500;
+const MAX_STYLES_PER_FRAME = 16384;
+const MAX_SCROLLBACK_ROWS_PER_PAGE = 2000;
+
 export function createEmptyRow(cols: number): ScreenRow {
-  const chars = new Array<string>(cols);
+  const safeCols = Math.max(0, Math.min(MAX_SCREEN_COLS, Math.trunc(cols)));
+  const chars = new Array<string>(safeCols);
   chars.fill("");
-  const widths = new Uint8Array(cols);
+  const widths = new Uint8Array(safeCols);
   widths.fill(1);
-  const styles = new Uint16Array(cols);
+  const styles = new Uint16Array(safeCols);
   return { isWrapped: false, chars, widths, styles };
 }
 
@@ -195,6 +201,8 @@ export interface ScreenGridState {
   cols: number;
   rows: number;
   scrollbackLength: number;
+  /** Monotonic version incremented whenever scrollback line 0 changes (clear/reset/eviction). */
+  scrollbackVersion: number;
   cursorX: number;
   cursorY: number;
   cursorVisible: boolean;
@@ -208,10 +216,13 @@ export interface ScreenGridState {
 }
 
 export function createScreenGrid(cols: number, rows: number): ScreenGridState {
+  const safeCols = Math.max(0, Math.min(MAX_SCREEN_COLS, Math.trunc(cols)));
+  const safeRows = Math.max(0, Math.min(MAX_SCREEN_ROWS, Math.trunc(rows)));
   return {
-    cols,
-    rows,
+    cols: safeCols,
+    rows: safeRows,
     scrollbackLength: 0,
+    scrollbackVersion: 0,
     cursorX: 0,
     cursorY: 0,
     cursorVisible: true,
@@ -220,16 +231,18 @@ export function createScreenGrid(cols: number, rows: number): ScreenGridState {
     modes: MODE_AUTO_WRAP,
     title: "",
     styles: new StyleTable(),
-    lines: Array.from({ length: rows }, () => createEmptyRow(cols)),
+    lines: Array.from({ length: safeRows }, () => createEmptyRow(safeCols)),
     rev: 0,
   };
 }
 
 export function resizeScreenGrid(grid: ScreenGridState, cols: number, rows: number): void {
-  if (grid.cols === cols && grid.rows === rows) return;
-  grid.cols = cols;
-  grid.rows = rows;
-  grid.lines = Array.from({ length: rows }, () => createEmptyRow(cols));
+  const safeCols = Math.max(0, Math.min(MAX_SCREEN_COLS, Math.trunc(cols)));
+  const safeRows = Math.max(0, Math.min(MAX_SCREEN_ROWS, Math.trunc(rows)));
+  if (grid.cols === safeCols && grid.rows === safeRows) return;
+  grid.cols = safeCols;
+  grid.rows = safeRows;
+  grid.lines = Array.from({ length: safeRows }, () => createEmptyRow(safeCols));
 }
 
 /** FNV-1a 32-bit hash of a single row's visual state (text + widths + resolved fg/bg/flags). */
@@ -267,6 +280,7 @@ export function computeScreenChecksum(grid: ScreenGridState): number {
   let h = 0x811c9dc5;
   h = Math.imul(h ^ grid.cols, 0x01000193);
   h = Math.imul(h ^ grid.rows, 0x01000193);
+  h = Math.imul(h ^ grid.scrollbackVersion, 0x01000193);
   h = Math.imul(h ^ grid.cursorX, 0x01000193);
   h = Math.imul(h ^ grid.cursorY, 0x01000193);
   h = Math.imul(h ^ (grid.cursorVisible ? 1 : 0), 0x01000193);
@@ -318,6 +332,7 @@ export interface DecodedScreenFrame {
   cols: number;
   rows: number;
   scrollbackLength: number;
+  scrollbackVersion: number;
   cursorX: number;
   cursorY: number;
   cursorVisible: boolean;
@@ -614,6 +629,7 @@ export function encodeScreenFrame(input: ScreenFrameInput): Uint8Array {
   w.u16(grid.cols);
   w.u16(grid.rows);
   w.u32(grid.scrollbackLength);
+  w.u32(grid.scrollbackVersion);
   w.u16(grid.cursorX);
   w.u16(grid.cursorY);
   const cursorMeta =
@@ -662,7 +678,7 @@ export function encodeScreenFrame(input: ScreenFrameInput): Uint8Array {
 }
 
 export function decodeScreenFrame(bytes: Uint8Array): DecodedScreenFrame {
-  if (bytes.byteLength < SCREEN_FRAME_HEADER_SIZE + 31) {
+  if (bytes.byteLength < SCREEN_FRAME_HEADER_SIZE + 35) {
     throw new Error("Screen frame truncated");
   }
   if (bytes[0] !== BIN_MSG_SCREEN_FRAME) {
@@ -683,7 +699,12 @@ export function decodeScreenFrame(bytes: Uint8Array): DecodedScreenFrame {
   pos += 2;
   const rows = view.getUint16(pos);
   pos += 2;
+  if (cols > MAX_SCREEN_COLS || rows > MAX_SCREEN_ROWS) {
+    throw new Error(`Screen dimensions out of bounds: ${cols}x${rows}`);
+  }
   const scrollbackLength = view.getUint32(pos);
+  pos += 4;
+  const scrollbackVersion = view.getUint32(pos);
   pos += 4;
   const cursorX = view.getUint16(pos);
   pos += 2;
@@ -707,6 +728,9 @@ export function decodeScreenFrame(bytes: Uint8Array): DecodedScreenFrame {
   pos += 2;
   const newStyleCount = view.getUint16(pos);
   pos += 2;
+  if (newStyleCount > MAX_STYLES_PER_FRAME) {
+    throw new Error(`Too many style entries in screen frame: ${newStyleCount}`);
+  }
   const newStyles: StyleEntry[] = [];
   for (let i = 0; i < newStyleCount; i++) {
     const fg = view.getUint32(pos);
@@ -732,6 +756,9 @@ export function decodeScreenFrame(bytes: Uint8Array): DecodedScreenFrame {
 
   const dirtyCount = view.getUint16(pos);
   pos += 2;
+  if (dirtyCount > MAX_SCREEN_ROWS) {
+    throw new Error(`Too many dirty rows in screen frame: ${dirtyCount}`);
+  }
   const dirtyRows: { rowIndex: number; row: ScreenRow }[] = [];
   for (let i = 0; i < dirtyCount; i++) {
     const rowIndex = view.getUint16(pos);
@@ -751,6 +778,7 @@ export function decodeScreenFrame(bytes: Uint8Array): DecodedScreenFrame {
     cols,
     rows,
     scrollbackLength,
+    scrollbackVersion,
     cursorX,
     cursorY,
     cursorVisible,
@@ -828,6 +856,7 @@ export function applyScreenFrame(
   }
 
   grid.scrollbackLength = frame.scrollbackLength;
+  grid.scrollbackVersion = frame.scrollbackVersion;
   grid.cursorX = frame.cursorX;
   grid.cursorY = frame.cursorY;
   grid.cursorVisible = frame.cursorVisible;
@@ -879,11 +908,15 @@ export function decodeScrollbackRows(
   bytes: Uint8Array,
   cols: number,
 ): { styles: StyleTable; rows: ScreenRow[] } {
+  const safeCols = Math.max(0, Math.min(MAX_SCREEN_COLS, Math.trunc(cols)));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pos = 0;
   const styles = new StyleTable();
   const styleCount = view.getUint16(pos);
   pos += 2;
+  if (styleCount > MAX_STYLES_PER_FRAME) {
+    throw new Error(`Too many style entries in scrollback page: ${styleCount}`);
+  }
   for (let i = 0; i < styleCount; i++) {
     const fg = view.getUint32(pos);
     pos += 4;
@@ -895,9 +928,12 @@ export function decodeScrollbackRows(
   }
   const rowCount = view.getUint16(pos);
   pos += 2;
+  if (rowCount > MAX_SCROLLBACK_ROWS_PER_PAGE) {
+    throw new Error(`Too many rows in scrollback page: ${rowCount}`);
+  }
   const rows: ScreenRow[] = [];
   for (let i = 0; i < rowCount; i++) {
-    const row = createEmptyRow(cols);
+    const row = createEmptyRow(safeCols);
     pos = decodeRowRuns(bytes, view, pos, row);
     rows.push(row);
   }
