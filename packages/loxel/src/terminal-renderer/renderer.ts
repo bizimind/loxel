@@ -81,7 +81,8 @@ interface MountedView {
   dragTimer: ReturnType<typeof setInterval> | null;
   reported: string;
   reportedText: string[];
-  search: { text: string; direction: "next" | "previous" } | null;
+  /** What is searched for, and the request that began it. */
+  search: { text: string; direction: "next" | "previous"; since: number } | null;
   hover: number;
   hoverCells: { line: number; column: number }[];
 }
@@ -591,10 +592,12 @@ export class TerminalRenderer {
       this.post({ type: "selection", view: message.channel, text: message.text });
       return;
     }
+    // While the user types ahead of the answers each still shows its matches, in order.
+    if (!mounted.search || message.request < mounted.search.since) return;
     if (message.request === this.searchRequests.get(message.channel)) {
       this.searchRequests.delete(message.channel);
-      this.showMatches(mounted, message.result.matches);
     }
+    this.showMatches(mounted, message.result.matches);
   }
 
   // --- Drawing
@@ -927,16 +930,15 @@ export class TerminalRenderer {
       this.activateMatch(mounted, (view.activeMatch + step + count) % count);
       // The output may have moved on: the next step uses what is found meanwhile.
     }
-    mounted.search = { text, direction };
     const request = ++this.lastRequest;
+    mounted.search = { text, direction, since: mounted.search?.since ?? request };
     this.searchRequests.set(view.id, request);
     const query = { text, isCaseSensitive: false };
     connection.send({ type: "search", channel: view.id, request, query });
   }
 
   private showMatches(mounted: MountedView, matches: readonly SearchMatch[]): void {
-    const { view, search } = mounted;
-    if (!search) return;
+    const { view } = mounted;
     const active = view.matches[view.activeMatch];
     const known = active
       ? matches.findIndex(

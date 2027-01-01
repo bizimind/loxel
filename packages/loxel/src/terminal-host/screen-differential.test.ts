@@ -326,10 +326,11 @@ function randomStream(random: () => number, pieces: number): Uint8Array {
 const STEPS = 25;
 
 describe("random streams arrive as xterm.js shows them", () => {
-  // `SCREEN_FUZZ=5000` runs the long version.
+  // `SCREEN_FUZZ=5000` runs the long version, and `SCREEN_FUZZ_FROM` starts at another seed.
   const seeds = Number(process.env.SCREEN_FUZZ ?? 60);
+  const first = Number(process.env.SCREEN_FUZZ_FROM ?? 1);
   test(`${seeds} streams`, async () => {
-    for (let seed = 1; seed <= seeds; seed++) {
+    for (let seed = first; seed < first + seeds; seed++) {
       const random = seededRandom(seed);
       const size = () => [2 + Math.floor(random() * 60), 1 + Math.floor(random() * 20)] as const;
       const comparison = new Comparison(...size());

@@ -590,11 +590,16 @@ const scrollSteps: Step[] = [
 
 const search =
   (text: string, ...then: ("next" | "previous")[]) =>
+  (user: TerminalUser, rig: Rig) =>
+    searchAs(() => user.commit(text), then)(user, rig);
+/** Search for what `enter` puts in the find bar. */
+const searchAs =
+  (enter: (user: TerminalUser) => Promise<unknown>, then: ("next" | "previous")[] = []) =>
   async (user: TerminalUser, rig: Rig) => {
     const status = () => rig.page.evaluate(() => benchProbe.findStatus());
     await user.key("f", ["meta"]);
     await rig.page.waitFor(() => benchProbe.findStatus() !== null, [], { what: "the find bar" });
-    await user.commit(text);
+    await enter(user);
     await Bun.sleep(700);
     const seen = [await status(), await user.rows()];
     for (const direction of then) {
@@ -610,6 +615,8 @@ const searchSteps: Step[] = [
   { name: "a search over the history", print: LINES, act: search("line 12", "next", "next") },
   { name: "a search backwards", print: LINES, act: search("line 1", "previous", "previous") },
   { name: "a search for what is not there", print: LINES, act: search("nowhere") },
+  // Each letter moves the view to what it finds, also when the next comes first.
+  { name: "a search typed fast", print: LINES, act: searchAs((user) => user.type("nowhere")) },
   {
     name: "a search across a wrap",
     print: `${"x".repeat(115)} needle in the hay`,

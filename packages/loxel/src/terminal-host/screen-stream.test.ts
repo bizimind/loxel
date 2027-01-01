@@ -515,10 +515,11 @@ function randomOutput(random: () => number, cols: number, rows: number): string 
 }
 
 describe("the protocol in simulation", () => {
-  // `SCREEN_SEEDS=10000` runs the long version.
+  // `SCREEN_SEEDS=10000` runs the long version, and `SCREEN_SEEDS_FROM` starts at another seed.
   const seeds = Number(process.env.SCREEN_SEEDS ?? 300);
+  const first = Number(process.env.SCREEN_SEEDS_FROM ?? 1);
   test(`renderers end with the host's screen over ${seeds} random runs`, () => {
-    for (let seed = 1; seed <= seeds; seed++) simulate(seed, 200);
+    for (let seed = first; seed < first + seeds; seed++) simulate(seed, 200);
   }, 600_000);
 });
 
