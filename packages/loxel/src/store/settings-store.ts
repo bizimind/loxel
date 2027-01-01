@@ -80,6 +80,8 @@ export function withValidSettings<T extends object>(slice: T): T {
       whenQuitting: parseWhenQuitting(valid.terminal.whenQuitting),
       agentTerminals: parseAgentTerminalPolicy(valid.terminal.agentTerminals),
       bidiText: valid.terminal.bidiText === true,
+      gpuRenderer: valid.terminal.gpuRenderer === true,
+      gpuForceWebGL2: valid.terminal.gpuForceWebGL2 === true,
     };
   }
   if ("browser" in valid) valid.browser = parseBrowserSettings(valid.browser);
@@ -100,6 +102,10 @@ export interface TerminalSettings {
   bidiText: boolean;
   /** What a coding agent's `loxel terminal` does ("When an Agent Starts a Terminal"). */
   agentTerminals: AgentTerminalPolicy;
+  /** Use the worker-based GPU terminal renderer (off by default). */
+  gpuRenderer: boolean;
+  /** Force the WebGL2 shared-context fallback inside the GPU terminal renderer. */
+  gpuForceWebGL2: boolean;
 }
 
 export const DEFAULT_TERMINAL_SCROLLBACK = DEFAULT_SCROLLBACK_LINES;
@@ -830,6 +836,8 @@ export const useSettingsStore = create<SettingsState>()(
         whenQuitting: DEFAULT_WHEN_QUITTING,
         bidiText: false,
         agentTerminals: DEFAULT_AGENT_TERMINAL_POLICY,
+        gpuRenderer: false,
+        gpuForceWebGL2: false,
       },
       themes: structuredClone(DEFAULT_THEME_SETTINGS),
       editor: structuredClone(DEFAULT_EDITOR_SETTINGS),

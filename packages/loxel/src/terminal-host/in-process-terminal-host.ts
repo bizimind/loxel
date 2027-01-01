@@ -2,6 +2,11 @@
  * A {@link TerminalHost} that runs its sessions in the calling process. Events are delivered
  * synchronously, from the PTY's callbacks or the call that caused them. See docs/TERMINAL_HOST.md.
  */
+import type {
+  SerializedScrollbackPage,
+  SubscriptionTier,
+  TerminalSearchResult,
+} from "@/api/terminal-screen-protocol";
 import { listProcesses, resumeTrees } from "@/lib/process-tree";
 
 import { foregroundPrograms } from "./foreground-process";
@@ -201,6 +206,53 @@ export class InProcessTerminalHost implements TerminalHost {
     return result;
   }
 
+  subscribeScreen(id: string, tier: SubscriptionTier, maxFps?: number): void {
+    const running = this.sessions.get(id)?.session;
+    if (running) {
+      running.subscribeScreen(tier, maxFps);
+      return;
+    }
+    const ended = this.ended.get(id);
+    if (!ended) return;
+    if (tier === "long_hidden" || maxFps === 0) {
+      ended.session?.subscribeScreen(tier, maxFps);
+      return;
+    }
+    // Drain an adopted ended session for GPU viewers: send final screen if kept, then report exit.
+    ended.session?.subscribeScreen(tier, maxFps);
+    this.reportEnded(ended);
+  }
+
+  supportsScreenStream(): boolean {
+    return true;
+  }
+
+  ackScreen(id: string, rev: number): void {
+    (this.sessions.get(id)?.session ?? this.ended.get(id)?.session)?.ackScreen(rev);
+  }
+
+  resyncScreen(id: string): void {
+    (this.sessions.get(id)?.session ?? this.ended.get(id)?.session)?.resyncScreen();
+  }
+
+  getScrollbackPage(
+    id: string,
+    startLine: number,
+    count: number,
+  ): Promise<SerializedScrollbackPage | null> {
+    const session = this.sessions.get(id)?.session ?? this.ended.get(id)?.session;
+    return session ? session.getScrollbackPage(startLine, count) : Promise.resolve(null);
+  }
+
+  searchHistory(
+    id: string,
+    query: string,
+    options?: { caseSensitive?: boolean; regex?: boolean; wholeWord?: boolean },
+  ): Promise<TerminalSearchResult | null> {
+    const session = this.sessions.get(id)?.session ?? this.ended.get(id)?.session;
+    return session ? session.searchHistory(query, options) : Promise.resolve(null);
+  }
+
   /** The IDs of the running sessions, for the host process's own bookkeeping. */
   sessionIds(): string[] {
     return [...this.sessions.keys()];
@@ -231,7 +283,10 @@ export class InProcessTerminalHost implements TerminalHost {
 
   /** Detach every session's client, ended sessions' included. */
   detachAll(): void {
-    for (const id of [...this.sessions.keys(), ...this.ended.keys()]) this.detach(id);
+    for (const id of [...this.sessions.keys(), ...this.ended.keys()]) {
+      this.detach(id);
+      this.subscribeScreen(id, "long_hidden");
+    }
   }
 
   /** End every session and forget every ended one. */

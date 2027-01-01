@@ -27,6 +27,7 @@ import type {
   InitializeMessage,
   InitializeResult,
   ServerMessage,
+  TerminalHostCapability,
 } from "./protocol";
 import {
   InitializeSchema,
@@ -93,6 +94,7 @@ class Connection {
   initialized = false;
   /** Closed by the host, or replaced by a newer server: its close is not the server leaving. */
   retired = false;
+  capabilities: ReadonlySet<TerminalHostCapability> = new Set();
 
   constructor(readonly socket: Socket) {}
 
@@ -277,6 +279,33 @@ export class TerminalHostService {
       case "foreground_processes":
         this.answer(connection, message.requestId, this.host.foregroundProcesses());
         return;
+      case "screen_subscribe":
+        this.host.subscribeScreen(message.id, message.tier, message.maxFps);
+        return;
+      case "screen_ack":
+        this.host.ackScreen(message.id, message.rev);
+        return;
+      case "screen_resync":
+        this.host.resyncScreen(message.id);
+        return;
+      case "screen_scrollback":
+        this.answer(
+          connection,
+          message.requestId,
+          this.host.getScrollbackPage(message.id, message.startLine, message.count),
+        );
+        return;
+      case "screen_search":
+        this.answer(
+          connection,
+          message.requestId,
+          this.host.searchHistory(message.id, message.query, {
+            caseSensitive: message.caseSensitive,
+            regex: message.regex,
+            wholeWord: message.wholeWord,
+          }),
+        );
+        return;
       default: {
         const unknown: never = message;
         throw new Error(`Unhandled server message ${JSON.stringify(unknown)}`);
@@ -302,9 +331,11 @@ export class TerminalHostService {
     this.clearGrace();
     this.host.stopKeepingEndedSessions();
     const own = { protocol: TERMINAL_HOST_PROTOCOL, capabilities: TERMINAL_HOST_CAPABILITIES };
+    const shared = sharedCapabilities(initialize, own);
+    connection.capabilities = shared;
     // A server that would take an ended session for a running one, as before the capability. The
     // queued notifications are `osc` events, which every server reads, so it still gets them.
-    if (!sharedCapabilities(initialize, own).has("endedSessions")) this.host.forgetEndedSessions();
+    if (!shared.has("endedSessions")) this.host.forgetEndedSessions();
     const previous = this.current;
     this.current = connection;
     if (previous) {
@@ -395,7 +426,9 @@ export class TerminalHostService {
     const connection = this.current;
     if (connection) {
       if (event.type === "output") connection.send(encodeFrame(event.frame));
-      else connection.sendJson(event);
+      else if (event.type === "screen_frame") {
+        if (connection.capabilities.has("screenStream")) connection.send(encodeFrame(event.frame));
+      } else connection.sendJson(event);
       return;
     }
     // Exits wait in the ended sessions, and states and output only follow an attach.

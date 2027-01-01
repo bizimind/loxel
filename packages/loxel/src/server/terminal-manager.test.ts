@@ -607,6 +607,15 @@ class FakeTerminalHost implements TerminalHost {
   foregroundProcesses(): Promise<ForegroundProcesses> {
     return Promise.resolve({});
   }
+  subscribeScreen(): void {}
+  ackScreen(): void {}
+  resyncScreen(): void {}
+  getScrollbackPage() {
+    return Promise.resolve(null);
+  }
+  searchHistory() {
+    return Promise.resolve(null);
+  }
   setMeta(): void {}
   onEvent(listener: (event: TerminalHostEvent) => void): () => void {
     this.listener = listener;

@@ -19,9 +19,12 @@ import { protocolMajor } from "@/api/terminal-host-protocol-version";
 
 import {
   ForegroundProcessesSchema,
+  ScreenSubscriptionTierSchema,
   TerminalAttachRequestSchema,
   TerminalExitEventSchema,
   TerminalOscEventSchema,
+  TerminalScrollbackPageSchema,
+  TerminalSearchResultSchema,
   TerminalSessionInfoSchema,
   TerminalSessionMetaSchema,
   TerminalSpawnSpecSchema,
@@ -37,8 +40,15 @@ import {
  *   ends, which `list` reports `ended` and an attach drains before their `exit`. Without it in a
  *   server's `initialize`, the host forgets them when that server connects. (The `osc` events
  *   queued meanwhile, sent after `initialize_result`, go to every server.)
+ * - `screenStream` (1.4.0): coalesced screen-delta streaming (`screen_subscribe`, `screen_ack`,
+ *   `screen_resync`, binary `0x03` frames), on-demand scrollback paging (`screen_scrollback`), and
+ *   host-side full-history search (`screen_search`).
  */
-export const TERMINAL_HOST_CAPABILITIES = ["foregroundProcess", "endedSessions"] as const;
+export const TERMINAL_HOST_CAPABILITIES = [
+  "foregroundProcess",
+  "endedSessions",
+  "screenStream",
+] as const;
 export type TerminalHostCapability = (typeof TERMINAL_HOST_CAPABILITIES)[number];
 
 function isTerminalHostCapability(name: string): name is TerminalHostCapability {
@@ -149,6 +159,36 @@ const ForegroundProcessesRequestSchema = z.object({
   requestId: RequestIdSchema,
 });
 
+/** Capability `screenStream` (1.4.0): subscribe/change tier, ack revision, force resync. */
+const ScreenSubscribeSchema = z.object({
+  type: z.literal("screen_subscribe"),
+  id: IdSchema,
+  tier: ScreenSubscriptionTierSchema,
+  maxFps: z.number().int().nonnegative().optional(),
+});
+const ScreenAckSchema = z.object({
+  type: z.literal("screen_ack"),
+  id: IdSchema,
+  rev: z.number().int().nonnegative(),
+});
+const ScreenResyncSchema = z.object({ type: z.literal("screen_resync"), id: IdSchema });
+const ScreenScrollbackRequestSchema = z.object({
+  type: z.literal("screen_scrollback"),
+  requestId: RequestIdSchema,
+  id: IdSchema,
+  startLine: z.number().int().nonnegative(),
+  count: z.number().int().nonnegative(),
+});
+const ScreenSearchRequestSchema = z.object({
+  type: z.literal("screen_search"),
+  requestId: RequestIdSchema,
+  id: IdSchema,
+  query: z.string(),
+  caseSensitive: z.boolean().optional(),
+  regex: z.boolean().optional(),
+  wholeWord: z.boolean().optional(),
+});
+
 /** Every JSON message a server sends. */
 export const ServerMessageSchema = z.discriminatedUnion("type", [
   InitializeSchema,
@@ -164,6 +204,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   DestroySchema,
   SetMetaSchema,
   ForegroundProcessesRequestSchema,
+  ScreenSubscribeSchema,
+  ScreenAckSchema,
+  ScreenResyncSchema,
+  ScreenScrollbackRequestSchema,
+  ScreenSearchRequestSchema,
 ]);
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 
@@ -176,6 +221,8 @@ export const RESULT_SCHEMAS = {
   list: TerminalSessionInfoSchema.array(),
   attach: z.null(),
   foreground_processes: ForegroundProcessesSchema,
+  screen_scrollback: TerminalScrollbackPageSchema.nullable(),
+  screen_search: TerminalSearchResultSchema.nullable(),
 } as const satisfies Record<Extract<ServerMessage, { requestId: number }>["type"], z.ZodType>;
 
 /** A request's answer; the requester parses `value` with the schema of what it asked for. */

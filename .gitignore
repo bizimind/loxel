@@ -48,3 +48,6 @@ packages/site/.astro/
 # Whisper model files (large, download separately)
 *.bin
 *.mlmodelc
+
+# Local terminal benchmark outputs & visual golden PNG captures
+packages/loxel/scripts/bench/terminal/results/

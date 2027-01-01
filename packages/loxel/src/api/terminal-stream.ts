@@ -52,7 +52,7 @@ function writeHeader(buf: Uint8Array, type: number, terminalId: string): void {
   buf.set(textEncoder.encode(terminalId), 1);
 }
 
-export function encodeInputFrame(terminalId: string, payload: Uint8Array): Uint8Array {
+export function encodeInputFrame(terminalId: string, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const buf = new Uint8Array(BIN_HEADER_SIZE + payload.byteLength);
   writeHeader(buf, BIN_MSG_INPUT, terminalId);
   buf.set(payload, BIN_HEADER_SIZE);

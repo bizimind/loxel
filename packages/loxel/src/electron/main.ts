@@ -1094,6 +1094,9 @@ if (app.isPackaged && DEBUGGING_SWITCHES.some((name) => app.commandLine.hasSwitc
 if (process.platform === "darwin") {
   systemPreferences.registerDefaults({ NSAllowsBaseWritingDirectionKeyBindings: true });
 }
+// Raise Chromium's per-window WebGL context cap from its default 16 so the xterm path holds more
+// hidden terminals without falling back to the DOM renderer (webgl-renderer.ts).
+app.commandLine.appendSwitch("max-active-webgl-contexts", "32");
 // A hidden demo is a background app: no Dock icon, no menu bar, never activated.
 if (IS_DEMO_HIDDEN) app.setActivationPolicy("accessory");
 const isPrimaryInstance = !app.isPackaged || app.requestSingleInstanceLock();

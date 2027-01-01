@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { openDatabase } from "@bizimind/localdb-sdk";
 import { listManagedWorktrees, resolveWorktreesDir } from "@bizimind/wt/lib";
 import type { ServerWebSocket } from "bun";
+import { z } from "zod";
 
 import type { StatusInfo, WorktreeEntry } from "@/api/git-models";
 import { HOME_KEY } from "@/api/home-model";
@@ -15,6 +16,7 @@ import {
   TabsCommandResultSchema,
 } from "@/api/tabs-command-model";
 import { type WindowTabs, WindowTabsSchema } from "@/api/tabs-model";
+import { TERMINAL_HOST_PROTOCOL } from "@/api/terminal-host-protocol-version";
 import { BIN_HEADER_SIZE, BIN_MSG_INPUT, parseBinaryHeader } from "@/api/terminal-stream";
 import { type ListedTab, ListedTabsSchema } from "@/api/window-tabs-model";
 import {
@@ -102,6 +104,7 @@ import { stress } from "./stress-detector";
 import type { TerminalSink } from "./terminal-fanout";
 import type { TerminalSpawnOptions } from "./terminal-manager";
 import { TerminalManager } from "./terminal-manager";
+import { type ScreenViewerSink, TerminalScreenFanout } from "./terminal-screen-fanout";
 import {
   agentTerminalPolicy,
   isNotificationSequenceEnabled,
@@ -1258,12 +1261,216 @@ const terminalManager = new TerminalManager(terminalHosts, {
     broadcastAll({ type: "terminals_changed" });
     browserControl.sessionsChanged();
   },
-  onExit: (id) => {
+  onExit: (id, end) => {
     // The manager already sent terminal_exit to the attached clients.
+    terminalScreenFanout.onSessionExit(id, end);
     forgetTerminal(id);
     dropQueuedTerminal(id);
   },
+  onScreenFrame: (id, frame) => {
+    terminalScreenFanout.onHostScreenFrame(id, frame);
+  },
+  onNotice: (id, notice) => {
+    terminalScreenFanout.onSessionNotice(id, notice);
+  },
 });
+
+const terminalScreenFanout = new TerminalScreenFanout({
+  subscribeScreen: (id, tier, maxFps) => terminalManager.subscribeScreen(id, tier, maxFps),
+  ackScreen: (id, rev) => terminalManager.ackScreen(id, rev),
+  resyncScreen: (id) => terminalManager.resyncScreen(id),
+});
+
+const screenViewerSinks = new Map<ServerWebSocket<WsData>, ScreenViewerSink>();
+
+const ScreenTierSchema = z.enum(["focused", "visible", "recently_hidden", "long_hidden"]);
+const ScreenTerminalIdSchema = z.string().min(1).max(64);
+const ScreenClientMessageSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("screen_subscribe"),
+    id: ScreenTerminalIdSchema,
+    tier: ScreenTierSchema.default("visible"),
+    maxFps: z.number().int().min(0).max(240).optional(),
+    cols: z.number().int().min(2).max(1000).default(80),
+    rows: z.number().int().min(1).max(500).default(24),
+    cwd: z.string().optional(),
+    worktreePath: z.string().optional(),
+    scrollbackLines: z.number().int().min(0).max(200_000).optional(),
+    activatePythonEnv: z.boolean().optional(),
+    windowId: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("screen_tier"),
+    id: ScreenTerminalIdSchema,
+    tier: ScreenTierSchema,
+    maxFps: z.number().int().min(0).max(240).optional(),
+  }),
+  z.object({ type: z.literal("screen_detach"), id: ScreenTerminalIdSchema }),
+  z.object({
+    type: z.literal("screen_ack"),
+    id: ScreenTerminalIdSchema,
+    rev: z.number().int().min(0),
+  }),
+  z.object({ type: z.literal("screen_resync"), id: ScreenTerminalIdSchema }),
+  z.object({
+    type: z.literal("screen_resize"),
+    id: ScreenTerminalIdSchema,
+    cols: z.number().int().min(2).max(1000),
+    rows: z.number().int().min(1).max(500),
+  }),
+  z.object({
+    type: z.literal("screen_scrollback"),
+    requestId: z.number().int().min(0),
+    id: ScreenTerminalIdSchema,
+    startLine: z.number().int().min(0),
+    count: z.number().int().min(1).max(500),
+  }),
+  z.object({
+    type: z.literal("screen_search"),
+    requestId: z.number().int().min(0),
+    id: ScreenTerminalIdSchema,
+    query: z.string().max(1024),
+    caseSensitive: z.boolean().optional(),
+    regex: z.boolean().optional(),
+    wholeWord: z.boolean().optional(),
+  }),
+  z.object({ type: z.literal("screen_destroy"), id: ScreenTerminalIdSchema }),
+]);
+
+function handleScreenSocketMessage(ws: ServerWebSocket<WsData>, raw: string): void {
+  const sink = screenViewerSinks.get(ws);
+  if (!sink) return;
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  const parsed = ScreenClientMessageSchema.safeParse(json);
+  if (!parsed.success) return;
+  const msg = parsed.data;
+
+  switch (msg.type) {
+    case "screen_subscribe": {
+      const subscribeNow = () => {
+        if (!screenViewerSinks.has(ws)) return;
+        if (!terminalManager.supportsScreenStream(msg.id)) {
+          sink.sendJson({
+            type: "terminal_notice",
+            id: msg.id,
+            notice: "attach_failed",
+            message:
+              "This terminal runs on an older terminal host without screenStream support; restart the terminal or disable the GPU renderer setting.",
+          });
+          return;
+        }
+        if (msg.scrollbackLines !== undefined) {
+          terminalManager.setScrollback(msg.id, msg.scrollbackLines);
+        }
+        terminalScreenFanout.subscribe(msg.id, sink, msg.tier, msg.maxFps);
+      };
+
+      if (msg.cwd && !terminalManager.get(msg.id)) {
+        const spawnTarget = terminalSpawnTarget({
+          id: msg.id,
+          cwd: msg.cwd,
+          worktreePath: msg.worktreePath,
+          scrollbackLines: msg.scrollbackLines,
+          activatePythonEnv: msg.activatePythonEnv,
+          windowId: msg.windowId,
+        });
+        terminalManager
+          .ensureSpawned(msg.id, {
+            ...spawnTarget,
+            cols: msg.cols,
+            rows: msg.rows,
+            scrollbackLines: msg.scrollbackLines,
+          })
+          .then(subscribeNow)
+          .catch((err: unknown) => {
+            log.error("Failed to spawn screen-stream terminal", { terminalId: msg.id, error: err });
+            sink.sendJson({
+              type: "terminal_notice",
+              id: msg.id,
+              notice: "attach_failed",
+              message: err instanceof Error ? err.message : String(err),
+            });
+          });
+      } else {
+        subscribeNow();
+      }
+      return;
+    }
+    case "screen_tier": {
+      terminalScreenFanout.subscribe(msg.id, sink, msg.tier, msg.maxFps);
+      return;
+    }
+    case "screen_detach": {
+      terminalScreenFanout.unsubscribe(msg.id, sink.id);
+      return;
+    }
+    case "screen_ack": {
+      terminalScreenFanout.ack(msg.id, sink.id, msg.rev);
+      return;
+    }
+    case "screen_resync": {
+      terminalScreenFanout.resync(msg.id, sink.id);
+      return;
+    }
+    case "screen_resize": {
+      terminalManager.resizeScreen(msg.id, msg.cols, msg.rows);
+      return;
+    }
+    case "screen_scrollback": {
+      void terminalManager
+        .getScrollbackPage(msg.id, msg.startLine, msg.count)
+        .then((page) => {
+          sink.sendJson({ type: "screen_scrollback_result", requestId: msg.requestId, page });
+        })
+        .catch((err: unknown) => {
+          log.warn("Scrollback page request failed", { terminalId: msg.id, error: err });
+          sink.sendJson({ type: "screen_scrollback_result", requestId: msg.requestId, page: null });
+        });
+      return;
+    }
+    case "screen_search": {
+      void terminalManager
+        .searchHistory(msg.id, msg.query, {
+          caseSensitive: msg.caseSensitive === true,
+          regex: msg.regex === true,
+          wholeWord: msg.wholeWord === true,
+        })
+        .then((result) => {
+          sink.sendJson({ type: "screen_search_result", requestId: msg.requestId, result });
+        })
+        .catch((err: unknown) => {
+          log.warn("Terminal history search failed", { terminalId: msg.id, error: err });
+          sink.sendJson({ type: "screen_search_result", requestId: msg.requestId, result: null });
+        });
+      return;
+    }
+    case "screen_destroy": {
+      terminalScreenFanout.unsubscribe(msg.id, sink.id);
+      if (!terminalManager.hasClients(msg.id) && !terminalScreenFanout.hasViewers(msg.id)) {
+        terminalManager.destroy(msg.id);
+      }
+      break;
+    }
+    default: {
+      const _exhaustive: never = msg;
+      void _exhaustive;
+    }
+  }
+}
+
+function handleScreenSocketBinary(data: Buffer): void {
+  if (data.byteLength < BIN_HEADER_SIZE) return;
+  const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  const { type, terminalId } = parseBinaryHeader(bytes);
+  if (type === BIN_MSG_INPUT) {
+    terminalManager.writeScreenInput(terminalId, bytes.subarray(BIN_HEADER_SIZE));
+  }
+}
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
@@ -1349,7 +1556,7 @@ const resourceMonitor = new ResourceMonitor(
         pid,
         worktreePath: meta.worktreePath,
         windowId: meta.windowId ?? null,
-        isShown: terminalManager.hasClients(id),
+        isShown: terminalManager.hasClients(id) || terminalScreenFanout.hasViewers(id),
       })),
     languageServers: lspManagers.flatMap(
       (manager) =>
@@ -1517,7 +1724,9 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
       // The panel has usually detached already (unmount runs before the panel-removed handler).
       // A terminal another window still shows keeps running there; the last one to close ends it.
       detachTerminal(ws, msg.id);
-      if (!terminalManager.hasClients(msg.id)) terminalManager.destroy(msg.id);
+      if (!terminalManager.hasClients(msg.id) && !terminalScreenFanout.hasViewers(msg.id)) {
+        terminalManager.destroy(msg.id);
+      }
       break;
 
     // --- Notifications ---
@@ -1894,6 +2103,15 @@ async function serveRequest(
     return error(rejection.reason, rejection.status);
   }
 
+  if (url.pathname === "/ws/terminal-screen") {
+    const upgraded = upgrade(req, {
+      type: "terminal-screen" as const,
+      viewerId: crypto.randomUUID(),
+    });
+    if (!upgraded) return new Response("WebSocket upgrade failed", { status: 400 });
+    return undefined;
+  }
+
   if (url.pathname === "/ws/yaml-lsp") {
     const upgraded = upgrade(req, { type: "yaml-lsp" as const });
     if (!upgraded) return new Response("WebSocket upgrade failed", { status: 400 });
@@ -1963,6 +2181,33 @@ const server = Bun.serve<WsData>({
 
   websocket: {
     open(ws) {
+      if (shuttingDown) {
+        ws.close(1001, "Server shutting down");
+        return;
+      }
+      if (ws.data?.type === "terminal-screen") {
+        const viewerId = ws.data.viewerId;
+        const sink: ScreenViewerSink = {
+          id: viewerId,
+          sendBinary: (frame) => {
+            try {
+              ws.send(frame);
+            } catch {
+              // Socket closed
+            }
+          },
+          sendJson: (message) => {
+            try {
+              ws.send(JSON.stringify(message));
+            } catch {
+              // Socket closed
+            }
+          },
+        };
+        screenViewerSinks.set(ws, sink);
+        sink.sendJson({ type: "screen_hello", viewerId, protocol: TERMINAL_HOST_PROTOCOL });
+        return;
+      }
       if (ws.data?.type === "yaml-lsp") {
         yamlLspManager.attach(ws);
         return;
@@ -1970,10 +2215,6 @@ const server = Bun.serve<WsData>({
       const worktreeLsp = worktreeLspData(ws);
       if (worktreeLsp) {
         worktreeLsp.manager.createSession(ws, worktreeLsp.wtPath, worktreeLsp.freshServer);
-        return;
-      }
-      if (shuttingDown) {
-        ws.close(1001, "Server shutting down");
         return;
       }
       if (idleTimer) {
@@ -1995,6 +2236,14 @@ const server = Bun.serve<WsData>({
     },
 
     close(ws) {
+      if (ws.data?.type === "terminal-screen") {
+        const sink = screenViewerSinks.get(ws);
+        if (sink) {
+          terminalScreenFanout.unsubscribeAll(sink.id);
+          screenViewerSinks.delete(ws);
+        }
+        return;
+      }
       if (ws.data?.type === "yaml-lsp") {
         yamlLspManager.detach(ws);
         return;
@@ -2024,6 +2273,11 @@ const server = Bun.serve<WsData>({
     message(ws, message) {
       // Shutdown waits for language servers to exit: nothing may start again behind its teardown.
       if (shuttingDown) return;
+      if (ws.data?.type === "terminal-screen") {
+        if (typeof message === "string") handleScreenSocketMessage(ws, message);
+        else handleScreenSocketBinary(message);
+        return;
+      }
       if (ws.data?.type === "yaml-lsp") {
         if (typeof message === "string") yamlLspManager.handleMessage(ws, message);
         return;
@@ -2069,7 +2323,9 @@ logger.setErrorCountBroadcast((delta) => broadcastAll({ type: "log_error_count",
 recoverOrphanLayoutSessions(appWindowIds);
 
 // Terminals from before a restart have no client yet. If none connects, shut down as usual.
-if (terminalManager.hasOrphanSessions()) startIdleTimer();
+if (terminalManager.hasOrphanSessions((id) => terminalScreenFanout.hasViewers(id))) {
+  startIdleTimer();
+}
 
 log.info(`Server listening on http://${server.hostname}:${server.port}`);
 if (cliSocket) log.info(`Listening for the loxel CLI on ${config.cliSocketPath}`);
@@ -2092,7 +2348,9 @@ const SHUTDOWN_LSP_WAIT_MS = SERVER_STOP_GRACE_MS + 1000;
  */
 function startIdleTimer(): void {
   if (config.parentPid !== null) return;
-  const waitMs = terminalManager.hasOrphanSessions() ? IDLE_WITH_TERMINALS_MS : IDLE_SHUTDOWN_MS;
+  const waitMs = terminalManager.hasOrphanSessions((id) => terminalScreenFanout.hasViewers(id))
+    ? IDLE_WITH_TERMINALS_MS
+    : IDLE_SHUTDOWN_MS;
   log.info(`No clients remaining, shutting down in ${waitMs / 1000}s`);
   idleTimer = setTimeout(() => {
     log.info("Idle timeout reached, shutting down");

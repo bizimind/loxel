@@ -11,9 +11,17 @@ import type { Subprocess } from "bun";
 
 import type { ChildLogger } from "@/api/log-entry-model";
 import { clampScrollbackLines, clampTerminalSize } from "@/api/terminal-limits";
+import {
+  type SerializedScrollbackPage,
+  type SubscriptionTier,
+  type TerminalSearchResult,
+  encodeScrollbackRows,
+} from "@/api/terminal-screen-protocol";
 import type { TerminalState } from "@/api/terminal-stream";
 import { BIN_OUTPUT_HEADER_SIZE, encodeOutputFrame } from "@/api/terminal-stream";
 
+import { SessionScreenDeltaEncoder } from "./screen-delta-encoder";
+import { type ScreenSearchOptions, XtermScreenEngine } from "./screen-engine";
 import type { TerminalHostEvent } from "./terminal-host";
 import { OSC_NOTIFICATION_CODES } from "./terminal-host";
 
@@ -146,10 +154,21 @@ export class TerminalSession {
   private readonly proc: Subprocess;
   private readonly emulator: HeadlessTerminal;
   private readonly serializer: SerializeAddon;
+  private readonly screenEngine: XtermScreenEngine;
+  private readonly screenEncoder: SessionScreenDeltaEncoder;
   private readonly ring: OutputRing;
   private readonly highWater: number;
   private readonly lowWater: number;
   private readonly log: ChildLogger;
+
+  private screenTier: SubscriptionTier = "long_hidden";
+  private screenIntervalMs = 0;
+  private screenLastSentAt = 0;
+  private screenInputBoostUntil = 0;
+  private screenFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private screenDrainScheduled = false;
+  private screenNeedsRedrain = false;
+  private screenDirty = false;
 
   /** The attached client's attachment, set as soon as `attach()` is called. */
   private attachment: number | null = null;
@@ -190,6 +209,8 @@ export class TerminalSession {
     });
     this.serializer = new SerializeAddon();
     this.emulator.loadAddon(this.serializer);
+    this.screenEngine = new XtermScreenEngine(this.emulator);
+    this.screenEncoder = new SessionScreenDeltaEncoder(this.id, this.screenEngine);
     this.registerOscHandlers();
 
     const spawn = () =>
@@ -310,6 +331,10 @@ export class TerminalSession {
 
   /** Keyboard input or terminal replies from the client, written to the PTY verbatim. */
   write(data: Uint8Array): void {
+    if (this.screenTier === "focused") {
+      // Briefly bypass coalescing delay right after user input so echoed glyphs present immediately
+      this.screenInputBoostUntil = performance.now() + 250;
+    }
     this.proc.terminal?.write(data);
   }
 
@@ -318,8 +343,12 @@ export class TerminalSession {
     if (cols === this.cols && rows === this.rows) return;
     this.cols = cols;
     this.rows = rows;
+    if (this.screenTier === "focused") {
+      this.screenInputBoostUntil = performance.now() + 250;
+    }
     this.proc.terminal?.resize(cols, rows);
     this.emulator.resize(cols, rows);
+    this.onScreenMutated();
   }
 
   setScrollbackLines(lines: number): void {
@@ -336,15 +365,165 @@ export class TerminalSession {
     void this.sync(this.attachment);
   }
 
+  /**
+   * Capability `screenStream`: subscribe to coalesced screen deltas for this session.
+   * `long_hidden` (or `maxFps === 0`) unsubscribes so 0 bytes are sent and 0 diffing runs.
+   */
+  subscribeScreen(tier: SubscriptionTier, maxFps?: number): void {
+    if (this.disposed) return;
+    const prevTier = this.screenTier;
+    this.screenTier = tier;
+
+    if (tier === "long_hidden" || maxFps === 0) {
+      this.clearScreenTimer();
+      this.screenEncoder.removeSubscriber("host");
+      this.screenIntervalMs = 0;
+      return;
+    }
+
+    const fps = maxFps ?? (tier === "focused" ? 60 : tier === "visible" ? 15 : 0);
+    if (fps <= 0) {
+      this.clearScreenTimer();
+      this.screenEncoder.removeSubscriber("host");
+      this.screenIntervalMs = 0;
+      return;
+    }
+
+    // Leave headroom against OS timer jitter so 60fps holds >=58fps and 15fps holds >=15fps
+    this.screenIntervalMs = fps >= 60 ? 12 : Math.max(1, Math.floor(1000 / (fps * 1.18)));
+    const wasInactive = prevTier === "long_hidden" || !this.screenEncoder.hasSubscriber("host");
+    if (wasInactive || !this.screenEncoder.canSend("host")) {
+      if (!this.screenEncoder.hasSubscriber("host")) {
+        this.screenEncoder.addSubscriber("host");
+      }
+      if (this.screenDirty) {
+        this.screenEncoder.markDirty();
+      }
+      // Emit current parsed screen synchronously so tab switches hit first-frame in < 16 ms (B1)
+      this.flushScreenNow();
+    } else if (this.screenDirty) {
+      this.scheduleScreenFlush();
+    }
+  }
+
+  ackScreen(rev: number): void {
+    if (this.disposed) return;
+    this.screenEncoder.ack("host", rev);
+    if (this.screenDirty && this.screenTier !== "long_hidden") {
+      this.scheduleScreenFlush();
+    }
+  }
+
+  resyncScreen(): void {
+    if (this.disposed || this.screenTier === "long_hidden") return;
+    this.screenEncoder.requestResync("host");
+    this.screenDirty = true;
+    this.screenEncoder.markDirty();
+    this.flushScreenNow();
+  }
+
+  async getScrollbackPage(
+    startLine: number,
+    count: number,
+  ): Promise<SerializedScrollbackPage | null> {
+    if (this.disposed) return null;
+    await this.drainEmulator();
+    if (this.disposed) return null;
+    const page = this.screenEngine.readScrollbackPage(startLine, count);
+    const bytes = encodeScrollbackRows(page.rows, page.styles);
+    return {
+      id: this.id,
+      startLine: page.startLine,
+      totalScrollbackLines: page.totalScrollbackLines,
+      cols: this.cols,
+      rowsBase64: Buffer.from(bytes).toString("base64"),
+    };
+  }
+
+  async searchHistory(
+    query: string,
+    options?: ScreenSearchOptions,
+  ): Promise<TerminalSearchResult | null> {
+    if (this.disposed) return null;
+    await this.drainEmulator();
+    if (this.disposed) return null;
+    const { matches, truncated } = this.screenEngine.searchAllHistory(query, options);
+    return { id: this.id, query, matches, truncated };
+  }
+
+  private clearScreenTimer(): void {
+    if (this.screenFlushTimer !== null) {
+      clearTimeout(this.screenFlushTimer);
+      this.screenFlushTimer = null;
+    }
+  }
+
+  private onScreenMutated(): void {
+    if (this.disposed || this.screenTier === "long_hidden" || this.screenIntervalMs === 0) return;
+    this.screenDirty = true;
+    this.screenEncoder.markDirty();
+    this.scheduleScreenFlush();
+  }
+
+  private scheduleScreenFlush(): void {
+    if (this.disposed || this.screenTier === "long_hidden" || this.screenIntervalMs === 0) return;
+    if (!this.screenEncoder.canSend("host")) return;
+    const now = performance.now();
+    const boosted = this.screenTier === "focused" && now < this.screenInputBoostUntil;
+    const elapsed = now - this.screenLastSentAt;
+    const delay = boosted ? 0 : Math.max(0, this.screenIntervalMs - elapsed);
+    if (delay === 0) {
+      this.flushScreenNow();
+      return;
+    }
+    if (this.screenFlushTimer !== null) return;
+    this.screenFlushTimer = setTimeout(() => {
+      this.screenFlushTimer = null;
+      this.flushScreenNow();
+    }, delay);
+  }
+
+  private flushScreenNow(allowOverwriteInFlight = false): void {
+    if (
+      this.disposed ||
+      this.screenTier === "long_hidden" ||
+      (!allowOverwriteInFlight && !this.screenEncoder.canSend("host"))
+    ) {
+      return;
+    }
+    this.clearScreenTimer();
+    const frame = this.screenEncoder.encodeNextFrame("host", { allowOverwriteInFlight });
+    this.screenDirty = false;
+    if (!frame) return;
+    this.screenLastSentAt = performance.now();
+    this.options.emit({ type: "screen_frame", id: this.id, frame });
+  }
+
+  private drainEmulator(): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.disposed) {
+        resolve();
+        return;
+      }
+      try {
+        this.emulator.write("", () => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+
   destroy(): void {
     if (this.disposed) return;
     this.log.debug(`Destroying terminal ${this.shortId}`);
     this.disposed = true;
+    this.clearScreenTimer();
     this.attachGeneration++;
     this.newClient(null);
     // Snapshots in flight would otherwise await write callbacks that never fire.
     for (const resolve of this.pendingSerializes) resolve("");
     this.pendingSerializes.clear();
+    this.screenEngine.dispose();
     this.emulator.dispose();
     this.hangUp();
   }
@@ -382,6 +561,7 @@ export class TerminalSession {
     const chunk = new Uint8Array(data);
     const offset = this.ring.end;
     this.ring.push(chunk);
+    this.screenDirty = true;
     this.feedEmulator(chunk);
 
     if (this.attachment === null || !this.streaming || this.paused) return;
@@ -405,9 +585,35 @@ export class TerminalSession {
     }
   }
 
+  private onEmulatorDrained(): void {
+    this.screenDrainScheduled = false;
+    if (this.disposed) return;
+    this.onScreenMutated();
+    if (this.screenNeedsRedrain && this.screenTier !== "long_hidden" && this.screenIntervalMs > 0) {
+      this.screenNeedsRedrain = false;
+      this.screenDrainScheduled = true;
+      try {
+        this.emulator.write("", () => this.onEmulatorDrained());
+      } catch {
+        this.screenDrainScheduled = false;
+      }
+    }
+  }
+
   private feedEmulator(chunk: Uint8Array): void {
     try {
-      this.emulator.write(chunk);
+      if (this.screenTier !== "long_hidden" && this.screenIntervalMs > 0) {
+        if (!this.screenDrainScheduled) {
+          this.screenDrainScheduled = true;
+          this.screenNeedsRedrain = false;
+          this.emulator.write(chunk, () => this.onEmulatorDrained());
+        } else {
+          this.screenNeedsRedrain = true;
+          this.emulator.write(chunk);
+        }
+      } else {
+        this.emulator.write(chunk);
+      }
     } catch (err) {
       // xterm throws once its write queue passes its discard watermark (tens of MB unparsed).
       // The screen will be stale until the next snapshot; log it once.
@@ -495,6 +701,14 @@ export class TerminalSession {
     // session (ring and emulator) right after onExit. The server passes it on only to the clients
     // not already at its offset.
     if (this.attachment !== null) await this.sync(this.attachment);
+    // Also drain and send the final screen frame to any active screen-stream subscriber before exit
+    if (this.screenTier !== "long_hidden" && this.screenIntervalMs > 0) {
+      await this.drainEmulator();
+      if (!this.disposed) {
+        this.screenEncoder.markDirty();
+        this.flushScreenNow(true);
+      }
+    }
     this.options.onExit(exitCode);
   }
 }

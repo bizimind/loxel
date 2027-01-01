@@ -37,8 +37,13 @@ declare module "@xterm/addon-webgl" {
 
 const log = frontendLog.child("terminal");
 
-/** WebGL contexts a window's terminals hold at most, under Chromium's cap of about 16. */
-const CONTEXT_BUDGET = 12;
+/**
+ * WebGL contexts a window's terminals hold at most: 24 in Electron (main raises Chromium's cap to
+ * 32 with `--max-active-webgl-contexts`), 12 in a plain browser (under Chromium's default 16).
+ */
+function contextBudget(): number {
+  return typeof window !== "undefined" && window.electronAPI !== undefined ? 24 : 12;
+}
 
 /**
  * The terminals holding a WebGL context, each with when it was hidden (undefined while shown).
@@ -49,15 +54,24 @@ let evictLater = 0;
 
 /** Give up the contexts of the terminals hidden longest, down to the budget, once the window is idle. */
 function scheduleEviction(): void {
-  if (holders.size <= CONTEXT_BUDGET || evictLater) return;
+  const budget = contextBudget();
+  if (holders.size <= budget || evictLater) return;
   evictLater = requestIdleCallback(
-    () => {
+    (deadline) => {
       evictLater = 0;
+      const limit = contextBudget();
       // Holders may have left since it was scheduled (closed, or lost their context)
-      if (holders.size <= CONTEXT_BUDGET) return;
+      if (holders.size <= limit) return;
       const hidden = [...holders].filter(([, hiddenAt]) => hiddenAt !== undefined);
       hidden.sort(([, a], [, b]) => (a ?? 0) - (b ?? 0));
-      for (const [release] of hidden.slice(0, holders.size - CONTEXT_BUDGET)) release();
+      const excess = hidden.slice(0, holders.size - limit);
+      let evicted = 0;
+      for (const [release] of excess) {
+        if (evicted > 0 && deadline.timeRemaining() < 8) break;
+        release();
+        evicted++;
+      }
+      if (holders.size > limit && hidden.length > evicted) scheduleEviction();
     },
     { timeout: 2000 },
   );

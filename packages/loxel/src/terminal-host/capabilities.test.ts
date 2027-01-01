@@ -415,3 +415,56 @@ describe("log categories (1.3.0)", () => {
     expect(HostMessageSchema.parse(line)).toEqual(line);
   });
 });
+
+describe("screenStream (1.4.0)", () => {
+  test("an older host without screenStream is never sent screen_* messages and returns null", async () => {
+    const older = await startFakeHost({
+      protocol: "1.3.0",
+      hostBuildId: "older",
+      pid: process.pid,
+      capabilities: ["foregroundProcess", "endedSessions"],
+    });
+    const client = await connect(older.socketPath);
+    expect(client.supports("screenStream")).toBe(false);
+    const id = crypto.randomUUID();
+    client.subscribeScreen(id, "focused", 60);
+    client.ackScreen(id, 1);
+    client.resyncScreen(id);
+    expect(await client.getScrollbackPage(id, 0, 50)).toBeNull();
+    expect(await client.searchHistory(id, "hello")).toBeNull();
+    expect(older.received.map((m) => m.type)).toEqual(["initialize"]);
+  });
+
+  test("a host with screenStream streams binary screen frames, scrollback pages, and search results", async () => {
+    const { socketPath } = await startService();
+    const events: TerminalHostEvent[] = [];
+    const client = await connect(socketPath, INITIALIZE, events);
+    expect(client.supports("screenStream")).toBe(true);
+
+    const id = crypto.randomUUID();
+    await client.spawn({
+      id,
+      epoch: crypto.randomUUID(),
+      argv: ["/bin/sh", "-c", "printf 'SCREEN_HELLO_140\\r\\n'; sleep 5"],
+      cwd: "/tmp",
+      env: { PATH: "/usr/bin:/bin", TERM: "xterm-256color" },
+      cols: 80,
+      rows: 24,
+      scrollbackLines: 1000,
+      meta: {},
+    });
+
+    client.subscribeScreen(id, "focused", 60);
+    await until(() => events.some((e) => e.type === "screen_frame" && e.id === id));
+
+    const search = await client.searchHistory(id, "SCREEN_HELLO_140");
+    expect(search?.matches.length).toBeGreaterThanOrEqual(1);
+
+    const page = await client.getScrollbackPage(id, 0, 10);
+    expect(page?.id).toBe(id);
+
+    // Switching to long_hidden stops screen frames
+    client.subscribeScreen(id, "long_hidden", 0);
+    client.destroy(id);
+  });
+});
