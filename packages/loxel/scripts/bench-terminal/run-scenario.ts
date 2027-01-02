@@ -31,7 +31,7 @@ import {
   switchLatencies,
   transitions,
 } from "./scenarios";
-import { CHANCE, median, percentile, ratesPerSecond, standardErrorsOver } from "./statistics";
+import { median, percentile, ratesPerSecond } from "./statistics";
 
 declare const benchProbe: PageProbe;
 
@@ -249,8 +249,8 @@ const fallback: Scenario = async (start, path): Promise<Values> => {
  * The tasks that terminals made too long in each kind of layout change, counted two ways, of which
  * the worse stands: by the time their code took, which leaves out what the browser does for them, and
  * by how many more there are than in the same changes of panels with nothing in them. Empty panels
- * have such tasks too, a third more or fewer from one run to the next, so only a difference beyond
- * chance counts in one run. All runs together (`counts`) then show a smaller one.
+ * have such tasks too, a third more or fewer from one run to the next. The counts of all runs
+ * together (`counts`) tell a cost of terminals from that.
  */
 async function transitionValues(start: () => Promise<Rig>): Promise<Values> {
   const run = async (options: Parameters<typeof transitions>[1]) => {
@@ -275,10 +275,8 @@ async function transitionValues(start: () => Promise<Rig>): Promise<Values> {
     (n, report) => n + overBudget(report).length,
     0,
   );
-  const isBeyondChance = standardErrorsOver(count(filled), count(empty)) > CHANCE;
-  const excess = isBeyondChance ? count(filled) - count(empty) : 0;
   return {
-    rows: { B5: Math.max(attributed, excess) },
+    rows: { B5: Math.max(attributed, count(filled) - count(empty)) },
     counts: { "B5-page": [count(filled), count(empty)] },
     detail: {
       attributed,
