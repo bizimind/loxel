@@ -10,6 +10,7 @@ import { type PluginDataRequest, PluginDataRequestSchema } from "@/api/plugin-da
 import type { Project } from "@/api/project-model";
 import { PluginError, pluginErrorMessage } from "@/plugins/plugin-error";
 
+import { killProcessGroup } from "./formatter-backends";
 import { getLog, getStatus, listWorktrees } from "./git-commands";
 import { logger } from "./logger";
 import { isInside, pathOutsideWorktree } from "./path-containment";
@@ -23,12 +24,15 @@ const log = logger.child("server");
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 5 * 1024 * 1024;
 const PROGRAM_TIMEOUT_MS = 30_000;
+/** How long to wait for the rest of a program's output once it has exited. */
+const OUTPUT_GRACE_MS = 500;
 
 export interface PluginDataContext {
   findProjectForPath: (path: string) => Pick<ProjectState, "cwd" | "worktreesDir"> | undefined;
   listProjects: () => Promise<Pick<Project, "name" | "path">[]>;
   /** The environment programs run with. */
   spawnEnv?: () => Env;
+  programTimeoutMs?: number;
 }
 
 export async function handlePluginDataRequest(
@@ -69,7 +73,13 @@ async function read(request: PluginDataRequest, ctx: PluginDataContext): Promise
     case "list-files":
       return list(await containedPath(worktree, request.path, project.worktreesDir));
     case "run-program":
-      return runProgram(worktree, request.program, request.args, (ctx.spawnEnv ?? buildSpawnEnv)());
+      return runProgram(
+        worktree,
+        request.program,
+        request.args,
+        (ctx.spawnEnv ?? buildSpawnEnv)(),
+        ctx.programTimeoutMs ?? PROGRAM_TIMEOUT_MS,
+      );
     default: {
       const exhaustive: never = request;
       throw new Error(`Unknown request: ${String(exhaustive)}`);
@@ -139,7 +149,13 @@ async function list(directory: string) {
 }
 
 /** Run a program the user allowed, without a shell. It can do whatever the user can with it. */
-async function runProgram(worktree: string, name: string, args: readonly string[], env: Env) {
+async function runProgram(
+  worktree: string,
+  name: string,
+  args: readonly string[],
+  env: Env,
+  timeoutMs: number,
+) {
   // The user allowed the program they have, not one the repository ships under the same name.
   const PATH = pathOutsideWorktree(env.PATH ?? "", worktree);
   const program = Bun.which(name, { PATH });
@@ -153,17 +169,49 @@ async function runProgram(worktree: string, name: string, args: readonly string[
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      timeout: PROGRAM_TIMEOUT_MS,
-      maxBuffer: MAX_OUTPUT_BYTES,
+      // A process group of its own, to end it with what it started.
+      detached: true,
     }),
   );
-  const [stdout, stderr] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (child.exitCode === null) {
-    throw new PluginError(`"${name}" was stopped: it ran over 30 seconds or printed over 5 MB`);
-  }
-  return { exitCode: child.exitCode, stdout, stderr };
+  let stoppedBecause: string | null = null;
+  const stop = (why: string) => {
+    stoppedBecause ??= why;
+    killProcessGroup(child.pid);
+  };
+  const timer = setTimeout(() => stop("it ran for too long"), timeoutMs);
+  let size = 0;
+  const count = (bytes: number) => {
+    size += bytes;
+    if (size > MAX_OUTPUT_BYTES) stop("it printed over 5 MB");
+  };
+  const stdout = collectOutput(child.stdout, count);
+  const stderr = collectOutput(child.stderr, count);
+
+  const exitCode = await child.exited;
+  clearTimeout(timer);
+  // What it left running, such as ssh's shared connection, can hold its output open for hours.
+  await Promise.race([Promise.all([stdout.ended, stderr.ended]), Bun.sleep(OUTPUT_GRACE_MS)]);
+  stdout.cancel();
+  stderr.cancel();
+  if (stoppedBecause !== null) throw new PluginError(`"${name}" was stopped: ${stoppedBecause}`);
+  return { exitCode, stdout: stdout.text(), stderr: stderr.text() };
+}
+
+/** Read a program's output as it comes, so that what came so far is there if the rest never does. */
+function collectOutput(stream: ReadableStream<Uint8Array>, onBytes: (count: number) => void) {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  const readAll = async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      chunks.push(value);
+      onBytes(value.byteLength);
+    }
+  };
+  return {
+    ended: readAll(),
+    cancel: () => void reader.cancel(),
+    text: () => Buffer.concat(chunks).toString("utf8"),
+  };
 }

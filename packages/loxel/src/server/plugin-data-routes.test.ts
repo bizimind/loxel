@@ -107,11 +107,24 @@ describe("files", () => {
   });
 });
 
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 describe("programs", () => {
-  const run = (args: string[], env?: PluginDataContext["spawnEnv"]) =>
+  const run = (
+    args: string[],
+    env?: PluginDataContext["spawnEnv"],
+    changes: Partial<PluginDataContext> = {},
+  ) =>
     ask(
       { type: "run-program", worktree: root, program: "gh", args },
-      env === undefined ? {} : { spawnEnv: env },
+      { ...(env === undefined ? {} : { spawnEnv: env }), ...changes },
     );
 
   test("runs in the worktree, each argument as it is", async () => {
@@ -140,6 +153,28 @@ describe("programs", () => {
     const endless = path.join(base, "endless");
     await writeExecutable(path.join(endless, "gh"), "#!/bin/sh\nexec /usr/bin/yes\n");
     expect(await failure(run([], () => ({ PATH: `${endless}:/bin` })))).toContain("was stopped");
+  });
+
+  test("gives back the output of a program that leaves another holding it open", async () => {
+    const leaving = path.join(base, "leaving");
+    await writeExecutable(path.join(leaving, "gh"), "#!/bin/sh\nsleep 600 &\necho $!\nexit 0\n");
+    const result = await value(run([], () => ({ PATH: `${leaving}:/bin` })));
+    process.kill(Number(result.stdout), "SIGKILL");
+    expect(result.exitCode).toBe(0);
+  });
+
+  test("ends a program that runs for too long, with what it started", async () => {
+    const slow = path.join(base, "slow");
+    const pidFile = path.join(slow, "pid");
+    await writeExecutable(
+      path.join(slow, "gh"),
+      `#!/bin/sh\nsleep 600 &\necho $! > ${pidFile}\nwait\n`,
+    );
+    const response = run([], () => ({ PATH: `${slow}:/bin` }), { programTimeoutMs: 1000 });
+    expect(await failure(response)).toContain("ran for too long");
+    const started = Number(await Bun.file(pidFile).text());
+    // Killed, and gone once the system has collected it.
+    while (isRunning(started)) await Bun.sleep(10);
   });
 
   test("never runs a program the repository ships", async () => {

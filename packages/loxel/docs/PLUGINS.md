@@ -9,7 +9,7 @@ How Loxel runs panels from folders on the user's computer without trusting them.
 - **Session** ([plugin-session.ts](../src/electron/plugin-session.ts)): the browser session each plugin gets, which serves its files and blocks everything else. Files are read by [plugin-files.ts](../src/electron/plugin-files.ts), which expects links out, endless devices and pipes.
 - **Calls** ([plugin-calls.ts](../src/electron/plugin-calls.ts)): what each SDK call takes, which permission it needs and what it does.
 - **Wiring** ([plugins.ts](../src/electron/plugins.ts)): main's IPC with Loxel's windows and with plugin pages.
-- **Data route** ([plugin-data-routes.ts](../src/server/plugin-data-routes.ts)): `POST /api/plugin-data`, the server's reads for plugins. Only the app can call it.
+- **Data route** ([plugin-data-routes.ts](../src/server/plugin-data-routes.ts)): `POST /api/plugin-data`, the server's reads and program runs for plugins. Only the app can call it.
 - **Window side**: the store ([plugins.ts](../src/store/plugins.ts)), the page pool ([PluginPagePool.tsx](../src/components/plugins/PluginPagePool.tsx)) and its memory budget ([plugin-page-budget.ts](../src/store/plugin-page-budget.ts)), the approval question ([plugin-approval.tsx](../src/lib/plugin-approval.tsx)) and Settings > Plugins.
 
 ## How a call travels
@@ -56,7 +56,7 @@ A page without an origin has no `localStorage` or IndexedDB, which is why the SD
 
 The permission is per program and not per command on purpose. A list of exact commands grows with the plugin until nobody can judge it, and arguments are rarely a real limit: `gh` alone can write, print tokens and run other programs.
 
-Loxel runs a program by name without a shell, never one from the worktree, and stops it after 30 seconds or 5 MB of output. These limits keep Loxel working. They don't make a program safe.
+Loxel runs a program by name without a shell, never one from the worktree, and stops it, with what it started, after 30 seconds or 5 MB of output. These limits keep Loxel working. They don't make a program safe.
 
 ## Panels
 
