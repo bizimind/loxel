@@ -226,14 +226,17 @@ class RendererClient {
     const mounted = this.views.get(view);
     if (mounted?.canvas?.id !== canvas || mounted.replaced.length === 0) return;
     const { isReady, element } = mounted.canvas;
+    const isMounted = () => this.views.get(view) === mounted;
     const show = () => {
-      if (mounted.canvas?.id !== canvas) return;
+      if (!isMounted() || mounted.canvas?.id !== canvas) return;
       element.style.clipPath = "";
       const canvases = mounted.replaced.map(({ id }) => id);
       for (const replaced of mounted.replaced) this.canvases.give(replaced);
       mounted.replaced = [];
       // The worker blanks them, which must not be seen: they are on display for a frame yet.
-      setTimeout(() => this.post({ type: "settled", view, canvases }), REMOVED_MS);
+      setTimeout(() => {
+        if (isMounted()) this.post({ type: "settled", view, canvases });
+      }, REMOVED_MS);
     };
     if (isReady) requestAnimationFrame(() => requestAnimationFrame(show));
     else setTimeout(show, UNREADY_MS);
@@ -332,7 +335,12 @@ class RendererClient {
   private loseViews(): MountedView[] {
     const lost = [...this.views.values()];
     this.views.clear();
-    for (const { replaced } of lost) for (const { element } of replaced) element.remove();
+    for (const mounted of lost) {
+      for (const { element } of mounted.replaced) element.remove();
+      // No worker can draw on them again, so none may get back to the pool.
+      mounted.replaced = [];
+      mounted.canvas = null;
+    }
     return lost;
   }
 
