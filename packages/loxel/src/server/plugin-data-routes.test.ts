@@ -107,6 +107,9 @@ describe("files", () => {
   });
 });
 
+/** A process id as `echo` prints it. Never 0, which would signal the test run itself. */
+const PID_LINE = /^[1-9]\d*\n$/;
+
 function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -149,32 +152,35 @@ describe("programs", () => {
     });
   });
 
-  test("stops a program that prints too much", async () => {
+  test("ends a program that prints too much, with what it started", async () => {
     const endless = path.join(base, "endless");
-    await writeExecutable(path.join(endless, "gh"), "#!/bin/sh\nexec /usr/bin/yes\n");
-    expect(await failure(run([], () => ({ PATH: `${endless}:/bin` })))).toContain("was stopped");
+    const pidFile = path.join(endless, "pid");
+    await writeExecutable(
+      path.join(endless, "gh"),
+      `#!/bin/sh\nsleep 600 &\necho $! > ${pidFile}\nexec /usr/bin/yes\n`,
+    );
+    const response = run([], () => ({ PATH: `${endless}:/bin` }));
+    expect(await failure(response)).toContain("printed over 5 MB");
+    const started = await Bun.file(pidFile).text();
+    expect(started).toMatch(PID_LINE);
+    // Killed, and gone once the system has collected it.
+    while (isRunning(Number(started))) await Bun.sleep(10);
+  });
+
+  test("ends a program that runs for too long", async () => {
+    const slow = path.join(base, "slow");
+    await writeExecutable(path.join(slow, "gh"), "#!/bin/sh\nexec sleep 600\n");
+    const response = run([], () => ({ PATH: `${slow}:/bin` }), { programTimeoutMs: 1 });
+    expect(await failure(response)).toContain("ran for too long");
   });
 
   test("gives back the output of a program that leaves another holding it open", async () => {
     const leaving = path.join(base, "leaving");
     await writeExecutable(path.join(leaving, "gh"), "#!/bin/sh\nsleep 600 &\necho $!\nexit 0\n");
     const result = await value(run([], () => ({ PATH: `${leaving}:/bin` })));
-    process.kill(Number(result.stdout), "SIGKILL");
     expect(result.exitCode).toBe(0);
-  });
-
-  test("ends a program that runs for too long, with what it started", async () => {
-    const slow = path.join(base, "slow");
-    const pidFile = path.join(slow, "pid");
-    await writeExecutable(
-      path.join(slow, "gh"),
-      `#!/bin/sh\nsleep 600 &\necho $! > ${pidFile}\nwait\n`,
-    );
-    const response = run([], () => ({ PATH: `${slow}:/bin` }), { programTimeoutMs: 1000 });
-    expect(await failure(response)).toContain("ran for too long");
-    const started = Number(await Bun.file(pidFile).text());
-    // Killed, and gone once the system has collected it.
-    while (isRunning(started)) await Bun.sleep(10);
+    expect(result.stdout).toMatch(PID_LINE);
+    process.kill(Number(result.stdout), "SIGKILL");
   });
 
   test("never runs a program the repository ships", async () => {
