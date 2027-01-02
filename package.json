@@ -3,7 +3,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "scripts": {
-    "prepare": "git config core.hooksPath .githooks",
+    "prepare": "dir=\"$(git rev-parse --path-format=absolute --git-common-dir)/loxel-hooks\" && rm -rf \"$dir\" && cp -R .githooks \"$dir\" && git config core.hooksPath \"$dir\"",
     "lint": "oxlint --ignore-pattern '**/deps/**'",
     "lint:fix": "oxlint --fix --ignore-pattern '**/deps/**'",
     "fmt": "oxfmt --write .",
