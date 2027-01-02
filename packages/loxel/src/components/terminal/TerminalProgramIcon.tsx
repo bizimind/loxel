@@ -34,7 +34,7 @@ export function TerminalProgramIcon({
   const { name } = known;
   return (
     <span
-      className="relative mr-px block shrink-0"
+      className="relative block shrink-0"
       data-program={program}
       role="img"
       aria-label={name}
