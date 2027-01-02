@@ -64,6 +64,12 @@ export class PanelUser {
   async pick(id: string): Promise<void> {
     const { page } = this.rig;
     await this.clickTab(id);
+    // Nobody clicks in a terminal that is not there yet.
+    await page.waitFor(
+      (terminal) => benchProbe.isInFront(terminal) && !benchProbe.isMoving(),
+      [id],
+      { what: "the terminal to come to the front" },
+    );
     this.at = await page.evaluate((terminal) => benchProbe.centerOf(terminal), id);
     await this.click();
     await page.waitFor((terminal) => benchProbe.hasFocus(terminal), [id], {

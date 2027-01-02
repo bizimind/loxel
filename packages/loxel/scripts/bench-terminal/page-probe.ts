@@ -300,6 +300,9 @@ const probe = {
   /** Whether a change of the layout is being animated: what is clicked now may be something else. */
   isMoving: (): boolean => document.documentElement.hasAttribute("data-panel-moving"),
 
+  /** Whether a terminal's tab is the one that its group shows. */
+  isInFront: (terminalId: string): boolean => panelOf(terminalId).api.isVisible,
+
   /** The middle of a terminal's tab, which is brought into view. */
   tabOf(terminalId: string): { x: number; y: number } {
     const tab = panelOf(terminalId).view.tab.element;
