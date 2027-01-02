@@ -566,9 +566,11 @@ export class TerminalRenderer {
     if (view.isFocused) this.reportSoon();
     mounted.lastFrameAt = performance.now();
     this.fillSoon(mounted);
-    // The one being used is drawn at once, and so is one that was just shown; the others wait for
-    // the display's next frame, which draws them together.
-    if (view.isShown && (view.isFocused || mounted.isAwaited)) this.draw([view]);
+    // The one being used is drawn at once, and so is one that was just shown or resized; the others
+    // wait for the display's next frame, which draws them together.
+    const isResized =
+      before?.cols !== frame.state.cols || before.rows.length !== frame.state.rows.length;
+    if (view.isShown && (view.isFocused || mounted.isAwaited || isResized)) this.draw([view]);
     mounted.isAwaited = false;
   }
 
