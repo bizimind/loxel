@@ -17,6 +17,7 @@ import type { DockviewPanelApi } from "dockview-react";
 import { create } from "zustand";
 
 import { WINDOW_ID } from "@/lib/window-id";
+import { isStorableFavicon } from "@/url-utils";
 
 import { activeLayoutKey, type LayoutKey, layoutServer, layoutWorktree } from "./active-worktree";
 import { dropBrowserControlIntent, isBrowserPageControlled } from "./browser-control";
@@ -197,10 +198,24 @@ export function setBrowserPageWebContents(id: string, webContentsId: number): vo
   setPages((pages) => {
     pages[id] = { ...page, webContentsId, frozen: false };
   });
-  window.electronAPI?.setBrowserPagePlace(webContentsId, {
+  reportPlace(id);
+}
+
+/** Tell main the favicon of panel `id`'s page, for the Resource Monitor. Not for incognito pages. */
+export function setBrowserPageFavicon(id: string, faviconUrl: string | undefined): void {
+  reportPlace(id, faviconUrl);
+}
+
+/** Tell main which tab panel `id`'s page is in. */
+function reportPlace(id: string, faviconUrl?: string): void {
+  const page = useBrowserPages.getState().pages[id];
+  if (!page || page.webContentsId === null) return;
+  window.electronAPI?.setBrowserPagePlace(page.webContentsId, {
     worktreePath: layoutWorktree(page.layoutKey)?.path ?? null,
     windowId: WINDOW_ID,
     panelId: id,
+    // Main would refuse a favicon that is too long.
+    ...(faviconUrl !== undefined && isStorableFavicon(faviconUrl) ? { faviconUrl } : {}),
   });
 }
 

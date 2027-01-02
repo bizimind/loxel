@@ -50,16 +50,14 @@ import type { SchemaFileMatch } from "@/lib/schema-glob";
 import type { ParsedTheme } from "@/lib/theme-file";
 import { parseThemePreference, type ThemePreference } from "@/lib/theme-preference";
 
+import { opensAsPanel, useAppPanelsStore } from "./app-panels";
 import type { PanelId } from "./panel-config";
-import { ALLOWED_ZONES, SIDEBAR_PANELS, SIDEBAR_ZONES } from "./panel-config";
+import { SIDEBAR_PANELS, panelsInZone } from "./panel-config";
 import { serverSettingsStorage } from "./server-storage";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-export type SidebarPanelId = PanelId;
-export type SidebarZone = "left" | "bottom" | "right";
 
 /**
  * A stored or synced settings slice with the fields that need it checked: an unknown `theme`
@@ -368,19 +366,16 @@ export interface ZoneDefault {
 }
 
 /**
- * Layout settings define the DEFAULT initial state for new worktrees only.
- * Once a worktree is opened, its layout is persisted independently via
- * scoped stores (toolbar entries, active panels, sidebar sizes) and
- * dockview serialization (panel positions, group structure).
+ * Layout settings define the DEFAULT initial state for new worktrees only: the left zone's panel
+ * order and how it opens (the bottom zone is not configurable). Once a worktree is opened, its
+ * layout is persisted independently via scoped stores (toolbar entries, active panels, sidebar
+ * sizes) and dockview serialization (panel positions, group structure). Settings saved before the
+ * sides were fixed may hold other zones' keys too; they are ignored (`leftPanelOrder`).
  */
 export interface LayoutSettings {
-  zoneDefaults: {
-    left: ZoneDefault | false;
-    bottom: ZoneDefault | false;
-    right: ZoneDefault | false;
-  };
-  /** Ordered panel IDs per zone. Order determines toolbar icon order. */
-  zonePanelOrder: Record<SidebarZone, SidebarPanelId[]>;
+  zoneDefaults: { left: ZoneDefault | false };
+  /** The left zone's panels in order. Order determines toolbar icon order. */
+  zonePanelOrder: { left: PanelId[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -656,6 +651,7 @@ export interface SettingsState {
   browser: BrowserSettings;
 
   // Transient UI state (not persisted)
+  /** Whether the Settings dialog is open (in its panel mode Settings opens in the app panel column). */
   isOpen: boolean;
   activeSection: SettingsSection;
 
@@ -681,8 +677,10 @@ export interface SettingsState {
 
   // Layout actions
   updateLayout: (partial: Partial<LayoutSettings>) => void;
-  setZoneDefault: (zone: SidebarZone, value: ZoneDefault | false) => void;
-  movePanel: (panelId: SidebarPanelId, targetZone: SidebarZone, insertIndex: number) => void;
+  /** How the left zone opens: its size and panel, or `false` (closed). */
+  setLeftZoneDefault: (value: ZoneDefault | false) => void;
+  /** Move a left zone panel to `insertIndex` in the left zone's order. */
+  movePanel: (panelId: PanelId, insertIndex: number) => void;
 
   // Editor actions
   updateEditorIndentation: (partial: Partial<IndentationDefaults>) => void;
@@ -760,17 +758,9 @@ export interface SettingsState {
 // Defaults
 // ---------------------------------------------------------------------------
 
-function buildDefaultZonePanelOrder(): Record<SidebarZone, SidebarPanelId[]> {
-  const order: Record<SidebarZone, SidebarPanelId[]> = { left: [], bottom: [], right: [] };
-  for (const def of SIDEBAR_PANELS) {
-    order[def.defaultZone].push(def.id as SidebarPanelId);
-  }
-  return order;
-}
-
 const DEFAULT_LAYOUT: LayoutSettings = {
-  zoneDefaults: { left: false, bottom: false, right: false },
-  zonePanelOrder: buildDefaultZonePanelOrder(),
+  zoneDefaults: { left: false },
+  zonePanelOrder: { left: panelsInZone("left") },
 };
 
 /**
@@ -927,44 +917,23 @@ export const useSettingsStore = create<SettingsState>()(
 
       updateLayout: (partial) => set((s) => ({ layout: { ...s.layout, ...partial } })),
 
-      setZoneDefault: (zone, value) =>
-        set((s) => ({
-          layout: { ...s.layout, zoneDefaults: { ...s.layout.zoneDefaults, [zone]: value } },
-        })),
+      setLeftZoneDefault: (value) =>
+        set((s) => ({ layout: { ...s.layout, zoneDefaults: { left: value } } })),
 
-      movePanel: (panelId, targetZone, insertIndex) =>
+      movePanel: (panelId, insertIndex) =>
         set((s) => {
-          const allowed = ALLOWED_ZONES[panelId as PanelId];
-          if (allowed && !allowed.includes(targetZone)) return {};
-
-          const zonePanelOrder = structuredClone(s.layout.zonePanelOrder);
-
-          for (const zone of SIDEBAR_ZONES) {
-            const idx = zonePanelOrder[zone].indexOf(panelId);
-            if (idx !== -1) {
-              zonePanelOrder[zone].splice(idx, 1);
-              break;
-            }
-          }
-
-          const clamped = Math.min(insertIndex, zonePanelOrder[targetZone].length);
-          zonePanelOrder[targetZone].splice(clamped, 0, panelId);
-
-          // Keep activePanel in sync with the first panel in each zone.
-          // The UI shows "Default" on index 0 and the description says
-          // "the top panel in each zone opens by default".
-          const zoneDefaults = { ...s.layout.zoneDefaults };
-          for (const z of SIDEBAR_ZONES) {
-            const zd = zoneDefaults[z];
-            if (!zd) continue;
-            const first = zonePanelOrder[z][0];
-            if (!first) {
-              zoneDefaults[z] = false;
-            } else if (zd.activePanel !== first) {
-              zoneDefaults[z] = { ...zd, activePanel: first };
-            }
-          }
-          return { layout: { ...s.layout, zonePanelOrder, zoneDefaults } };
+          const order = leftPanelOrder(s.layout);
+          if (!order.includes(panelId)) return {};
+          const left = order.filter((id) => id !== panelId);
+          left.splice(Math.min(insertIndex, left.length), 0, panelId);
+          // The top panel opens by default (the UI marks it "Default").
+          const zd = s.layout.zoneDefaults.left;
+          return {
+            layout: {
+              zonePanelOrder: { left },
+              zoneDefaults: { left: zd && { ...zd, activePanel: left[0]! } },
+            },
+          };
         }),
 
       // -- Editor --
@@ -1203,7 +1172,12 @@ export const useSettingsStore = create<SettingsState>()(
 
       // -- UI --
 
-      openSettings: (section) => set({ isOpen: true, ...(section && { activeSection: section }) }),
+      // In its panel mode Settings opens in the app panel column instead of the dialog.
+      openSettings: (section) => {
+        if (section) set({ activeSection: section });
+        if (opensAsPanel("settings")) useAppPanelsStore.getState().setOpen("settings");
+        else set({ isOpen: true });
+      },
       closeSettings: () => set({ isOpen: false }),
     }),
     {
@@ -1228,15 +1202,11 @@ export const useSettingsStore = create<SettingsState>()(
               ? (state.layout as Record<string, unknown>)
               : undefined;
           if (layout && typeof layout.panelDefaultZones === "object" && layout.panelDefaultZones) {
-            const map = layout.panelDefaultZones as Record<SidebarPanelId, SidebarZone>;
-            const order: Record<SidebarZone, SidebarPanelId[]> = {
-              left: [],
-              bottom: [],
-              right: [],
-            };
+            const map = layout.panelDefaultZones as Partial<Record<PanelId, string>>;
+            const order: Record<string, PanelId[]> = { left: [], bottom: [], right: [] };
             for (const def of SIDEBAR_PANELS) {
-              const zone = map[def.id as SidebarPanelId] ?? def.defaultZone;
-              order[zone].push(def.id as SidebarPanelId);
+              const zone = map[def.id] ?? def.zone;
+              (order[zone] ??= []).push(def.id);
             }
             layout.zonePanelOrder = order;
             delete layout.panelDefaultZones;
@@ -1394,40 +1364,27 @@ export const useSettingsStore = create<SettingsState>()(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Resolved layout config for use by createDefaultLayout. */
+/**
+ * The left zone's panels: in their saved order, then any the saved order lacks (saved under
+ * another zone before the sides were fixed, or added since) in their default order.
+ */
+export function leftPanelOrder(layout: LayoutSettings): PanelId[] {
+  const panels = panelsInZone("left");
+  const saved = layout.zonePanelOrder.left.filter((id) => panels.includes(id));
+  return [...new Set([...saved, ...panels])];
+}
+
+/** How a new worktree's left zone starts: its panels, and its size and open panel, or closed. */
 export interface EffectiveLayoutConfig {
-  zoneDefaults: {
-    left: ZoneDefault | false;
-    bottom: ZoneDefault | false;
-    right: ZoneDefault | false;
-  };
-  zonePanelOrder: Record<SidebarZone, SidebarPanelId[]>;
+  leftPanels: PanelId[];
+  leftDefault: ZoneDefault | false;
 }
 
 export function getEffectiveLayoutConfig(): EffectiveLayoutConfig {
   const { layout } = useSettingsStore.getState();
-  const { zonePanelOrder } = layout;
-
-  const zoneDefaults = { ...layout.zoneDefaults };
-  for (const zone of SIDEBAR_ZONES) {
-    const zd = zoneDefaults[zone];
-    if (!zd) continue;
-    const zonePanels = zonePanelOrder[zone];
-    if (!zonePanels.includes(zd.activePanel as SidebarPanelId)) {
-      zoneDefaults[zone] = zonePanels[0] ? { ...zd, activePanel: zonePanels[0] } : false;
-    }
-  }
-
-  return { zoneDefaults, zonePanelOrder };
+  const leftPanels = leftPanelOrder(layout);
+  const zd = layout.zoneDefaults.left;
+  if (!zd) return { leftPanels, leftDefault: false };
+  const activePanel = leftPanels.includes(zd.activePanel) ? zd.activePanel : leftPanels[0]!;
+  return { leftPanels, leftDefault: { ...zd, activePanel } };
 }
-
-/** Build toolbar entries from a zonePanelOrder config. Single source for this derivation. */
-export function buildToolbarEntries(zonePanelOrder: Record<SidebarZone, SidebarPanelId[]>) {
-  return {
-    leftEntries: zonePanelOrder.left.map((panelId) => ({ panelId })),
-    bottomEntries: zonePanelOrder.bottom.map((panelId) => ({ panelId })),
-    rightEntries: zonePanelOrder.right.map((panelId) => ({ panelId })),
-  };
-}
-
-export { ZONE_INITIAL_SIZES as ZONE_FALLBACK_SIZES } from "./panel-config";

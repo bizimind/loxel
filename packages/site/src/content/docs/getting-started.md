@@ -27,13 +27,13 @@ For most cases, Detect + Add is the fastest path. If you're planning to work on 
 
 Loxel's interface is divided into five areas:
 
-- **Left sidebar** — the Project Files and Changes panels (`Cmd+Shift+E`, `Cmd+Shift+C`). The worktree sidebar with your projects and worktrees sits to its left (`Ctrl+Alt+B`).
+- **Left sidebar** — the Project Files, Changes and Comments panels (`Cmd+Shift+E`, `Cmd+Shift+C`, `Ctrl+Shift+R`). The worktree sidebar with your projects and worktrees sits to its left (`Ctrl+Alt+B`).
 - **Center** — editors, diff views, terminals, and browsers. This is your main workspace.
-- **Right sidebar** — the Comments panel (`Ctrl+Shift+R`); drag any tool panel here.
+- **Right edge** — the bar holding what is the app's rather than a worktree's: the Resource Monitor, notifications and settings, which can also stay open as a panel beside it.
 - **Bottom** — the Git panel with the commit graph (`Ctrl+Shift+G`) and the Logs panel.
-- **Status bar** — active branch, upstream tracking (`↑ X ↓ Y`), and working tree counts.
+- **Status bar** — active branch, upstream tracking (`↑ X ↓ Y`), working tree counts, and the Git and Logs buttons.
 
-Panels are fully rearrangeable by drag and drop. Use `Cmd+1`–`9` to focus a specific panel, `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through open panels. See [Panel Layout](/docs/panel-layout) for rearranging panels and keyboard navigation.
+Editor panels are fully rearrangeable by drag and drop, and the side panels' buttons reorder by dragging. Use `Cmd+1`–`9` to focus a specific panel, `Ctrl+Tab` / `Ctrl+Shift+Tab` to cycle through open panels. See [Panel Layout](/docs/panel-layout) for rearranging panels and keyboard navigation.
 
 ---
 

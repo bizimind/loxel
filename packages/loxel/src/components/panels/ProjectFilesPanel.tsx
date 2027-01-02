@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { DockviewPanelApi } from "dockview-react";
 import { CheckIcon, CopyIcon, CrosshairIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,7 +8,8 @@ import type { DirEntry, ProjectFileStatus } from "@/api/project-files-model";
 import { sameWorktreeRef } from "@/api/worktree-ref";
 import { ProjectFileMenu } from "@/components/menus/ProjectFileMenu";
 import { DetachedFileNode } from "@/components/panels/DetachedFileNode";
-import { DraggablePanelHeader } from "@/components/panels/DraggablePanelHeader";
+import { PanelHeaderButton } from "@/components/panels/PanelHeader";
+import { ToolPanelHeader } from "@/components/panels/ToolPanelHeader";
 import type { FilesTreeHandle, TreeNode } from "@/components/tree";
 import { FilesTree, InlineRenameInput, TREE_PATH_ATTR, TREE_SECTION_ATTR } from "@/components/tree";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -18,7 +18,6 @@ import { useActiveEditorFilePath } from "@/hooks/useActiveEditorFilePath";
 import { useDragAutoScroll } from "@/hooks/useDragAutoScroll";
 import { useFileClipboard } from "@/hooks/useFileClipboard";
 import { useFileOperations } from "@/hooks/useFileOperations";
-import { usePanelActive } from "@/hooks/usePanelActive";
 import { useProjectFileDrag } from "@/hooks/useProjectFileDrag";
 import { getTreeActionForEvent, useTreeKeyboardNav } from "@/hooks/useTreeKeyboardNav";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -46,13 +45,14 @@ import { getQueryScope } from "@/queries/use-scope";
 import { openEditorPaths, useEditorStateStore } from "@/store/editor-state";
 import { useProjectStore } from "@/store/projects";
 import { useSettingsStore } from "@/store/settings-store";
+import { useSidebarPanelShown } from "@/store/tools-bar";
 import { getCurrentWorktreeUI, getWorktreeUI, useWorktreeUI } from "@/store/worktree-ui";
 import { useWorktreeStore } from "@/store/worktrees";
 
 // --- Main component ---
 
-export function ProjectFilesPanel({ panelApi }: { panelApi?: DockviewPanelApi }) {
-  const isPanelActive = usePanelActive(panelApi);
+export function ProjectFilesPanel() {
+  const isPanelActive = useSidebarPanelShown("projectFiles");
   const [copied, setCopied] = useState(false);
   const queryClient = useQueryClient();
   const treeRef = useRef<FilesTreeHandle>(null);
@@ -486,7 +486,7 @@ export function ProjectFilesPanel({ panelApi }: { panelApi?: DockviewPanelApi })
     (_node: TreeNode, index: number) =>
       index === 1 && (
         <>
-          <div className="border-border mx-2 my-1.5 border-t" />
+          <div className="my-1.5" />
           <div className="px-3 py-1">
             <span className="text-muted-foreground text-[10px] font-semibold tracking-wider uppercase">
               Others
@@ -679,37 +679,33 @@ export function ProjectFilesPanel({ panelApi }: { panelApi?: DockviewPanelApi })
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <DraggablePanelHeader panelId="projectFiles">
-        <div className="flex items-center justify-between">
-          <h2 className="text-foreground text-sm font-bold">Project Files</h2>
+      <ToolPanelHeader panelId="projectFiles">
+        <PanelHeaderButton
+          label="Reveal active editor in tree"
+          Icon={CrosshairIcon}
+          onClick={handleRevealActive}
+        />
+      </ToolPanelHeader>
+      {/* The tree's root, under the header so every side panel's header is the same */}
+      {displayPath && (
+        <div className="flex shrink-0 items-center gap-1 px-3 pt-1.5">
+          {/* rtl truncates from the start; <bdi> keeps the path itself in reading order. */}
+          <span className="text-muted-foreground min-w-0 truncate text-[11px]" dir="rtl">
+            <bdi>{abbreviateHomePath(displayPath, homeDir)}</bdi>
+          </span>
           <button
-            onClick={handleRevealActive}
-            className="text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
-            title="Reveal active editor in tree"
+            onClick={handleCopy}
+            className="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer transition-colors"
+            title="Copy path"
           >
-            <CrosshairIcon className="size-3.5" />
+            {copied ? (
+              <CheckIcon className="size-3 text-green-500" />
+            ) : (
+              <CopyIcon className="size-3" />
+            )}
           </button>
         </div>
-        {displayPath && (
-          <div className="mt-1 flex items-center gap-1">
-            {/* rtl truncates from the start; <bdi> keeps the path itself in reading order. */}
-            <span className="text-muted-foreground min-w-0 truncate text-[11px]" dir="rtl">
-              <bdi>{abbreviateHomePath(displayPath, homeDir)}</bdi>
-            </span>
-            <button
-              onClick={handleCopy}
-              className="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer transition-colors"
-              title="Copy path"
-            >
-              {copied ? (
-                <CheckIcon className="size-3 text-green-500" />
-              ) : (
-                <CopyIcon className="size-3" />
-              )}
-            </button>
-          </div>
-        )}
-      </DraggablePanelHeader>
+      )}
 
       {/* oxlint-disable-next-line jsx-no-autofocus */}
       <div
@@ -753,7 +749,7 @@ export function ProjectFilesPanel({ panelApi }: { panelApi?: DockviewPanelApi })
                 />
               ))}
             </div>
-            <div className="border-border mx-2 my-1.5 border-t" />
+            <div className="my-1.5" />
           </>
         )}
 

@@ -5,6 +5,7 @@ import type { NotificationSource, ServerNotification } from "@/api/notification-
 import { hostOf } from "@/components/browser/BrowserBookmarks";
 import { Favicon } from "@/components/browser/Favicon";
 import { NotificationSiteMenu } from "@/components/menus/NotificationSiteMenu";
+import { TerminalProgramIcon } from "@/components/terminal/TerminalProgramIcon";
 import { dayjs } from "@/lib/dayjs";
 import { navigateToNotification } from "@/lib/notification-navigation";
 import { cn } from "@/lib/utils";
@@ -116,6 +117,13 @@ export function NotificationItem({
             pageUrl={notification.source.origin}
             className="mt-px size-3.5"
           />
+        )}
+
+        {/* A terminal's program, as on its tab */}
+        {notification.source.kind === "terminal" && (
+          <span className="text-muted-foreground mt-px shrink-0">
+            <TerminalProgramIcon program={notification.source.program} />
+          </span>
         )}
 
         {/* Content */}

@@ -1,0 +1,91 @@
+/* The app-wide panels: the slab they and the right toolbar lie on, and the Resource Monitor's table. */
+
+/* The app-wide right side (AppScope): a slab apart from the worktree's layout, the app panel column
+   and the tools bar, flush with the window's edge. A step lighter than the chrome, a wider gap off
+   the worktree's cards (which stays the chrome's: the slab is drawn by ::before), square, with a
+   hairline and a faint shadow. The app panel lies on it with no card, painting in its color
+   (--card). */
+.app-scope {
+  --scope-surface: #ffffff;
+  --scope-rim: rgb(0 0 0 / 0.1);
+  --scope-shadow-color: rgb(0 0 0 / 0.12);
+  --scope-gap: calc(var(--gutter) * 1.5);
+  position: relative;
+  isolation: isolate;
+  padding-left: var(--scope-gap);
+  background: var(--card);
+}
+
+.dark .app-scope {
+  --scope-surface: #222428;
+  --scope-rim: rgb(255 255 255 / 0.08);
+  --scope-shadow-color: rgb(0 0 0 / 0.3);
+}
+
+.app-scope::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 var(--scope-gap);
+  background: var(--scope-surface);
+  pointer-events: none;
+  box-shadow:
+    -1px 0 0 var(--scope-rim),
+    -3px 0 10px -6px var(--scope-shadow-color);
+}
+
+.app-scope [data-app-column] {
+  --card: var(--scope-surface);
+}
+
+/* Switching app panels cross-fades them: the next fades in while the one switched away from fades
+   out over it (AppPanelColumn), quickly, so the switch doesn't look sharp. */
+@keyframes app-panel-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes app-panel-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.app-panel-entering {
+  animation: app-panel-in 160ms ease-out;
+}
+
+.app-panel-leaving {
+  z-index: 1;
+  pointer-events: none;
+  animation: app-panel-out 160ms ease-in forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-panel-entering,
+  .app-panel-leaving {
+    animation: none;
+  }
+}
+
+/* An app panel's header is the window's drag handle, as an empty tab row is; its controls take
+   their own clicks. */
+.app-panel-header :is(button, input, a) {
+  -webkit-app-region: no-drag;
+}
+
+/* The Resource Monitor's table (ResourceTable.tsx): its last column pads in further from the table's
+   right edge, its bars too, and the Name header from its left (the rows' tree already does). */
+.resource-table tr > td:last-child {
+  --cell-end: 0.5rem;
+  padding-right: 1rem;
+}
+
+.resource-table th:last-child {
+  padding-right: 0.5rem;
+}
+
+.resource-table th:first-child > div {
+  padding-left: 1.25rem;
+}

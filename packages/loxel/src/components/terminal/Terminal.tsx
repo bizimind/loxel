@@ -15,12 +15,13 @@ import { type WsClient, wsClientOf } from "@/api/client";
 import type { TerminalState } from "@/api/terminal-stream";
 import { usePanelServer, usePanelWorktree } from "@/components/dockview/panel-context";
 import { FindBar } from "@/components/ui/find-bar";
-import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { usePanelFind } from "@/hooks/usePanelFind";
+import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { toHexColor } from "@/lib/css-color";
 import { BUNDLED_FONT_FAMILY, type ResolvedFont, resolveFont } from "@/lib/font-settings";
 import { frontendLog } from "@/lib/frontend-logger";
 import { resolveTheme, xtermColorOptions } from "@/lib/loxel-theme";
+import { notifyPanelReady } from "@/lib/panel-focus";
 import { readThemeTokens } from "@/lib/theme-stylesheet";
 import { WINDOW_ID } from "@/lib/window-id";
 import { useFileIndexQuery } from "@/queries/use-file-index";
@@ -299,7 +300,7 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
 
-  usePanelActivationFocus(
+  usePanelFocusHandler(
     panelApi,
     useCallback(() => xtermRef.current?.focus(), []),
   );
@@ -461,8 +462,8 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       return true;
     });
 
-    // WebGL only while visible: hidden tabs don't count against Chromium's context cap. Switching
-    // renderers changes the cell size; the ResizeObserver refits when the panel is shown again.
+    // WebGL while shown, and while hidden within the window's context budget (webgl-renderer.ts).
+    // Switching renderers changes the cell size; the ResizeObserver refits when shown again.
     const webglRenderer = createWebglRenderer(terminal, terminalId, () => {
       if (attachedRef.current && activeRef.current && isOnScreen(panelApi)) {
         fitAndSendResize(wsRef.current, terminalId, terminal, fitAddon);
@@ -473,12 +474,10 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
       webglRenderer.setBidiText(s.terminal.bidiText),
     );
     // Deferred to act on where the state settles: saving a layout while a group is maximized shows
-    // and re-hides the other groups synchronously, which must not cost a WebGL context each time.
+    // and re-hides the other groups synchronously.
     const visibility = panelApi.onDidVisibilityChange(() => {
       queueMicrotask(() => {
-        if (disposed) return;
-        if (isOnScreen(panelApi)) webglRenderer.attach();
-        else webglRenderer.detach();
+        if (!disposed) webglRenderer.setShown(isOnScreen(panelApi));
       });
     });
 
@@ -491,9 +490,9 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
     void loadTerminalFont().then(() => {
       if (disposed) return;
       terminal.open(container);
-      if (panelApi.isVisible) webglRenderer.attach();
-      // Activation focus before open() is a no-op (xterm has no textarea yet), so re-apply it.
-      if (mayTakeFocus(panelApi)) terminal.focus();
+      webglRenderer.setShown(isOnScreen(panelApi));
+      // Focus asked for before open() found no textarea yet; it waits for this.
+      notifyPanelReady(panelApi.id);
       rafId = requestAnimationFrame(() => {
         fitAddon.fit();
         if (spawnTargetRef.current) {
@@ -694,19 +693,23 @@ export function Terminal({ terminalId, cwd, onClose, onCreateNew, panelApi }: Te
     fitAndSendResize(wsRef.current, terminalId, terminal, fitAddonRef.current);
   }, [font, terminalId, panelApi]);
 
-  // Focus terminal on click
-  const handleClick = useCallback(() => {
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    // On the padding, the press would then move focus to what holds the terminal
+    if (e.target === e.currentTarget) e.preventDefault();
     xtermRef.current?.focus();
   }, []);
 
   return (
     <div ref={rootRef} className="relative h-full w-full overflow-hidden">
+      {/* The padding is on a wrapper: the fit addon measures the element xterm opens in, padding
+          included, so padding there would cut off the last row. */}
       <div
-        ref={containerRef}
-        className="h-full w-full overflow-hidden p-2"
+        className="h-full w-full overflow-hidden p-3"
         style={{ backgroundColor: colors.theme.background }}
-        onMouseDown={handleClick}
-      />
+        onMouseDown={handleMouseDown}
+      >
+        <div ref={containerRef} className="h-full w-full overflow-hidden" />
+      </div>
       {findBarProps && <FindBar label="Find in terminal" {...findBarProps} />}
       <FrozenTerminalBanner terminalId={terminalId} />
     </div>

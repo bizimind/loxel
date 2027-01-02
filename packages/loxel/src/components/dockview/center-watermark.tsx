@@ -12,6 +12,7 @@ import { hostOf } from "@/components/browser/BrowserBookmarks";
 import { Favicon } from "@/components/browser/Favicon";
 import { addressBarUrl } from "@/components/browser/web-search";
 import { useLayoutServer } from "@/components/dockview/panel-context";
+import { WindowCap } from "@/components/panels/WindowCap";
 import { KeyBindingDisplay } from "@/components/ui/key-binding-display";
 import { showToast } from "@/components/ui/toast";
 import { frontendLog } from "@/lib/frontend-logger";
@@ -39,35 +40,39 @@ export function CenterWatermark(_props: IWatermarkPanelProps) {
     : QUICKSTART_PANELS.filter((def) => !def.needsWorktree);
 
   return (
-    // Centered while it fits, scrolled from its top in a short editor area.
-    <div className="bg-editor-surface h-full overflow-y-auto">
-      <div className="flex min-h-full items-center justify-center gap-10 py-6">
-        <img
-          src="/watermark.svg"
-          alt=""
-          className="h-20 w-20 opacity-85 invert select-none dark:opacity-100 dark:invert-0"
-          draggable={false}
-        />
+    <div className="bg-card flex h-full flex-col">
+      {/* An empty tab row: the editor area runs along the window's top edge. */}
+      <WindowCap />
+      {/* A card like a group's, centered while it fits, scrolled from its top in a short one. */}
+      <div className="bg-editor-surface corner-superellipse mx-(--gutter) mb-(--gutter) flex-1 overflow-y-auto rounded-(--card-radius) shadow-(--card-shadow)">
+        <div className="flex min-h-full items-center justify-center gap-10 py-6">
+          <img
+            src="/watermark.svg"
+            alt=""
+            className="h-20 w-20 opacity-85 invert select-none dark:opacity-100 dark:invert-0"
+            draggable={false}
+          />
 
-        {/* One grid for every row, so the fields line up after the longest label. */}
-        <div className="grid w-[28rem] max-w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1">
-          {panels.map((def) => (
-            <QuickAction
-              key={def.type}
-              icon={<def.icon className="size-4" />}
-              label={def.quickstartLabel}
-              onClick={() => window.dispatchEvent(new CustomEvent(def.createEvent))}
-              actionId={def.actionId ?? undefined}
-              field={
-                def.type === "terminal" ? (
-                  <CommandField worktreePath={worktreePath} />
-                ) : def.type === "browser" ? (
-                  <AddressField />
-                ) : undefined
-              }
-            />
-          ))}
-          {!worktreePath && <AddProjectAction />}
+          {/* One grid for every row, so the fields line up after the longest label. */}
+          <div className="grid w-[28rem] max-w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1">
+            {panels.map((def) => (
+              <QuickAction
+                key={def.type}
+                icon={<def.icon className="size-4" />}
+                label={def.quickstartLabel}
+                onClick={() => window.dispatchEvent(new CustomEvent(def.createEvent))}
+                actionId={def.actionId ?? undefined}
+                field={
+                  def.type === "terminal" ? (
+                    <CommandField worktreePath={worktreePath} />
+                  ) : def.type === "browser" ? (
+                    <AddressField />
+                  ) : undefined
+                }
+              />
+            ))}
+            {!worktreePath && <AddProjectAction />}
+          </div>
         </div>
       </div>
     </div>

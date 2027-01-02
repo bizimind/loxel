@@ -59,7 +59,7 @@ export function HistoryGraphs({ history, ...shared }: HistoryGraphsProps) {
   );
   const graph = { points, hovered, onHover: setHovered, ...shared };
   return (
-    <div className="border-border divide-border grid shrink-0 grid-cols-2 divide-x border-b text-xs">
+    <div className="divide-border grid cursor-default grid-cols-2 divide-x text-xs select-none">
       <HistoryGraph
         {...graph}
         icon={RESOURCE_ICONS.cpu}

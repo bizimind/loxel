@@ -50,7 +50,7 @@ interface Window {
     getBrowserPageUsage: (
       webContentsIds: number[],
     ) => Promise<import("@/electron/browser-page-protocol").BrowserPagesUsage>;
-    /** Tell main which tab one of this window's webviews is in. */
+    /** Tell main which tab one of this window's webviews is in, and the favicon it shows. */
     setBrowserPagePlace: (
       webContentsId: number,
       place: import("@/electron/browser-page-protocol").BrowserPagePlace,

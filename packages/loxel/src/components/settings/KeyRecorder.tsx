@@ -80,6 +80,8 @@ export function KeyRecorder({ actionId, onConfirm, onCancel }: KeyRecorderProps)
         ref={containerRef}
         tabIndex={0}
         onKeyDown={handleKeyDown}
+        // The shortcuts leave it every key (useKeybindings), also in the Settings app panel
+        data-key-recorder=""
         className="border-primary bg-muted text-foreground flex h-7 min-w-[140px] items-center rounded border px-2 text-xs ring-1 ring-blue-500/50 outline-none"
       >
         {binding ? (

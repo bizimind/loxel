@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatWorktreeRef, sameWorktreeRef, type WorktreeRef } from "@/api/worktree-ref";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
+import { ResizeHandle } from "@/components/ui/resize-handle";
 import { getTreeActionForEvent } from "@/hooks/useTreeKeyboardNav";
 import { focusSidebarEntryById, handleSidebarEntryKeyDown } from "@/lib/focus-navigation";
 import { focusAreaProps, SIDEBAR_ENTRY_ATTR, sidebarEntryProps } from "@/lib/focus-targets";
@@ -34,10 +35,10 @@ import {
 } from "@/store/projects";
 import { useWorktreeStore } from "@/store/worktrees";
 
+import { WindowCap } from "../panels/WindowCap";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import { LoxelLogoTile } from "../ui/loxel-logo";
 import { EnableNestingDialog } from "./EnableNestingDialog";
-import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { ICON_PX, iconLeft, iconLeftExpanded, railDepth, railWidth } from "./worktree-geometry";
 import { WorktreeTree } from "./WorktreeTree";
 
@@ -249,21 +250,30 @@ export function Sidebar() {
   return (
     <div
       className={cn(
-        "bg-card border-border relative flex flex-col border-r",
+        "bg-card relative flex flex-col",
         // Animate expand/collapse, but track the pointer directly while resizing
         dragWidth === null && "transition-[width] duration-150 ease-out",
       )}
       style={{ width: sidebarExpanded ? expandedWidth : collapsedWidth }}
+      data-expanded={sidebarExpanded || undefined}
       {...focusAreaProps("worktrees")}
     >
       {sidebarExpanded && (
-        <SidebarResizeHandle
-          width={expandedWidth}
+        <ResizeHandle
+          size={expandedWidth}
+          axis="x"
+          growsTowardEnd
+          label="Resize sidebar"
+          // Below the title row, which drags the window: the cap and the tab row beside it come later
+          // in the document, so their drag region would take the handle's top over anyway.
+          className="absolute top-(--title-row-h,36px) -right-0.5 bottom-0 w-1"
           onResize={setDragWidth}
           onResizeEnd={handleResizeEnd}
           onReset={handleResizeReset}
         />
       )}
+      {/* The traffic lights sit over it (a screenshot in a browser gets fakes, ScreenshotTrafficLights) */}
+      <WindowCap />
       {/* Project + worktree list */}
       <div
         className="flex-1 overflow-x-hidden overflow-y-auto pt-1"
@@ -276,7 +286,7 @@ export function Sidebar() {
             <button
               type="button"
               className={cn(
-                "hover:bg-primary/50 focus-visible:ring-ring flex w-full cursor-pointer items-center py-1.5 text-left transition-colors outline-none not-dark:mx-1 not-dark:w-[calc(100%-0.5rem)] not-dark:rounded-md not-dark:pl-1! focus-visible:ring-2 focus-visible:ring-inset",
+                "hover:bg-primary/50 focus-visible:ring-ring corner-superellipse mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center rounded-lg py-1.5 pl-1! text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset",
                 isHome && "bg-primary",
               )}
               style={{ paddingLeft: `${ROW_LEFT}px` }}
@@ -344,9 +354,9 @@ export function Sidebar() {
               {sidebarExpanded ? (
                 <div
                   className={cn(
-                    // Light insets the row with rounded corners like the worktree rows' highlight, taking
-                    // the inset out of its left padding (ROW_LEFT - 4px) so the icons keep their column
-                    "hover:bg-primary/50 group focus-visible:ring-ring relative flex cursor-pointer items-center px-2.5 py-1.5 transition-colors outline-none not-dark:mx-1 not-dark:rounded-md not-dark:pl-1! focus-visible:ring-2 focus-visible:ring-inset",
+                    // Inset with rounded corners like the worktree rows' highlight, taking the inset out
+                    // of its left padding (ROW_LEFT - 4px) so the icons keep their column
+                    "hover:bg-primary/50 group focus-visible:ring-ring corner-superellipse relative mx-1 flex cursor-pointer items-center rounded-lg px-2.5 py-1.5 pl-1! transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset",
                     isRootActive && "bg-primary",
                   )}
                   style={{ paddingLeft: `${ROW_LEFT}px` }}
@@ -437,7 +447,7 @@ export function Sidebar() {
         <div className={cn(projects.length > 0 && "mt-2")}>
           {sidebarExpanded ? (
             <div
-              className="text-muted-foreground hover:text-foreground hover:bg-primary/50 flex cursor-pointer items-center gap-2.5 px-2.5 py-2 transition-colors not-dark:mx-1 not-dark:rounded-md not-dark:px-1.5"
+              className="text-muted-foreground hover:text-foreground hover:bg-primary/50 corner-superellipse mx-1 flex cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-2 transition-colors"
               style={{ paddingLeft: "13px" }}
               onClick={openAddProjectWizard}
             >

@@ -70,9 +70,10 @@ describe("the processes of browser pages", () => {
     });
     openPage(second, 12, 120, () => [120], incognito);
     openPage(first, 13, 130, () => [130]);
-    tell(first, 10, place("w1"));
+    const faviconUrl = "https://10.test/icon.png";
+    tell(first, 10, { ...place("w1"), faviconUrl });
     tell(second, 11, place("w2"));
-    tell(second, 12, place("w2"));
+    tell(second, 12, { ...place("w2"), faviconUrl });
     // Not this window's page, and not a place.
     tell(second, 13, place("w2"));
     tell(first, 13, { windowId: 1 });
@@ -83,15 +84,17 @@ describe("the processes of browser pages", () => {
         webContentsId: 10,
         worktreePath,
         pids: [100, 101],
-        tab: { windowId: "w1", id: "panel", title: "Page 10" },
+        isFrozen: false,
+        tab: { windowId: "w1", id: "panel", title: "Page 10", url: "https://10.test/", faviconUrl },
       },
       {
         webContentsId: 11,
         worktreePath,
         pids: [110],
-        tab: { windowId: "w2", id: "panel", title: "Page 11" },
+        isFrozen: false,
+        tab: { windowId: "w2", id: "panel", title: "Page 11", url: "https://11.test/" },
       },
-      { webContentsId: 12, worktreePath, pids: [120], tab: null },
+      { webContentsId: 12, worktreePath, pids: [120], isFrozen: false, tab: null },
     ]);
   });
 });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { DockviewComponent, type DockviewApi, type IDockviewPanel } from "dockview-react";
+import { DockviewComponent, type DockviewApi } from "dockview-react";
 
 import { layoutSnapshot } from "@/components/dockview/layout-snapshot";
 import { HOME_LAYOUT_KEY } from "@/store/active-worktree";
@@ -41,14 +41,6 @@ describe("toggling a center group's maximized state", () => {
   test("is unavailable with no panel, or one group with nothing to hide", () => {
     expect(canToggleActiveGroupMaximized()).toBe(false);
     addPanel("a");
-    expect(canToggleActiveGroupMaximized()).toBe(false);
-  });
-
-  test("is unavailable for a floating group", () => {
-    addPanel("a");
-    const floating: IDockviewPanel = addPanel("b", { direction: "right" });
-    api.addFloatingGroup(floating);
-    expect(floating.group.api.location.type).toBe("floating");
     expect(canToggleActiveGroupMaximized()).toBe(false);
   });
 

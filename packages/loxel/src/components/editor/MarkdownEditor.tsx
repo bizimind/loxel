@@ -43,7 +43,7 @@ import {
   useDiskSyncedContent,
   useFormatOnSave,
 } from "@/hooks/use-disk-synced-content";
-import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { frontendLog } from "@/lib/frontend-logger";
 import { mergeFrontmatter, splitFrontmatter } from "@/lib/frontmatter";
 import { dispatchLoxelEvent } from "@/lib/loxel-events";
@@ -55,6 +55,7 @@ import {
   topLevelBlockRanges,
 } from "@/lib/markdown-source-preservation";
 import { openPath } from "@/lib/open-path";
+import { notifyPanelReady } from "@/lib/panel-focus";
 import { rawLineToProsePosition } from "@/lib/prosemirror-position";
 import { createMinimalReplaceTransaction } from "@/lib/prosemirror-replace";
 import { threeWayMerge } from "@/lib/three-way-merge";
@@ -289,7 +290,7 @@ export function MarkdownEditor({
   const containerRef = useRef<HTMLDivElement>(null);
   const crepeRef = useRef<Crepe | null>(null);
 
-  usePanelActivationFocus(
+  usePanelFocusHandler(
     panelApi,
     useCallback(() => {
       crepeRef.current?.editor.action((ctx) => ctx.get(editorViewCtx).focus());
@@ -532,7 +533,6 @@ export function MarkdownEditor({
                 if (!cancelled) scrollCursorNearTop(view);
               });
             }
-            if (mayTakeFocus(panelApi)) view.focus();
           } else {
             const savedPos = editorSelectionCache.get(effectCacheKey);
             if (savedPos !== undefined) {
@@ -545,11 +545,12 @@ export function MarkdownEditor({
               const end = doc.content.size;
               const placeCaret = view.state.tr.setSelection(Selection.near(doc.resolve(end)));
               view.dispatch(keepSourcesClosed(placeCaret));
-              if (mayTakeFocus(panelApi)) view.focus();
             }
           }
 
           mountedRef.current = true;
+          // With the caret placed: a request for focus made before the editor existed waits for it.
+          notifyPanelReady(panelApi.id);
           return view.dom.parentElement;
         });
 
@@ -719,7 +720,7 @@ export function MarkdownEditor({
         const pos = Math.min(targetPos, doc.content.size);
         view.dispatch(view.state.tr.setSelection(Selection.near(doc.resolve(pos))));
         scrollCursorNearTop(view);
-        if (mayTakeFocus(panelApi)) view.focus();
+        notifyPanelReady(panelApi.id);
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps

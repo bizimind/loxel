@@ -6,6 +6,7 @@ import { readFile, readlink } from "node:fs/promises";
 import { basename } from "node:path";
 
 import { PS_ENV, isStoppedState, parseProcessStart } from "@/lib/process-tree";
+import { identifyProgram } from "@/lib/terminal-programs";
 
 import {
   MACOS_DISCARDS_CHILDREN,
@@ -53,6 +54,8 @@ export interface ProcessDetails {
   /** The name of its program's file. Only on Linux, and if it can be read. */
   fileName?: string;
   command: string;
+  /** The known program it is. Found here, since `command` does not tell where arguments end. */
+  program?: string;
   memoryBytes: number;
   /** Only for another user's process on macOS, whose CPU time `ps` can read and Loxel cannot. */
   psCpuSeconds?: number;
@@ -145,6 +148,7 @@ async function readMacDetails(
     details.set(pid, {
       name: nameOf(args[0] ?? ""),
       command: limitCommand(args.join(" ").trim()),
+      program: identifyProgram(args),
       memoryBytes: usage.footprintBytes,
     });
   }
@@ -171,6 +175,7 @@ async function readDetailsWithPs(pids: readonly number[]): Promise<Map<number, P
       name: process.name,
       // For a process without a name, `ps` prints part of its environment, which can hold secrets.
       command: process.name === NO_NAME ? "" : limitCommand(command),
+      program: process.name === NO_NAME ? undefined : identifyProgram(command.split(" ")),
       memoryBytes: process.residentBytes,
       psCpuSeconds: parseCpuTime(time),
     });
@@ -200,6 +205,7 @@ async function readLinuxDetails(
           name,
           ...(file === null ? {} : { fileName: linuxFileName(file) }),
           command: limitCommand(command || name),
+          program: identifyProgram(cmdline.split("\0")),
           memoryBytes: parseLinuxMemory(status),
         };
         return [[pid, details] as const];

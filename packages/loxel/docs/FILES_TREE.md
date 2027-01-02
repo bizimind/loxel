@@ -79,6 +79,7 @@ When built-in keyboard handling is enabled, keyboard input is resolved through t
 - `tree.collapseOrFocusParent` collapses an expanded directory or focuses its parent. Default: `ArrowLeft`.
 - `tree.toggleExpanded` toggles the focused directory. Default: `Space`.
 - `tree.open` opens focused files and toggles focused directories. Default: `Enter`.
+- `tree.openMenu` opens the focused row's context menu, by sending the row a `contextmenu` event. Default: `Shift+F10`.
 - `tree.rename` is exposed for panels that support inline rename. Defaults: `F2`, `Shift+F6`.
 - Type-ahead: a printable character without Cmd/Ctrl/Alt that no tree action takes moves focus to the next visible row whose `data-tree-name` starts with it (case-insensitive, wrapping around). Characters typed within 500ms of each other build up one prefix, which may include keys bound to tree actions such as Space; repeating one character steps through the names starting with it. Any tree action ends the prefix. A compacted row matches on its first segment.
 

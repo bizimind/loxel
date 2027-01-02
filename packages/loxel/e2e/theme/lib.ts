@@ -122,11 +122,11 @@ export async function api(path: string, init?: { method?: string; body?: unknown
 export async function waitForLoxel(page: Page): Promise<void> {
   // The link sets the cookie that lets this page through Vite's proxy, then leads to BASE_URL.
   await page.goto(accessLink());
-  await page.getByText("Loxel").first().waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Settings" }).waitFor({ state: "visible" });
   await settle(page);
   const gitButton = page.locator('[title="Git"]').first();
   if (!(await gitButton.isVisible())) {
-    const sidebar = page.locator(".border-border.flex.flex-col.border-r").first();
+    const sidebar = page.locator('[data-focus-area="worktrees"]').first();
     const firstProject = sidebar
       .locator(
         'button[title]:not([title="Home"]):not([title="Add project"]):not([title="Collapse sidebar"]):not([title="Expand sidebar"])',
@@ -152,6 +152,24 @@ export function trackRequests(page: Page): void {
   page.on("request", (r) => inflight.add(r));
   page.on("requestfinished", (r) => inflight.delete(r));
   page.on("requestfailed", (r) => inflight.delete(r));
+}
+
+/**
+ * Click a tool panel's toggle by its title. The side panels' toggles hide in a notch that opens on
+ * hover, so those are hovered open first, then left closed again before the shot.
+ */
+export async function clickPanelToggle(page: Page, title: string): Promise<void> {
+  const notchToggle = page.locator(`.side-notch [title="${title}"]`);
+  if ((await notchToggle.count()) === 0) {
+    await page.locator(`[title="${title}"]`).first().click();
+    return;
+  }
+  await page.locator(".side-notch").hover();
+  await notchToggle.click();
+  await page.mouse.move(page.viewportSize()!.width / 2, page.viewportSize()!.height / 2);
+  await page.waitForFunction(
+    () => (document.querySelector(".side-notch")?.getBoundingClientRect().width ?? 0) < 20,
+  );
 }
 
 /** Wait until no HTTP request has been in flight for 400 ms (at most 10 s), then fonts and paint. */
