@@ -1,17 +1,24 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import type { ServerWebSocket } from "bun";
+
+import { writeExecutable } from "@/test/executable";
 
 import type { ExternalTypeChecker } from "./python-lsp-manager";
 
 // Interpreter overrides live in the store database; keep the tests' state out of the real one.
 const stateDir = await mkdtemp(join(tmpdir(), "python-lsp-state-"));
 process.env.LOXEL_STATE_DIR = stateDir;
-const { PYTHON_REPO_TRUST_RESTRICTION, PythonLspManager, pythonSettings } =
-  await import("./python-lsp-manager");
+const {
+  PYTHON_REPO_TRUST_RESTRICTION,
+  PYTHON_SHIM_REPO_TRUST_RESTRICTION,
+  PythonLspManager,
+  pathWithoutPythonShims,
+  pythonSettings,
+} = await import("./python-lsp-manager");
 const { getRepoTrustStatus, setRepoTrusted } = await import("./repo-trust");
 const { setPythonOverride } = await import("./python-override-store");
 const { refreshPythonEnv } = await import("./python-env");
@@ -256,6 +263,14 @@ class UnresolvedEnvManager extends PythonLspManager {
   }
 }
 
+/** A manager whose answer to basedpyright's `python` configuration request can be asked directly. */
+class ConfigurationProbe extends PythonLspManager {
+  pythonSection(wtPath: string, repoTrusted: boolean): Promise<unknown> {
+    type Session = Parameters<InstanceType<typeof PythonLspManager>["workspaceConfiguration"]>[0];
+    return this.workspaceConfiguration({ wtPath, repoTrusted } as Session, "python");
+  }
+}
+
 /** Start a client on `wt` and wait for the first finished analysis of main.py. */
 async function analyzeMain(
   wt: string,
@@ -443,3 +458,82 @@ describe.skipIf(!canRun)("PythonLspManager with basedpyright", () => {
     TEST_TIMEOUT_MS,
   );
 });
+
+describe.skipIf(python3 === null || process.platform === "win32")(
+  "pythonSettings and shims",
+  () => {
+    /** A version manager's shim stand-in: notes where it ran, then runs the real interpreter. */
+    async function makeShim(dir: string): Promise<string> {
+      const shim = join(dir, "shims", "python3");
+      await writeExecutable(
+        shim,
+        `#!/bin/sh\npwd -P >> "$(dirname "$0")/ran"\nexec '${python3}' "$@"\n`,
+      );
+      return shim;
+    }
+
+    const ranFrom = async (shim: string) =>
+      (
+        await Bun.file(join(shim, "..", "ran"))
+          .text()
+          .catch(() => "")
+      )
+        .trim()
+        .split("\n");
+
+    test("an untrusted repository gets the interpreter behind a shim, asked from the filesystem root", async () => {
+      const wt = await makeWorktree();
+      const shim = await makeShim(root ?? "");
+      const env = { source: "system", pythonPath: shim, envPath: null } as const;
+      const settings = await pythonSettings(env, wt, false);
+      const asked = Bun.spawnSync(
+        [python3 ?? "", "-I", "-c", "import sys; print(sys.executable)"],
+        { cwd: "/" },
+      );
+      expect(settings).toEqual({ pythonPath: await realpath(asked.stdout.toString().trim()) });
+      expect(await ranFrom(shim)).toEqual(["/"]);
+    });
+
+    test("an untrusted repository runs no shim inside the worktree", async () => {
+      const wt = await makeWorktree();
+      const shim = await makeShim(wt);
+      const env = { source: "system", pythonPath: shim, envPath: null } as const;
+      expect(await pythonSettings(env, wt, false)).toEqual({ venvPath: wt });
+      expect(await ranFrom(shim)).toEqual([""]);
+    });
+
+    test("an untrusted repository's PATH keeps no shim for basedpyright to fall back to", async () => {
+      await makeWorktree();
+      const shimsDir = join(await makeShim(root ?? ""), "..");
+      const linked = join(root ?? "", "bin");
+      await mkdir(linked);
+      await symlink(join(shimsDir, "python3"), join(linked, "python3"));
+      const system = join(root ?? "", "system", "bin");
+      await writeExecutable(join(system, "python3"));
+      const PATH = [shimsDir, linked, "relative/bin", system].join(delimiter);
+      expect(pathWithoutPythonShims(PATH)).toBe(system);
+    });
+
+    test("an untrusted repository reports a shim only where the project selects a version", async () => {
+      const wt = await makeWorktree();
+      setPythonOverride(wt, await makeShim(root ?? ""));
+      const restrictions = async () => {
+        await new ConfigurationProbe().pythonSection(wt, false);
+        return getRepoTrustStatus(wt).restrictions;
+      };
+      expect(await restrictions()).toEqual([]);
+      await writeFile(join(wt, ".tool-versions"), "nodejs 22\n");
+      expect(await restrictions()).toEqual([]);
+      await writeFile(join(wt, ".tool-versions"), "nodejs 22\npython 3.13\n");
+      expect(await restrictions()).toEqual([PYTHON_SHIM_REPO_TRUST_RESTRICTION]);
+    });
+
+    test("a trusted repository gets the shim itself", async () => {
+      const wt = await makeWorktree();
+      const shim = await makeShim(root ?? "");
+      const env = { source: "system", pythonPath: shim, envPath: null } as const;
+      expect(await pythonSettings(env, wt, true)).toEqual({ pythonPath: shim });
+      expect(await ranFrom(shim)).toEqual([""]);
+    });
+  },
+);

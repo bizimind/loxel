@@ -14,6 +14,7 @@ import {
   type Session,
   session,
   shell,
+  systemPreferences,
   type WebFrameMain,
   webContents,
 } from "electron";
@@ -405,7 +406,8 @@ async function createWindow(): Promise<BrowserWindow> {
     title: "Loxel",
     titleBarStyle: "hiddenInset",
     tabbingIdentifier: "loxel",
-    trafficLightPosition: { x: 12, y: 9 },
+    // Centered in the 36px row the center's tabs and the side columns' caps (WindowCap) share.
+    trafficLightPosition: { x: 12, y: 11 },
     // A click on a backgrounded window also reaches the renderer, so the clicked panel takes
     // focus on the same click that activates the window.
     acceptFirstMouse: true,
@@ -1084,6 +1086,13 @@ const DEBUGGING_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe"];
 if (app.isPackaged && DEBUGGING_SWITCHES.some((name) => app.commandLine.hasSwitch(name))) {
   console.error("Loxel does not start with remote debugging. Use `loxel --browser-use` instead.");
   process.exit(1);
+}
+// In a focused text field macOS maps ⌃⌘←/→/↓ to writing direction commands, which beep whatever
+// the page does with the key (the panel moves) unless writing direction shortcuts are turned on,
+// as adding a right-to-left input source (Hebrew, Arabic) does (electron/electron#2617). Set
+// before any key is typed.
+if (process.platform === "darwin") {
+  systemPreferences.registerDefaults({ NSAllowsBaseWritingDirectionKeyBindings: true });
 }
 // A hidden demo is a background app: no Dock icon, no menu bar, never activated.
 if (IS_DEMO_HIDDEN) app.setActivationPolicy("accessory");

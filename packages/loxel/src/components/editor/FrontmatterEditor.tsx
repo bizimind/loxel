@@ -216,7 +216,7 @@ export function FrontmatterEditor({
   // No frontmatter — show add button
   if (value === null) {
     return (
-      <div className="border-border flex items-center border-b px-3 py-1">
+      <div className="flex items-center px-3 py-1">
         <button
           onClick={handleAdd}
           className="text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs"

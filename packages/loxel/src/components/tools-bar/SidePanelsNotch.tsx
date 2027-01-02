@@ -1,0 +1,73 @@
+import { useEffect, useRef, useState } from "react";
+
+import { focusAreaProps } from "@/lib/focus-targets";
+import { usePanelBadgeStore } from "@/store/panel-badges";
+import { useWorktreeToolsBar } from "@/store/worktree-tools-bar";
+
+import { ToolbarItem } from "./ToolbarItem";
+import { ToolbarActivePill, ToolbarDropSlot, ToolbarZone } from "./ToolbarZone";
+
+/** How long the pointer rests on the grip before the notch opens, so passing over it doesn't. */
+const OPEN_DELAY_MS = 90;
+/** How long the notch stays open after the pointer leaves, so grazing its edge doesn't close it. */
+const CLOSE_DELAY_MS = 80;
+
+/** Whether the pointer means the notch open: after a short rest on it, until a moment after it left. */
+function usePointerIntent() {
+  const [open, setOpen] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const settle = (next: boolean, delay: number) => {
+    clearTimeout(timer.current);
+    if (next === open) return;
+    timer.current = setTimeout(() => setOpen(next), delay);
+  };
+
+  return {
+    open,
+    onPointerEnter: () => settle(true, OPEN_DELAY_MS),
+    onPointerLeave: () => settle(false, CLOSE_DELAY_MS),
+    onPointerDown: () => settle(true, 0),
+  };
+}
+
+/**
+ * The side panels' toggles (the left zone's): a small grip cut into the left edge of the first card,
+ * which grows into a notch holding the toggles once the pointer rests on it, while one of them has
+ * keyboard focus, or while one of them is dragged to reorder it (toolbars.css). It sits on the work
+ * area's edge, so it cuts into whichever card comes first: a side panel, or the editor area when none
+ * is open. The whole notch is the drop target for its toggles. The grip carries a dot while a closed
+ * panel has a badge, since the toggles' own dots are hidden with them.
+ */
+export function SidePanelsNotch() {
+  const leftEntries = useWorktreeToolsBar((s) => s.leftEntries);
+  const activeLeft = useWorktreeToolsBar((s) => s.activeLeftPanel);
+  const hasBadge = usePanelBadgeStore((s) =>
+    leftEntries.some(({ panelId }) => panelId !== activeLeft && (s.counts[panelId] ?? 0) > 0),
+  );
+  const { open, ...pointer } = usePointerIntent();
+
+  return (
+    <ToolbarZone
+      toolbar="left"
+      className="side-notch"
+      // The notch's open height fits its items (toolbars.css)
+      style={{ "--notch-items": leftEntries.length } as React.CSSProperties}
+      data-open={open || undefined}
+      {...pointer}
+      {...focusAreaProps("left-bar")}
+    >
+      {/* While closed, a margin beside the notch that counts as on it (toolbars.css) */}
+      <span className="side-notch-reach" aria-hidden />
+      <span className="side-notch-grip" data-badge={hasBadge || undefined} aria-hidden />
+      <div className="side-notch-tools toolbar-drop-area toolbar-active-scope">
+        <ToolbarActivePill kind="zone" />
+        {leftEntries.map((e) => (
+          <ToolbarItem key={e.panelId} id={e.panelId} />
+        ))}
+        <ToolbarDropSlot />
+      </div>
+    </ToolbarZone>
+  );
+}

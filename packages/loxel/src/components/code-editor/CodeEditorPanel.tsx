@@ -23,7 +23,7 @@ import {
 import { codeFontOptions, useCodeFontOptions } from "@/hooks/useCodeFontOptions";
 import { useFirstLoadGate } from "@/hooks/useFirstLoadGate";
 import { inlayHintsOption, useInlayHintsOption } from "@/hooks/useInlayHintsOption";
-import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { CODE_EDITOR_OPTIONS } from "@/lib/code-editor-options";
 import { computeLineEdits } from "@/lib/compute-line-edits";
 import { detectIndentation } from "@/lib/detect-indentation";
@@ -34,6 +34,7 @@ import { editorFileUri } from "@/lib/live-editor-model";
 import { fileSchemeLanguages } from "@/lib/lsp-clients";
 import { addSaveAction } from "@/lib/monaco-save-action";
 import { getMonacoThemeName, toMonacoLanguage } from "@/lib/monaco-theme";
+import { notifyPanelReady } from "@/lib/panel-focus";
 import { resolveLanguage } from "@/lib/resolve-language";
 import { requestSchemasForOpenFiles } from "@/lib/schema-sync";
 import { inspectTokenAtPosition } from "@/lib/textmate-inspector";
@@ -182,7 +183,7 @@ export function CodeEditorPanel({
   const inspectorWidgetRef = useRef<TextMateScopeInspector | null>(null);
   const inspectorOpenRef = useRef(false);
 
-  usePanelActivationFocus(
+  usePanelFocusHandler(
     panelApi,
     useCallback(() => editorRef.current?.focus(), []),
   );
@@ -202,7 +203,8 @@ export function CodeEditorPanel({
     return requestAnimationFrame(() => {
       editor.revealLineInCenter(ln);
       editor.setPosition({ lineNumber: ln, column: col });
-      if (mayTakeFocus(panelApi)) editor.focus();
+      // Focus only if asked for (an open without focus leaves the user where they are).
+      notifyPanelReady(panelApi.id);
       mountedRef.current = true;
       // A one-time jump: left in the params it would repeat when the layout is next restored, and
       // the same jump asked for again would change no prop and do nothing.
@@ -373,9 +375,9 @@ export function CodeEditorPanel({
     });
 
     editorRef.current = editor;
+    // A request for focus made before the editor existed waits for it.
+    notifyPanelReady(panelApi.id);
     if (waitedForContent.current) {
-      // `usePanelActivationFocus` found no editor when the panel opened.
-      if (mayTakeFocus(panelApi)) editor.focus();
       // The content arrived with the model, so the disk-content effect below finds nothing to do.
       if (diskContent !== null) setDetectedIndentation(detectIndentation(diskContent));
     }
@@ -641,7 +643,7 @@ export function CodeEditorPanel({
     if (!editor || !line) return;
     editor.revealLineInCenter(line);
     editor.setPosition({ lineNumber: line, column: column ?? 1 });
-    if (mayTakeFocus(panelApi)) editor.focus();
+    notifyPanelReady(panelApi.id);
     panelApi.updateParameters({ line: undefined, column: undefined });
   }, [line, column, panelApi]);
 
@@ -818,8 +820,9 @@ export function CodeEditorPanel({
       )}
       {/* min-h-0/min-w-0 let the flex child shrink below Monaco's intrinsic content size;
           without this, the container reports a stale height and Monaco can't re-layout
-          when the Dockview panel or window is resized smaller. */}
-      <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
+          when the Dockview panel or window is resized smaller. The margin keeps the scrollbar and
+          overview ruler clear of the card's rounded corners. */}
+      <div ref={containerRef} className="my-1 mr-1 min-h-0 min-w-0 flex-1 overflow-hidden" />
     </div>
   );
 }

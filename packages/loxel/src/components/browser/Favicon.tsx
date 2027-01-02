@@ -42,18 +42,20 @@ function useFaviconSrc(
 /**
  * A page's favicon, or a globe while it has none or it fails to load. `pageUrl` is the page it
  * belongs to: a favicon of that page's origin loads with the site's cookies (an incognito tab's
- * page's, with the incognito session's).
+ * page's, with the incognito session's). `badge` goes over the favicon, not over the globe.
  */
 export function Favicon({
   url,
   pageUrl,
   incognito = false,
   className,
+  badge,
 }: {
   url: string | undefined;
   pageUrl?: string;
   incognito?: boolean;
   className?: string;
+  badge?: React.ReactNode;
 }) {
   const src = useFaviconSrc(url, pageUrl, incognito);
   // The source that failed, so a new one gets its own try.
@@ -61,7 +63,7 @@ export function Favicon({
   if (!src || src === failedSrc) {
     return <GlobeIcon className={cn("size-3.5 shrink-0", className)} />;
   }
-  return (
+  const favicon = (
     <img
       src={src}
       alt=""
@@ -70,5 +72,12 @@ export function Favicon({
       className={cn("size-3.5 shrink-0", className)}
       onError={() => setFailedSrc(src)}
     />
+  );
+  if (!badge) return favicon;
+  return (
+    <span className="relative shrink-0">
+      {favicon}
+      {badge}
+    </span>
   );
 }

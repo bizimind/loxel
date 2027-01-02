@@ -1,4 +1,5 @@
 import type { PanelShot } from "../lib";
+import { resizeZone } from "./_dock";
 
 /** The Project Files context menu on a file, with its "Open In" submenu open. */
 const shot: PanelShot = {
@@ -11,19 +12,7 @@ const shot: PanelShot = {
     const root = page.locator(`[data-tree-path="${fixture}"]`);
     await root.waitFor({ state: "visible" });
 
-    // The tool panel opens narrow; drag its sash so file names are readable.
-    const sash = page.locator(".dv-sash.dv-enabled").filter({ visible: true });
-    const panelRight = await root.evaluate((el) => el.getBoundingClientRect().right);
-    for (const handle of await sash.all()) {
-      const box = await handle.boundingBox();
-      if (!box || Math.abs(box.x - panelRight) > 12 || box.height < 200) continue;
-      const y = box.y + box.height / 2;
-      await page.mouse.move(box.x + box.width / 2, y);
-      await page.mouse.down();
-      await page.mouse.move(340, y, { steps: 8 });
-      await page.mouse.up();
-      break;
-    }
+    await resizeZone(page, "left", 340);
 
     const src = page.locator(`[data-tree-path="${fixture}/src"]`);
     if ((await src.getAttribute("data-tree-expanded")) === null) await src.click();

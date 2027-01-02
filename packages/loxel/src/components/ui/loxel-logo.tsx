@@ -22,7 +22,7 @@ function LoxelGlyph() {
 
 /**
  * Loxel's logo as the app shows it: a tile in `currentColor` with the `L` cut out in the card color
- * and the blue `×`. The top bar's brand.
+ * and the blue `×`.
  */
 export function LoxelLogo({
   className,

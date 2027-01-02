@@ -12,7 +12,7 @@ const shot: PanelShot = {
     await editor.locator(".cm-content", { hasText: "RecommendationRequest" }).first().waitFor();
     await editor.getByText("Data pipeline").first().waitFor({ state: "visible" });
     // Expand the collapsed frontmatter block so its YAML shows.
-    const panel = ctx.page.locator(".dv-groupview:visible", { has: editor }).first();
+    const panel = ctx.page.locator(".panel-content-host:visible", { has: editor }).first();
     await panel.getByText("Frontmatter", { exact: true }).first().click();
     await panel.getByText("in-progress").first().waitFor({ state: "visible" });
     await ctx.settle();

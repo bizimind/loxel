@@ -1,0 +1,118 @@
+/* The window around its panels: drag regions, the chrome's shape and colors, the tool zones' slide
+   and the panel headers. Loaded after index.css, which has the tokens these use. */
+
+/* The window has no title bar. Marked elements drag the window instead: the side columns' caps
+   (WindowCap) and the center's tab rows along the window's top edge (window-drag-headers.ts), where
+   only the empty space after the tabs drags and tabs and header buttons stay clickable and
+   draggable. While something is dragged inside the window they take drops again. */
+[data-window-drag] {
+  -webkit-app-region: drag;
+}
+
+.dv-tabs-and-actions-container[data-window-drag] > :not(.dv-void-container),
+:root[data-dragging] [data-window-drag] {
+  -webkit-app-region: no-drag;
+}
+
+/* What floats over the title row takes its own clicks: the side panels' notch, and what is portalled to the body after the app (menus, popovers, dialogs, toasts). Electron
+   applies drag regions in document order, so these, coming later, cut themselves out. */
+.side-notch,
+body > :not(#root) {
+  -webkit-app-region: no-drag;
+}
+
+/* The window's shape: one chrome surface (the card color: sidebar, tools bars, tab rows, tool
+   panels, status bar) with no lines on it, and each editor group a rounded card in the editor's
+   color, set off by a gutter. */
+:root {
+  --gutter: 5px;
+  --card-radius: 12px;
+  /* Cast downward and kept inside the gutter: a group clips at its edge, and a shadow above a card
+     would cut its active tab off from it. */
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 5px -1px rgb(0 0 0 / 0.08);
+  /* The top edges of the cards and active tabs, like the edge of a pane of glass: in light themes
+     a cool frosted grey (white would not show on the light chrome), in dark ones light from the top
+     (below) */
+  --rim-light: #e3e9edf2;
+}
+
+.dark {
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.45), 0 2px 5px -1px rgb(0 0 0 / 0.4);
+  --rim-light: rgb(255 255 255 / 0.1);
+}
+
+/* While the window doesn't have focus (useWindowFocused.ts), the chrome dims, as a native window's
+   does; the cards keep their colors (they set their own --card). Tab rows dim with it in
+   dockview-theme.css. */
+:root[data-window-blurred] {
+  --card: var(--surface-muted);
+}
+
+.dark[data-window-blurred] {
+  --card: color-mix(in srgb, var(--surface-1), var(--surface-muted));
+}
+
+/* A tool zone (ZoneLayout.tsx) slides in and out from the window's edge as it opens and closes:
+   its size runs between 0 and its own. Not while its edge is dragged, which it follows at once.
+   Closed, its content is hidden once the slide ends, so nothing in it takes focus. */
+[data-zone] {
+  --zone-slide: 220ms cubic-bezier(0.2, 0, 0, 1);
+  transition:
+    width var(--zone-slide),
+    min-width var(--zone-slide),
+    height var(--zone-slide),
+    min-height var(--zone-slide);
+}
+
+[data-zone][data-resizing] {
+  transition: none;
+}
+
+[data-zone]:not([data-open]) > .zone-clip {
+  visibility: hidden;
+  transition: visibility 0s 220ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-zone],
+  [data-zone]:not([data-open]) > .zone-clip {
+    transition: none;
+  }
+}
+
+/* A panel header's icon tile (PanelHeader.tsx) gets a ring in the focused tab's underline color
+   while focus is in its panel: where ⌃⇧ arrows or a click moved it. As focus comes in it pops,
+   springing up and settling back; focus moving within the panel doesn't replay it. Not while the
+   window is in the background, when nothing shows focus. */
+.panel-header-tile {
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+  transition: outline-color 120ms ease;
+}
+
+:root:not([data-window-blurred])
+  :is([data-zone-panel], [data-app-panel]):focus-within
+  .panel-header-tile {
+  outline-color: var(--ring);
+  animation: panel-tile-pop 380ms cubic-bezier(0.3, 0, 0.3, 1);
+}
+
+@keyframes panel-tile-pop {
+  35% {
+    scale: 1.12;
+  }
+  70% {
+    scale: 0.97;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-window-blurred])
+    :is([data-zone-panel], [data-app-panel]):focus-within
+    .panel-header-tile {
+    animation: none;
+  }
+}

@@ -6,7 +6,8 @@ Behavior contract of the Project Explorer (the "Project Files" panel, `ProjectFi
 
 From top to bottom the panel shows:
 
-- a header with the worktree path, shortened to `~/…` under the home folder (its copy button copies the full path), and a button that reveals the active editor's file;
+- the side panels' header ([ToolPanelHeader.tsx](../src/components/panels/ToolPanelHeader.tsx)) with a button that reveals the active editor's file;
+- the worktree path, shortened to `~/…` under the home folder (its copy button copies the full path), on a row of its own under the header so the header is as tall as every side panel's;
 - a **Drafts** section listing detached draft files (`DetachedFileNode`), when there are any;
 - one `FilesTree` (see [FILES_TREE.md](FILES_TREE.md)) whose roots are the active worktree, then each folder in the **Others** section, then each individually opened Others file. The Others heading is rendered with `renderRootHeader` above the first root after the worktree.
 
@@ -151,6 +152,7 @@ Keyboard behavior:
 - typing a name prefix jumps to the next visible matching row, as in `FilesTree`
 - `tree.open` opens focused files and toggles focused directories; default `Enter`
 - `tree.rename` starts inline rename for focused rows that are not fixed; defaults `F2` and `Shift+F6`
+- `tree.openMenu` opens the focused row's context menu, as in `FilesTree`; default `Shift+F10`
 - canceling inline rename restores focus to the renamed row
 - `Cmd+Z` / `Cmd+Shift+Z` undo and redo file operations
 - `Cmd+X`, `Cmd+C` and `Delete` / `Backspace` act on the selected row unless it is fixed; `Cmd+V` pastes into the selected directory (or the selected file's directory), never into a draft or an Others file

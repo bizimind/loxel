@@ -173,8 +173,10 @@ function CommitRow({
   return (
     <div
       className={cn(
-        "absolute right-0 left-0 flex h-8 cursor-pointer items-center text-xs transition-colors duration-100",
-        selected ? "bg-primary" : "hover:bg-muted/60 dark:hover:bg-primary/50",
+        // The highlight is inset and rounded, drawn behind the cells (the row is its stacking
+        // context), so the row itself keeps the geometry the graph's lines are laid out on.
+        "absolute right-0 left-0 isolate flex h-8 cursor-pointer items-center text-xs before:absolute before:inset-x-1 before:inset-y-px before:-z-10 before:rounded-lg before:transition-colors before:duration-100 before:[corner-shape:superellipse(1.75)]",
+        selected ? "before:bg-primary" : "hover:before:bg-muted/60 dark:hover:before:bg-primary/50",
       )}
       style={{ top: y - 16 }}
       onClick={onClick}

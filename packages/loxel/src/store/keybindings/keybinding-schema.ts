@@ -179,6 +179,7 @@ export const LOXEL_DEFAULT_TEMPLATE: BindingTemplate = buildTemplate({
   "tree.toggleExpanded": ["Space"],
   "tree.open": ["Enter"],
   "tree.rename": ["F2", "Shift+F6"],
+  "tree.openMenu": ["Shift+F10"],
   "editor.changeIndentation": [],
   ...Object.fromEntries(toolchainStatuses.map(({ selectAction }) => [selectAction.id, []])),
   // Code actions, enabled only in an editor whose language server offers them. Quick Fix and

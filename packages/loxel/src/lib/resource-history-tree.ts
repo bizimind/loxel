@@ -12,12 +12,14 @@ import {
   type MonitorTab,
   NOTHING,
   placed,
+  placeInternals,
   type Places,
   projectNodes,
   type ResourceGroup,
   type ResourceNames,
   type ResourceNode,
   type Usage,
+  withPlaces,
 } from "./resource-tree";
 
 export interface HistoryTreeOptions {
@@ -90,6 +92,7 @@ export function buildHistoryTree(
   { names, tabs, hidden }: HistoryTreeOptions,
 ): ResourceNode[] {
   const places: Places = new Map();
+  const internals: Places = new Map();
   const loxel: ResourceNode[] = [];
   const detached: ResourceNode[] = [];
   /** The peaks of the rows that add up others, by the id of the row. */
@@ -104,7 +107,7 @@ export function buildHistoryTree(
     const { kind, worktreePath, name, program } = row;
     const place = (node: ResourceNode) => {
       if (worktreePath === null) loxel.push(node);
-      else placed(places, worktreePath, node);
+      else placed(internals, worktreePath, node);
     };
     if (kind === "detached") {
       if (hidden.has("detached")) continue;
@@ -165,6 +168,7 @@ export function buildHistoryTree(
     }
   }
 
+  placeInternals(places, internals);
   const tree = [
     ...projectNodes(places, names),
     ...(detached.length > 0
@@ -184,5 +188,5 @@ export function buildHistoryTree(
           peak: (!isPartial && peaks.get(node.id)) || null,
           children: node.children.map(withPeaks),
         };
-  return tree.map(withPeaks);
+  return withPlaces(tree.map(withPeaks));
 }

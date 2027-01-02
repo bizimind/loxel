@@ -286,9 +286,17 @@ jobs:
         run: |
           set -euo pipefail
           AUTH=(--key /tmp/AuthKey.p8 --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
-          STATUS=$(xcrun notarytool wait "$ID" --output-format json "${AUTH[@]}" | jq -r .status)
+          # One dropped request to Apple ends the wait without a status, which would throw away the
+          # whole build: ask again about the same submission. A rejection has a status.
+          STATUS=
+          for attempt in 1 2 3 4 5; do
+            STATUS=$(xcrun notarytool wait "$ID" --output-format json "${AUTH[@]}" | jq -r '.status // empty') || true
+            [ -z "$STATUS" ] || break
+            echo "::warning::No answer about the CLI's notarization (attempt $attempt of 5)"
+            sleep $((attempt * 10))
+          done
           if [ "$STATUS" != "Accepted" ]; then
-            echo "::error::CLI notarization ended $STATUS"
+            echo "::error::CLI notarization ended ${STATUS:-without an answer from Apple}"
             xcrun notarytool log "$ID" "${AUTH[@]}"
             exit 1
           fi
