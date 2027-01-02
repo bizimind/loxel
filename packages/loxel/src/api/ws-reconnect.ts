@@ -37,6 +37,7 @@ const SENT_AFTER_RECONNECT: Record<WsClientMessage["type"], boolean> = {
   terminal_detach: false,
   terminal_resize: false,
   terminal_ack: false,
+  terminal_colors: false,
   terminal_destroy: true,
   close_external_file: true,
   register_external_files: false,

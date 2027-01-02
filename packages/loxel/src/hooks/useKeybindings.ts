@@ -9,9 +9,15 @@ import { useEffect } from "react";
 
 import { isInCenterArea } from "@/lib/focus-navigation";
 import { onFocusTargetsChange } from "@/lib/focus-target-registry";
+import { warmAdjacentTabs } from "@/lib/tab-cycling";
 import { onWebviewFocus } from "@/lib/webview-focus";
 import type { KeyCombo } from "@/store/keybindings/key-combo";
-import { eventToKeyCombo, getBindingSteps, isModifierKey } from "@/store/keybindings/key-combo";
+import {
+  eventToKeyCombo,
+  getBindingSteps,
+  heldModifiers,
+  isModifierKey,
+} from "@/store/keybindings/key-combo";
 import { useKeybindingStore } from "@/store/keybindings/keybinding-store";
 import { isMacWindowTilingKeystroke } from "@/store/keybindings/mac-window-tiling";
 import {
@@ -111,7 +117,11 @@ export function useKeybindings(): void {
         cancelPendingChord();
         return;
       }
-      if (e.isComposing || isModifierKey(e.key)) return;
+      if (isModifierKey(e.key)) {
+        if (!e.repeat) warmAdjacentTabs(heldModifiers(e));
+        return;
+      }
+      if (e.isComposing) return;
 
       // Don't intercept bare keypresses in text inputs — only modifier combos — unless they
       // complete a chord in progress.

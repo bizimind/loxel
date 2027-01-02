@@ -17,6 +17,8 @@
 import type { IBuffer, IBufferCell, IBufferLine } from "@xterm/xterm";
 import bidiFactory, { type BidiCharTypeName } from "bidi-js";
 
+import { CELL_WORDS, cellText, type ScreenRow, widthOf } from "@/terminal-screen/screen-row";
+
 const bidi = bidiFactory();
 
 /** How one row is drawn: what `WebglAddon.setRowTransform` takes (see webgl-renderer.ts). */
@@ -123,18 +125,39 @@ export function computeRowTransform(
 ): RowTransform | undefined {
   const line = buffer.getLine(row);
   if (!line) return undefined;
-  const text = line.translateToString(false, 0, cols);
+  return transformOf(line.translateToString(false, 0, cols), cols, () => readGlyphs(line, cols));
+}
+
+/** The same for a row of a streamed screen (src/terminal-renderer/). */
+export function computeScreenRowTransform(row: ScreenRow): RowTransform | undefined {
+  const cols = row.cells.length / CELL_WORDS;
+  const glyphs: Glyph[] = [];
+  let text = "";
+  for (let x = 0; x < cols; x++) {
+    const previous = glyphs.at(-1);
+    if (widthOf(row.cells[x * CELL_WORDS]!) === 0 && previous) {
+      previous.columns.push(x);
+      continue;
+    }
+    const chars = cellText(row, x);
+    text += chars || " ";
+    glyphs.push({ start: x, columns: [x], chars });
+  }
+  return transformOf(text, cols, () => glyphs);
+}
+
+function transformOf(text: string, cols: number, read: () => Glyph[]): RowTransform | undefined {
   if (!RTL_CHAR.test(text)) return undefined;
   const key = `${cols}:${text}`;
   const cached = cache.get(key);
   if (cached) return cached;
-  const transform = orderRow(line, cols);
+  const transform = orderRow(read());
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value ?? "");
   cache.set(key, transform);
   return transform;
 }
 
-function orderRow(line: IBufferLine, cols: number): RowTransform {
+function orderRow(glyphs: readonly Glyph[]): RowTransform {
   const mirrored = new Map<number, string>();
   const visualToLogical: number[] = [];
   let piece: Glyph[] = [];
@@ -142,7 +165,7 @@ function orderRow(line: IBufferLine, cols: number): RowTransform {
     for (const glyph of orderPiece(piece, mirrored)) visualToLogical.push(...glyph.columns);
     piece = [];
   };
-  for (const glyph of readGlyphs(line, cols)) {
+  for (const glyph of glyphs) {
     if (!isBoxDrawing(glyph.chars.codePointAt(0) ?? 0)) {
       piece.push(glyph);
       continue;

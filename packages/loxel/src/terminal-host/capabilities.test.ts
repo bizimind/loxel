@@ -159,6 +159,36 @@ describe("capabilities", () => {
     expect(older.received.map((message) => message.type)).toEqual(["initialize"]);
   });
 
+  test("an older host that streams no screens is not asked for them", async () => {
+    const older = await startFakeHost({
+      protocol: "1.3.0",
+      hostBuildId: "older",
+      pid: process.pid,
+      capabilities: ["foregroundProcess", "endedSessions"],
+    });
+    const client = await connect(older.socketPath);
+    const request = {
+      id: crypto.randomUUID(),
+      epoch: crypto.randomUUID(),
+      argv: ["/bin/sh"],
+      cwd: "/tmp",
+      env: {},
+      cols: 80,
+      rows: 24,
+      scrollbackLines: 100,
+      meta: {},
+    };
+    await client.spawn(request);
+
+    expect(client.screens.supports(request.id)).toBe(false);
+    const subscription = { subscription: 1, link: 1, rate: 60, have: null };
+    client.screens.subscribe({ id: request.id, ...subscription });
+    client.screens.restart(1);
+    client.screens.setReplies(request.id, null);
+    await client.list();
+    expect(older.received.map((message) => message.type)).toEqual(["initialize", "spawn", "list"]);
+  });
+
   test("a newer host's capabilities this server does not know go unused", async () => {
     const id = crypto.randomUUID();
     const hello = {

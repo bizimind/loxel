@@ -19,6 +19,7 @@
 import type { ChildLogger } from "@/api/log-entry-model";
 import { encodeInputFrame, parseOutputFrame } from "@/api/terminal-stream";
 import { awakeTimeout } from "@/lib/awake-timer";
+import { SCREEN_MSG } from "@/terminal-screen/screen-frame";
 
 import type { HostConnection } from "./host-connection";
 import {
@@ -38,6 +39,7 @@ import type {
 import { HostMessageSchema, RESULT_SCHEMAS, sharedCapabilities } from "./protocol";
 import type { FrameBody } from "./protocol-framing";
 import { encodeFrame, encodeJsonFrame } from "./protocol-framing";
+import { SocketScreens } from "./socket-screens";
 import type {
   ForegroundProcesses,
   TerminalAttachRequest,
@@ -61,7 +63,8 @@ type RequestType = keyof typeof RESULT_SCHEMAS;
  * from when its first connection is up). A spawn or list it does not answer in time fails, and the
  * host is unresponsive. An attach keeps waiting: its panel is told the host is unresponsive, and
  * gets the session once the host answers. A `foreground_processes` request fails alone, since its
- * `ps` can be slow on a busy machine while the host itself is fine.
+ * `ps` can be slow on a busy machine while the host itself is fine, and so do the requests about a
+ * screen, since a long history takes a while to go through.
  */
 export const REQUEST_TIMEOUTS_MS = {
   spawn: 10_000,
@@ -73,7 +76,12 @@ export const REQUEST_TIMEOUTS_MS = {
    * it.
    */
   foreground_processes: 5000,
+  screen_search: 10_000,
+  screen_text: 10_000,
 } as const satisfies Record<RequestType, number>;
+
+/** The requests whose timeout says that the host itself is in trouble. */
+const VITAL_REQUESTS: ReadonlySet<RequestType> = new Set(["spawn", "list", "attach"]);
 
 /** Delays between attempts to restore a connection to a host that is still running. */
 const RECONNECT_DELAYS_MS = [0, 250, 1000, 5000];
@@ -161,6 +169,13 @@ export class SocketTerminalHost implements TerminalHost {
   private sessionsKnown: boolean;
   /** Why the latest restore failed. */
   private restoreError: unknown = null;
+  readonly screens = new SocketScreens({
+    supports: (id) => this.supports("screens") && this.sessions.has(id),
+    hasCapability: () => this.supports("screens"),
+    send: (message) => this.sendJson(message),
+    sendBinary: (message) => this.send(encodeFrame(message)),
+    request: (type, message, parse) => this.request(type, message, parse),
+  });
   private readonly log: ChildLogger;
   private readonly perfLog: ChildLogger;
 
@@ -326,6 +341,7 @@ export class SocketTerminalHost implements TerminalHost {
 
   destroy(id: string): void {
     this.sessions.delete(id);
+    this.screens.forget(id);
     this.sendJson({ type: "destroy", id });
   }
 
@@ -463,6 +479,7 @@ export class SocketTerminalHost implements TerminalHost {
     this.connection = null;
     this.outbox = [];
     this.sessions.clear();
+    this.screens.forgetAll();
     const error = this.goneError();
     for (const requestId of [...this.pending.keys()]) this.settle(requestId)?.reject(error);
     for (const listener of this.goneListeners) listener();
@@ -528,7 +545,7 @@ export class SocketTerminalHost implements TerminalHost {
     }
     this.settle(requestId);
     // Restoring a connection counts it as one failed attempt, logged as such.
-    if (request.type !== "foreground_processes" && !request.internal) {
+    if (VITAL_REQUESTS.has(request.type) && !request.internal) {
       if (this.unresponsiveSince === null) this.markUnresponsive(`it ${failure}`);
       else this.log.warn(`The terminal host ${failure}`, { hostBuildId: this.hello?.hostBuildId });
     }
@@ -581,7 +598,10 @@ export class SocketTerminalHost implements TerminalHost {
   private onBody(connection: HostConnection, body: FrameBody): void {
     if (this.connection !== connection) return;
     if (body.kind === "binary") {
-      this.onOutput(body.bytes);
+      const { bytes } = body;
+      if (bytes[0] === SCREEN_MSG.frame || bytes[0] === SCREEN_MSG.history) {
+        this.emit({ type: "screen", message: bytes });
+      } else this.onOutput(bytes);
       return;
     }
     const parsed = HostMessageSchema.safeParse(body.value);
@@ -635,8 +655,10 @@ export class SocketTerminalHost implements TerminalHost {
         return;
       }
       case "exit": {
-        if (this.sessions.get(message.id)?.epoch === message.epoch)
+        if (this.sessions.get(message.id)?.epoch === message.epoch) {
           this.sessions.delete(message.id);
+          this.screens.noteEnded(message.id);
+        }
         this.emit(message);
         return;
       }
@@ -844,6 +866,9 @@ export class SocketTerminalHost implements TerminalHost {
     // Requests the closed connection did not answer, then what was sent meanwhile, in order.
     for (const request of this.pending.values()) {
       if (request.sent) connection.send(request.frame);
+    }
+    if (this.supports("screens")) {
+      for (const message of this.screens.restoring()) connection.send(encodeJsonFrame(message));
     }
     this.flushOutbox(connection);
     this.log.info(`Reconnected to the terminal host (${running.size} sessions)`);

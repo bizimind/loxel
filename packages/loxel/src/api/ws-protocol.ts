@@ -1,4 +1,5 @@
 import type { OpenTerminalRequest } from "@/open-request";
+import type { TerminalColors } from "@/terminal-screen/palette";
 
 import type { AgentOrigin, AgentTerminalsState } from "./agent-terminal-model";
 import type { RefInfo, StatusInfo, WorktreeStatusInfo } from "./git-models";
@@ -131,7 +132,8 @@ export type WsMessage =
   | { type: "error"; message: string; wtPath?: string }
   | ({ type: "terminal_exit"; id: string } & TerminalEnd)
   | ({ type: "terminal_notice"; id: string } & TerminalNotice)
-  | ({ type: "terminal_state" } & TerminalState)
+  /** `insteadOfScreens`: the answer to an attach with `screens` that the session's host cannot do. */
+  | ({ type: "terminal_state"; insteadOfScreens?: true } & TerminalState)
   /**
    * The terminal's PTY size, sent to every client attached to it but the active one (the one that
    * last claimed it, or attached with no other client attached), which render at that size; also
@@ -239,7 +241,17 @@ export type WsClientMessage =
       rows: number;
       sinceEpoch?: string;
       sinceOffset?: number;
+      /**
+       * Set by a client that wants the session's screens, which its worker subscribes to
+       * (api/screen-protocol.ts), instead of its output: the colors it shows the terminal in. A
+       * session whose terminal host streams no screens is answered with a `terminal_state` all the
+       * same, and so does a server from before this field: the client then has to show it with an
+       * xterm.
+       */
+      screens?: TerminalColors;
     } & TerminalSpawnTarget)
+  /** A client that gets screens shows the terminal in other colors. */
+  | { type: "terminal_colors"; id: string; colors: TerminalColors }
   /** Stop streaming output to this client; the session keeps running. Sent on unmount. */
   | { type: "terminal_detach"; id: string }
   /**

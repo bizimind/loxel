@@ -29,7 +29,7 @@ import { CommentsPanel } from "@/components/panels/CommentsPanel";
 import { FileTreePanel } from "@/components/panels/FileTreePanel";
 import { LogsPanel } from "@/components/panels/LogsPanel";
 import { ProjectFilesPanel } from "@/components/panels/ProjectFilesPanel";
-import { Terminal } from "@/components/terminal/Terminal";
+import { TerminalPanel } from "@/components/terminal/TerminalPanel";
 import type { PatchDiffParams } from "@/lib/panel-creators";
 import { CENTER_PANELS, SIDEBAR_PANELS, type PanelId } from "@/store/panel-config";
 
@@ -129,11 +129,13 @@ function CompareFilesPanelComponent(
 
 /** Terminal panel in the center group. `cwd` is set only when the shell starts outside the worktree. */
 function TerminalPanelComponent(
-  props: IDockviewPanelProps<{ terminalId: string; worktreePath?: string; cwd?: string }>,
+  props: IDockviewPanelProps<{ terminalId?: string; worktreePath?: string; cwd?: string }>,
 ) {
+  // A saved layout that lost it: there is no session to show.
+  if (!props.params.terminalId) return null;
   return (
     <PanelWorktreeProvider worktreePath={props.params.worktreePath}>
-      <Terminal
+      <TerminalPanel
         terminalId={props.params.terminalId}
         cwd={props.params.cwd}
         onClose={() => props.api.close()}

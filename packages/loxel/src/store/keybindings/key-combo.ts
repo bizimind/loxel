@@ -152,14 +152,23 @@ function buildKeyCombo(
   key: string,
   code: string | undefined,
 ): KeyCombo {
-  const parts: string[] = [];
-  if (meta) parts.push("Cmd");
-  if (ctrl) parts.push("Ctrl");
-  if (alt) parts.push("Alt");
-  if (shift) parts.push("Shift");
+  const parts = modifierNames(meta, ctrl, alt, shift);
   parts.push(canonicalKeyName(key, code, alt));
   return parts.join("+") as KeyCombo;
 }
+
+function modifierNames(meta: boolean, ctrl: boolean, alt: boolean, shift: boolean): string[] {
+  const names: string[] = [];
+  if (meta) names.push("Cmd");
+  if (ctrl) names.push("Ctrl");
+  if (alt) names.push("Alt");
+  if (shift) names.push("Shift");
+  return names;
+}
+
+/** The modifiers held during an event, as a KeyCombo begins with them. */
+export const heldModifiers = (e: KeyboardEvent): string =>
+  modifierNames(e.metaKey, e.ctrlKey, e.altKey, e.shiftKey).join("+");
 
 /**
  * Convert a KeyboardEvent to a normalized KeyCombo string.

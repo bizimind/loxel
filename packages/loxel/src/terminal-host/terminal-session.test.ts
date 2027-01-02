@@ -35,6 +35,8 @@ function createRecorder() {
       case "osc":
         osc.push({ code: event.code, data: event.data });
         return;
+      case "screen":
+        throw new Error("Nobody subscribed to the screen");
       default: {
         const unknownEvent: never = event;
         throw new Error(`Unexpected event ${JSON.stringify(unknownEvent)}`);

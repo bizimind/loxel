@@ -22,6 +22,7 @@ export function TerminalSection() {
   const activatePythonEnv = useSettingsStore((s) => s.terminal.activatePythonEnv);
   const whenQuitting = useSettingsStore((s) => s.terminal.whenQuitting);
   const bidiText = useSettingsStore((s) => s.terminal.bidiText);
+  const fastRendering = useSettingsStore((s) => s.terminal.fastRendering);
   const updateTerminal = useSettingsStore((s) => s.updateTerminal);
 
   // Local string state allows free typing; commit to store on blur.
@@ -160,6 +161,22 @@ export function TerminalSection() {
         <p className="text-muted-foreground text-[10px]">
           Show right-to-left text, such as Hebrew and Arabic, in reading order. Copied text is
           unchanged. Turn off for programs that already reorder it themselves, such as Emacs.
+        </p>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2">
+          <label className="text-muted-foreground text-xs">Fast Rendering (Preview)</label>
+          <Switch
+            checked={fastRendering}
+            onCheckedChange={(checked) => updateTerminal({ fastRendering: checked })}
+            className="ml-auto"
+          />
+        </div>
+        <p className="text-muted-foreground text-[10px]">
+          Keep Loxel smooth with many busy terminals on screen: they are drawn in the background,
+          and hidden ones use no resources. Applies to open terminals at once. Terminals started
+          before an update may need a restart.
         </p>
       </div>
     </div>

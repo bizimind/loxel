@@ -15,8 +15,13 @@ import { focusWithin, holdsFocus } from "./dom-focus";
 import { isPanelFocusHeld } from "./focus-hold";
 import { PANEL_AUTOFOCUS_ATTR, PANEL_HEADER_ATTR, panelHost } from "./focus-targets";
 
-/** Focuses the panel's widget; returns false when it had nothing to focus (e.g. still loading). */
-type PanelFocusHandler = () => boolean;
+/**
+ * Focuses the panel's widget; returns false when it had nothing to focus (e.g. still loading), and
+ * "soon" when it calls `notifyPanelReady` within a frame to be asked again. Moving focus makes the
+ * browser lay out the page at once, which is slow in the middle of a change of the layout: a panel
+ * that answers "soon" has it done once, with the frame.
+ */
+type PanelFocusHandler = () => boolean | "soon";
 
 const handlers = new Map<string, PanelFocusHandler>();
 
@@ -51,7 +56,7 @@ export function registerPanelFocus(panelId: string, focus: PanelFocusHandler): (
 export function focusRegisteredPanel(panelId: string): boolean {
   const before = document.activeElement;
   const focused = handlers.get(panelId)?.() ?? false;
-  return focused && document.activeElement !== before;
+  return focused === "soon" || (focused && document.activeElement !== before);
 }
 
 /**
@@ -128,8 +133,10 @@ function attempt(request: FocusRequest): boolean {
   if (!panelHoldsFocus(request)) {
     const handler = handlers.get(request.panelId);
     const content = contentOf(request);
-    if (handler) handler();
-    else if (request.visible && content) {
+    if (handler) {
+      // It stays the pending request, for the panel's `notifyPanelReady`.
+      if (handler() === "soon") return true;
+    } else if (request.visible && content) {
       focusWithin(content, { preferred: PANEL_AUTOFOCUS_ATTR, skip: `[${PANEL_HEADER_ATTR}]` });
     }
   }

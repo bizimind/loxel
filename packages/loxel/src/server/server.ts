@@ -9,6 +9,7 @@ import type { ServerWebSocket } from "bun";
 import type { StatusInfo, WorktreeEntry } from "@/api/git-models";
 import { HOME_KEY } from "@/api/home-model";
 import type { DirEntry } from "@/api/project-files-model";
+import { SCREENS_SOCKET_PATH, subscriptionsIn } from "@/api/screen-protocol";
 import {
   type TabsCommand,
   type TabsCommandResult,
@@ -28,6 +29,7 @@ import { newSessionSecret } from "@/app-session";
 import { CENTER_LAYOUT_SCOPE, layoutSessionKey } from "@/lib/layout-key-schema";
 import { STOPPING_SERVER_WAIT_MS, type ShutdownTerminals } from "@/parent-channel-protocol";
 import { TerminalHostPool, currentHostBuildId } from "@/terminal-host";
+import { TerminalColorsSchema } from "@/terminal-screen/palette";
 import { isStorableFavicon } from "@/url-utils";
 
 import { AgentTerminals } from "./agent-terminals";
@@ -75,6 +77,7 @@ import { handleRequest, versionInfo } from "./routes";
 import { SchemaConsent } from "./schema-consent";
 import { SchemaDownloads } from "./schema-downloads";
 import { SchemaService } from "./schema-service";
+import { ScreenRelay } from "./screen-relay";
 import { initSecretStore } from "./secret-store";
 import { serverIdentity } from "./server-identity";
 import { createServerPerfMonitor } from "./server-perf-monitor";
@@ -1262,7 +1265,9 @@ const terminalManager = new TerminalManager(terminalHosts, {
     });
     broadcastAll({ type: "notification_added", data: notification });
   },
+  onScreen: (message) => screenRelay.forward(message),
   onSessionsChanged: () => {
+    screenRelay.sessionsChanged();
     broadcastAll({ type: "terminals_changed" });
     browserControl.sessionsChanged();
   },
@@ -1282,6 +1287,12 @@ programWatcher.start();
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
+/** Terminals' screens, from their hosts to the windows' render workers. */
+const screenRelay = new ScreenRelay({
+  screens: terminalHosts.screens,
+  streamsScreens: (id) => terminalManager.streamsScreens(id),
+});
+
 const AGENT_TERMINAL_WORKTREES_STORE_KEY = "agent-terminal-worktrees";
 /** The terminals agents asked for while the user has to answer, and where they always run. */
 const agentTerminals = new AgentTerminals({
@@ -1498,6 +1509,7 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
           scrollbackLines: msg.scrollbackLines,
           sinceEpoch: msg.sinceEpoch,
           sinceOffset: msg.sinceOffset,
+          colors: msg.screens,
         })
         .catch((err: unknown) => {
           log.error("Failed to attach terminal", { terminalId: msg.id, error: err });
@@ -1519,6 +1531,13 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
     case "terminal_resize": {
       const sink = clients.get(ws)?.terminals.get(msg.id);
       if (sink) terminalManager.resize(msg.id, sink, msg.cols, msg.rows);
+      break;
+    }
+
+    case "terminal_colors": {
+      const sink = clients.get(ws)?.terminals.get(msg.id);
+      const colors = TerminalColorsSchema.safeParse(msg.colors);
+      if (sink && colors.success) terminalManager.setColors(msg.id, sink, colors.data);
       break;
     }
 
@@ -1622,7 +1641,12 @@ function forgetTerminal(id: string): void {
 /** Deliver a terminal session's messages to one socket attached to it. */
 function createTerminalSink(ws: ServerWebSocket<WsData>, id: string): TerminalSink {
   return {
-    sendState: (state) => sendTo(ws, { type: "terminal_state", ...state }),
+    sendState: (state, insteadOfScreens) =>
+      sendTo(ws, {
+        type: "terminal_state",
+        ...state,
+        ...(insteadOfScreens ? { insteadOfScreens } : {}),
+      }),
     sendOutput: ({ frame }) => ws.send(frame),
     sendExit: (end) => sendTo(ws, { type: "terminal_exit", id, ...end }),
     sendNotice: (notice) => sendTo(ws, { type: "terminal_notice", id, ...notice }),
@@ -1930,6 +1954,12 @@ async function serveRequest(
     return undefined;
   }
 
+  if (url.pathname === `/${SCREENS_SOCKET_PATH}`) {
+    const data = { type: "screens" as const, subscriptions: subscriptionsIn(url) };
+    if (upgrade(req, data)) return undefined;
+    return new Response("WebSocket upgrade failed", { status: 400 });
+  }
+
   if (url.pathname === "/ws") {
     const upgraded = upgrade(req, { type: "app" as const });
     if (!upgraded) {
@@ -1992,6 +2022,10 @@ const server = Bun.serve<WsData>({
         ws.close(1001, "Server shutting down");
         return;
       }
+      if (ws.data.type === "screens") {
+        screenRelay.open(ws, ws.data.subscriptions);
+        return;
+      }
       if (idleTimer) {
         clearTimeout(idleTimer);
         idleTimer = null;
@@ -2018,6 +2052,10 @@ const server = Bun.serve<WsData>({
       const worktreeLsp = worktreeLspData(ws);
       if (worktreeLsp) {
         worktreeLsp.manager.destroySession(ws);
+        return;
+      }
+      if (ws.data.type === "screens") {
+        screenRelay.close(ws);
         return;
       }
       unsubscribeAllWorktrees(ws);
@@ -2047,6 +2085,15 @@ const server = Bun.serve<WsData>({
       const worktreeLsp = worktreeLspData(ws);
       if (worktreeLsp) {
         if (typeof message === "string") worktreeLsp.manager.handleMessage(ws, message);
+        return;
+      }
+      if (ws.data.type === "screens") {
+        try {
+          if (typeof message === "string") screenRelay.receive(ws, JSON.parse(message));
+          else screenRelay.receiveBinary(ws, message);
+        } catch (err) {
+          log.error("Failed to read a message about screens", { error: err });
+        }
         return;
       }
       if (typeof message === "string") {

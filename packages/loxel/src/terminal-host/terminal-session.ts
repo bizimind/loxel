@@ -7,13 +7,16 @@
  */
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal as HeadlessTerminal } from "@xterm/headless";
-import type { Subprocess } from "bun";
 
 import type { ChildLogger } from "@/api/log-entry-model";
 import { clampScrollbackLines, clampTerminalSize } from "@/api/terminal-limits";
 import type { TerminalState } from "@/api/terminal-stream";
 import { BIN_OUTPUT_HEADER_SIZE, encodeOutputFrame } from "@/api/terminal-stream";
+import type { TerminalColors } from "@/terminal-screen/palette";
 
+import { terminalColorReply } from "./color-reply";
+import { ScreenSource } from "./screen-source";
+import { ScreenStream } from "./screen-stream";
 import type { TerminalHostEvent } from "./terminal-host";
 import { OSC_NOTIFICATION_CODES } from "./terminal-host";
 
@@ -30,9 +33,57 @@ export type TerminalSessionEvent = Exclude<
   { type: "exit" | "ended" | "lost" | "unresponsive" }
 >;
 
+/** What a session starts, and where its output goes. */
+export interface SessionProgramRequest {
+  argv: readonly string[];
+  cwd: string;
+  env: Readonly<Record<string, string>>;
+  cols: number;
+  rows: number;
+  /** The bytes may be reused once this returns. */
+  onData: (data: Uint8Array) => void;
+}
+
+/** A session's program and its PTY. */
+export interface SessionProgram {
+  readonly pid: number;
+  /** Resolves with the exit code once the process is gone. */
+  readonly exited: Promise<number>;
+  write(data: Uint8Array): void;
+  resize(cols: number, rows: number): void;
+  /** Close the PTY and kill the program, which may already have ended. */
+  hangUp(): void;
+}
+
+/** Start `argv` on a PTY of its own. */
+export function startPtyProgram(request: SessionProgramRequest): SessionProgram {
+  const { argv, cwd, env, cols, rows, onData } = request;
+  const proc = Bun.spawn([...argv], {
+    cwd,
+    env,
+    terminal: { cols, rows, data: (_terminal, data) => onData(data) },
+  });
+  return {
+    pid: proc.pid,
+    exited: proc.exited,
+    write: (data) => proc.terminal?.write(data),
+    resize: (newCols, newRows) => proc.terminal?.resize(newCols, newRows),
+    hangUp: () => {
+      try {
+        proc.terminal?.close();
+        proc.kill();
+      } catch {
+        // Process may already be dead
+      }
+    },
+  };
+}
+
 /** What the process running the sessions provides them. */
 export interface TerminalSessionRuntime {
   log: ChildLogger;
+  /** Starts each session's program; the benchmark replays recordings here instead. */
+  startProgram?: (request: SessionProgramRequest) => SessionProgram;
   /** Wraps each PTY spawn, a synchronous `Bun.spawn`, for the host's spawn accounting. */
   measureSpawn?: <T>(spawn: () => T) => T;
   /** Overrides for tests. */
@@ -49,11 +100,16 @@ export interface TerminalSessionOptions {
   cols: number;
   rows: number;
   scrollbackLines: number;
+  /** See `setReplies`. */
+  replyColors?: TerminalColors | undefined;
   runtime: TerminalSessionRuntime;
   emit: (event: TerminalSessionEvent) => void;
   /** The program ended on its own, after any final resync of a paused client. */
   onExit: (exitCode: number) => void;
 }
+
+const textEncoder = new TextEncoder();
+const NOTHING = new Uint8Array();
 
 /** Identifies one attach of a client, from `TerminalSession.attach()`. */
 export type AttachToken = symbol;
@@ -143,9 +199,17 @@ export class TerminalSession {
   /** Resolves with the program's exit code once the process is gone. */
   readonly exited: Promise<number>;
 
-  private readonly proc: Subprocess;
+  private readonly program: SessionProgram;
   private readonly emulator: HeadlessTerminal;
   private readonly serializer: SerializeAddon;
+  /** What reads the emulator's screen, and streams it to the renderers subscribed to it. */
+  readonly source: ScreenSource;
+  readonly screens: ScreenStream;
+  /**
+   * The colors to answer the program's queries with, while its renderer leaves that to the host;
+   * null while a client that parses the output answers them.
+   */
+  private replyColors: TerminalColors | null;
   private readonly ring: OutputRing;
   private readonly highWater: number;
   private readonly lowWater: number;
@@ -175,6 +239,7 @@ export class TerminalSession {
     this.id = options.id;
     this.epoch = options.epoch;
     this.log = runtime.log;
+    this.replyColors = options.replyColors ?? null;
     const size = clampTerminalSize(options.cols, options.rows);
     this.cols = size.cols;
     this.rows = size.rows;
@@ -187,28 +252,40 @@ export class TerminalSession {
       rows: size.rows,
       scrollback: clampScrollbackLines(options.scrollbackLines),
       allowProposedApi: true,
+      // As the terminal's that programs know: they can ask.
+      cursorBlink: true,
     });
     this.serializer = new SerializeAddon();
     this.emulator.loadAddon(this.serializer);
     this.registerOscHandlers();
+    this.emulator.onData((reply) => {
+      if (this.replyColors) this.write(textEncoder.encode(reply));
+    });
+    this.source = new ScreenSource(this.emulator, (index, override) => {
+      if (!this.replyColors) return;
+      this.write(textEncoder.encode(terminalColorReply(index, override, this.replyColors)));
+    });
+    this.screens = new ScreenStream(this.source, (_subscription, message) =>
+      options.emit({ type: "screen", message }),
+    );
 
+    const start = runtime.startProgram ?? startPtyProgram;
     const spawn = () =>
-      Bun.spawn([...options.argv], {
+      start({
+        argv: options.argv,
         cwd: options.cwd,
         env: options.env,
-        terminal: {
-          cols: size.cols,
-          rows: size.rows,
-          data: (_terminal, data) => this.onPtyData(data),
-        },
+        cols: size.cols,
+        rows: size.rows,
+        onData: (data) => this.onPtyData(data),
       });
     try {
-      this.proc = runtime.measureSpawn ? runtime.measureSpawn(spawn) : spawn();
+      this.program = runtime.measureSpawn ? runtime.measureSpawn(spawn) : spawn();
     } catch (err) {
       this.emulator.dispose();
       throw err;
     }
-    this.exited = this.proc.exited;
+    this.exited = this.program.exited;
     this.exited
       .then((exitCode) => this.onExited(exitCode))
       .catch((err: unknown) => {
@@ -217,7 +294,7 @@ export class TerminalSession {
   }
 
   get pid(): number {
-    return this.proc.pid;
+    return this.program.pid;
   }
 
   /** Total output bytes produced so far. */
@@ -310,7 +387,7 @@ export class TerminalSession {
 
   /** Keyboard input or terminal replies from the client, written to the PTY verbatim. */
   write(data: Uint8Array): void {
-    this.proc.terminal?.write(data);
+    this.program.write(data);
   }
 
   resize(requestedCols: number, requestedRows: number): void {
@@ -318,8 +395,42 @@ export class TerminalSession {
     if (cols === this.cols && rows === this.rows) return;
     this.cols = cols;
     this.rows = rows;
-    this.proc.terminal?.resize(cols, rows);
+    this.screens.resizing();
+    this.program.resize(cols, rows);
     this.emulator.resize(cols, rows);
+    // The lines may have been wrapped anew.
+    this.source.renumber();
+    this.screens.resized();
+  }
+
+  setReplies(colors: TerminalColors | null): void {
+    // What was asked until now is for whoever answered until now.
+    this.parsePending();
+    this.replyColors = colors;
+  }
+
+  /** Take in what the emulator has not parsed yet, for whoever is about to read its screen. */
+  parsePending(): void {
+    if (this.disposed) return;
+    try {
+      this.source.parse(NOTHING);
+    } catch (err) {
+      this.noteEmulatorOverflow(err);
+    }
+    this.screens.changed();
+  }
+
+  /** Whether the host answers the program, as it does for a renderer that only gets screens. */
+  get answersQueries(): boolean {
+    return this.replyColors !== null;
+  }
+
+  /** Drop the history and every line of the screen but the cursor's. */
+  clear(): void {
+    this.parsePending();
+    this.emulator.clear();
+    this.source.renumber();
+    this.screens.changed();
   }
 
   setScrollbackLines(lines: number): void {
@@ -338,6 +449,13 @@ export class TerminalSession {
 
   destroy(): void {
     if (this.disposed) return;
+    this.dispose();
+    this.hangUp();
+  }
+
+  /** Let go of the screen and go silent: all that is left to do is `hangUp`. */
+  dispose(): void {
+    if (this.disposed) return;
     this.log.debug(`Destroying terminal ${this.shortId}`);
     this.disposed = true;
     this.attachGeneration++;
@@ -345,8 +463,9 @@ export class TerminalSession {
     // Snapshots in flight would otherwise await write callbacks that never fire.
     for (const resolve of this.pendingSerializes) resolve("");
     this.pendingSerializes.clear();
+    this.screens.dispose();
+    this.source.dispose();
     this.emulator.dispose();
-    this.hangUp();
   }
 
   /**
@@ -354,12 +473,7 @@ export class TerminalSession {
    * ended can still be attached to, to show what it printed last.
    */
   hangUp(): void {
-    try {
-      this.proc.terminal?.close();
-      this.proc.kill();
-    } catch {
-      // Process may already be dead
-    }
+    this.program.hangUp();
   }
 
   private get shortId(): string {
@@ -407,10 +521,13 @@ export class TerminalSession {
 
   private feedEmulator(chunk: Uint8Array): void {
     try {
-      this.emulator.write(chunk);
+      // Parsed at once for a renderer that watches: the emulator's own queue adds a timer's delay.
+      if (this.screens.isWatched) this.source.parse(chunk);
+      else this.emulator.write(chunk);
+      this.screens.printed();
     } catch (err) {
-      // xterm throws once its write queue passes its discard watermark (tens of MB unparsed).
-      // The screen will be stale until the next snapshot; log it once.
+      // xterm throws once its write queue passes its discard watermark (tens of MB unparsed), and on
+      // a few malformed sequences. The screen misses that output; log it once.
       this.noteEmulatorOverflow(err);
     }
   }
@@ -466,7 +583,7 @@ export class TerminalSession {
   private noteEmulatorOverflow(err: unknown): void {
     if (this.emulatorOverflowed) return;
     this.emulatorOverflowed = true;
-    this.log.warn(`Terminal ${this.shortId} emulator overflowed, dropping output from the screen`, {
+    this.log.warn(`Terminal ${this.shortId} emulator refused output, which the screen misses`, {
       error: err,
     });
   }
@@ -495,6 +612,9 @@ export class TerminalSession {
     // session (ring and emulator) right after onExit. The server passes it on only to the clients
     // not already at its offset.
     if (this.attachment !== null) await this.sync(this.attachment);
+    // Likewise the screen's last change, to the renderers it is streamed to.
+    if (this.screens.isWatched) this.parsePending();
+    this.screens.flush();
     this.options.onExit(exitCode);
   }
 }

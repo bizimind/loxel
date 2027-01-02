@@ -111,6 +111,8 @@ interface TabProps {
    */
   onRename?: (newName: string) => void;
   onClick?: () => void;
+  /** The pointer came over the tab, or pressed it: its panel may be shown next. */
+  onApproach?: () => void;
   /** When renaming, initially select only the part before the extension (file names). */
   selectBaseName?: boolean;
   /** Extra classes for the title text (e.g. a deleted-file strikethrough). */
@@ -132,6 +134,7 @@ export function Tab({
   contextMenuItems,
   onRename,
   onClick,
+  onApproach,
   selectBaseName,
   titleClassName,
   titleTooltip,
@@ -207,6 +210,8 @@ export function Tab({
         ref={tabRef}
         className="dv-default-tab"
         onClick={onClick}
+        onPointerEnter={onApproach}
+        onPointerDown={onApproach}
         onContextMenu={handleContextMenu}
       >
         <div className="dv-default-tab-content flex items-center gap-1.5">

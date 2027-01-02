@@ -2,9 +2,15 @@
  * A {@link TerminalHost} that runs its sessions in the calling process. Events are delivered
  * synchronously, from the PTY's callbacks or the call that caused them. See docs/TERMINAL_HOST.md.
  */
-import { listProcesses, resumeTrees } from "@/lib/process-tree";
+import {
+  listProcesses,
+  listProcessesAsync,
+  type ProcessTable,
+  resumeTrees,
+} from "@/lib/process-tree";
 
 import { foregroundPrograms } from "./foreground-process";
+import { HostedScreens } from "./hosted-screens";
 import type {
   ForegroundProcesses,
   TerminalAttachRequest,
@@ -45,6 +51,9 @@ export interface EndedSessionLimits {
   outputBytes: number;
 }
 
+/** How long the screen of a session whose end was reported is kept for a renderer to come back to. */
+const LINGER_MS = 30_000;
+
 export const ENDED_SESSION_LIMITS: EndedSessionLimits = {
   sessions: 1000,
   withOutput: 128,
@@ -61,6 +70,27 @@ export interface HostedSessionStats {
 
 export class InProcessTerminalHost implements TerminalHost {
   private readonly sessions = new Map<string, HostedSession>();
+  /**
+   * Sessions whose end was reported while renderers show their screens, which can still scroll their
+   * history. One goes `LINGER_MS` after its last subscription: a renderer may be reconnecting.
+   */
+  private readonly lingering = new Map<
+    string,
+    { session: TerminalSession; expiry: ReturnType<typeof setTimeout> | null }
+  >();
+  readonly screens = new HostedScreens({
+    find: (id) =>
+      this.sessions.get(id)?.session ??
+      this.ended.get(id)?.session ??
+      this.lingering.get(id)?.session ??
+      null,
+    emit: (event) => this.emit(event),
+    onUnwatched: (session) => {
+      if (this.lingering.get(session.id)?.session === session) this.linger(session);
+    },
+  });
+  /** Destroyed, and hung up once it is known what runs in them. */
+  private readonly ending = new Set<TerminalSession>();
   /** Oldest first. */
   private readonly ended = new Map<string, EndedSession>();
   private readonly listeners = new Set<(event: TerminalHostEvent) => void>();
@@ -89,6 +119,7 @@ export class InProcessTerminalHost implements TerminalHost {
         cols: request.cols,
         rows: request.rows,
         scrollbackLines: request.scrollbackLines,
+        replyColors: request.replyColors,
         runtime: this.runtime,
         emit: (event) => this.emit(event),
         onExit: (exitCode) => this.onSessionExit(session, exitCode),
@@ -153,27 +184,35 @@ export class InProcessTerminalHost implements TerminalHost {
   }
 
   destroy(id: string): void {
+    this.forgetLingering(id);
     const ended = this.ended.get(id);
     if (ended) {
       this.ended.delete(id);
       ended.session?.destroy();
       return;
     }
-    const hosted = this.sessions.get(id);
-    if (hosted) this.endRunning([hosted]);
+    const session = this.sessions.get(id)?.session;
+    if (!session) return;
+    this.sessions.delete(id);
+    session.dispose();
+    this.ending.add(session);
+    // Listing them takes tens of milliseconds, which would hold up every other session.
+    listProcessesAsync()
+      .catch((): ProcessTable => new Map())
+      .then((processes) => {
+        if (this.ending.delete(session)) this.hangUp([session], processes);
+      })
+      .catch((error: unknown) => {
+        this.runtime.log.error(`Could not end terminal ${id.slice(0, 8)}`, { error });
+      });
   }
 
-  private endRunning(ending: readonly HostedSession[]): void {
-    if (ending.length === 0) return;
-    const processes = listProcesses();
-    for (const { session } of ending) {
-      this.sessions.delete(session.id);
-      session.destroy();
-    }
+  private hangUp(ending: readonly TerminalSession[], processes: ProcessTable): void {
+    for (const session of ending) session.hangUp();
     // The programs of a frozen terminal act on the hangup only once they run again.
     // Their shells are this process's children. Another process can have an ended one's number.
     const shells = ending
-      .map(({ session }) => session.pid)
+      .map(({ pid }) => pid)
       .filter((pid) => processes.get(pid)?.parent === process.pid);
     resumeTrees(shells, [], processes);
   }
@@ -231,13 +270,29 @@ export class InProcessTerminalHost implements TerminalHost {
 
   /** Detach every session's client, ended sessions' included. */
   detachAll(): void {
+    this.screens.unsubscribeAll();
     for (const id of [...this.sessions.keys(), ...this.ended.keys()]) this.detach(id);
+  }
+
+  /** Answer no program's queries any more: the clients of the next server do. */
+  stopReplies(): void {
+    for (const id of this.sessions.keys()) this.screens.setReplies(id, null);
   }
 
   /** End every session and forget every ended one. */
   destroyAll(): void {
-    this.endRunning([...this.sessions.values()]);
+    const ending = [...this.ending, ...[...this.sessions.values()].map(({ session }) => session)];
+    if (ending.length > 0) {
+      // At once: this process may be about to exit.
+      const processes = listProcesses();
+      for (const session of ending) session.dispose();
+      this.sessions.clear();
+      this.ending.clear();
+      this.hangUp(ending, processes);
+    }
     for (const id of [...this.ended.keys()]) this.destroy(id);
+    this.screens.unsubscribeAll();
+    for (const id of [...this.lingering.keys()]) this.forgetLingering(id);
   }
 
   /**
@@ -282,7 +337,7 @@ export class InProcessTerminalHost implements TerminalHost {
     this.sessions.delete(session.id);
     const onEnded = this.onKeptEnded;
     if (!onEnded) {
-      session.destroy();
+      this.letGo(session);
       this.emit({ type: "exit", id: session.id, epoch: session.epoch, exitCode });
       return;
     }
@@ -297,8 +352,39 @@ export class InProcessTerminalHost implements TerminalHost {
   /** Report an ended session's exit, now that its client has what it missed, and forget it. */
   private reportEnded({ info, session }: EndedSession): void {
     this.ended.delete(info.id);
-    session?.destroy();
+    if (session) this.letGo(session);
     this.emit({ type: "exit", id: info.id, epoch: info.epoch, exitCode: info.ended.exitCode });
+  }
+
+  /** A session's end is being reported: keep its screen if a renderer shows it, or is about to. */
+  private letGo(session: TerminalSession): void {
+    if (!session.screens.hasSubscribers && !session.answersQueries) {
+      session.destroy();
+      return;
+    }
+    session.hangUp();
+    this.linger(session);
+  }
+
+  private linger(session: TerminalSession): void {
+    this.forgetLingering(session.id, session);
+    const expire = () => {
+      // Shown again since.
+      if (session.screens.hasSubscribers) return;
+      this.forgetLingering(session.id);
+    };
+    const expiry = session.screens.hasSubscribers ? null : setTimeout(expire, LINGER_MS);
+    expiry?.unref();
+    this.lingering.set(session.id, { session, expiry });
+  }
+
+  /** Forget the ended session `id`, and destroy it unless it is `kept`. */
+  private forgetLingering(id: string, kept?: TerminalSession): void {
+    const lingering = this.lingering.get(id);
+    if (!lingering) return;
+    this.lingering.delete(id);
+    if (lingering.expiry) clearTimeout(lingering.expiry);
+    if (lingering.session !== kept) lingering.session.destroy();
   }
 
   private enforceEndedLimits(): void {

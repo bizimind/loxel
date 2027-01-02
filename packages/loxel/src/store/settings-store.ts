@@ -80,6 +80,7 @@ export function withValidSettings<T extends object>(slice: T): T {
       whenQuitting: parseWhenQuitting(valid.terminal.whenQuitting),
       agentTerminals: parseAgentTerminalPolicy(valid.terminal.agentTerminals),
       bidiText: valid.terminal.bidiText === true,
+      fastRendering: valid.terminal.fastRendering === true,
     };
   }
   if ("browser" in valid) valid.browser = parseBrowserSettings(valid.browser);
@@ -98,6 +99,8 @@ export interface TerminalSettings {
   whenQuitting: WhenQuitting;
   /** Draw right-to-left text (Hebrew, Arabic, ...) in display order. */
   bidiText: boolean;
+  /** Draw terminals from screens streamed by the terminal host, in a worker ("Fast Rendering"). */
+  fastRendering: boolean;
   /** What a coding agent's `loxel terminal` does ("When an Agent Starts a Terminal"). */
   agentTerminals: AgentTerminalPolicy;
 }
@@ -829,6 +832,7 @@ export const useSettingsStore = create<SettingsState>()(
         activatePythonEnv: true,
         whenQuitting: DEFAULT_WHEN_QUITTING,
         bidiText: false,
+        fastRendering: false,
         agentTerminals: DEFAULT_AGENT_TERMINAL_POLICY,
       },
       themes: structuredClone(DEFAULT_THEME_SETTINGS),

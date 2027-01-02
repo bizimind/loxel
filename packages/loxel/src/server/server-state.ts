@@ -3,6 +3,7 @@ import type { ServerWebSocket } from "bun";
 
 import type { LspName } from "@/api/log-entry-model";
 import type { DirEntry } from "@/api/project-files-model";
+import type { ScreenSubscription } from "@/api/screen-protocol";
 import { isWithin } from "@/lib/project-file-helpers";
 
 import type { DetachedFilesService } from "./detached-files-service";
@@ -183,4 +184,9 @@ export interface WorktreeLspData {
 }
 
 /** WS data tag for routing app vs language-server connections. */
-export type WsData = { type: "app" } | { type: "yaml-lsp" } | WorktreeLspData;
+export type WsData =
+  | { type: "app" }
+  /** A window's terminal renderer (screen-relay.ts). */
+  | { type: "screens"; subscriptions: readonly ScreenSubscription[] }
+  | { type: "yaml-lsp" }
+  | WorktreeLspData;

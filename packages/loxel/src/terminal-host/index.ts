@@ -11,6 +11,7 @@ export type {
   TerminalHostEvent,
   TerminalLostEvent,
   TerminalOutputEvent,
+  TerminalScreens,
   TerminalSessionEnd,
   TerminalSessionInfo,
   TerminalSessionMeta,

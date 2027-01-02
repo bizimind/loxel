@@ -39,6 +39,7 @@ import {
 } from "./host-files";
 import type { HostLaunch, LaunchedHost } from "./host-launcher";
 import { launchHost } from "./host-launcher";
+import { PooledScreens } from "./pooled-screens";
 import type { DisconnectMode, InitializeMessage } from "./protocol";
 import { TERMINAL_HOST_CAPABILITIES, compatibility } from "./protocol";
 import { SocketTerminalHost, type SocketTerminalHostOptions } from "./socket-terminal-host";
@@ -108,6 +109,11 @@ export class TerminalHostPool implements TerminalHost {
   private adopt: ((sessions: TerminalSessionInfo[]) => void) | null = null;
   private readonly sessionsKnownListeners = new Set<() => void>();
   private closed = false;
+
+  readonly screens = new PooledScreens<SocketTerminalHost>(
+    (id) => this.owners.get(id)?.host,
+    (host) => this.retireIfDone(host),
+  );
 
   constructor(private readonly options: TerminalHostPoolOptions) {
     this.runDir = options.runDir ?? hostRunDir(options.stateDir);
@@ -502,6 +508,7 @@ export class TerminalHostPool implements TerminalHost {
     this.hosts.add(host);
     host.onEvent((event) => this.onHostEvent(host, event));
     host.onGone(() => {
+      this.screens.forget(host);
       this.hosts.delete(host);
       if (this.current === host) this.current = null;
       for (const [id, owner] of this.owners) {
@@ -566,6 +573,7 @@ export class TerminalHostPool implements TerminalHost {
     const owner = this.owners.get(id);
     if (owner?.host !== host || owner.epoch !== epoch) return;
     this.owners.delete(id);
+    this.screens.noteEnded(id, host);
     this.retireIfDone(host);
   }
 
@@ -577,6 +585,8 @@ export class TerminalHostPool implements TerminalHost {
   private retireIfDone(host: SocketTerminalHost): void {
     if (host === this.current || this.closed || !host.knowsSessions) return;
     for (const owner of this.owners.values()) if (owner.host === host) return;
+    // A panel may still show the last screen and the history of a session that has ended.
+    if (this.screens.isUsing(host)) return;
     this.hosts.delete(host);
     this.log.info(`Terminal host ${host.hostId} has no sessions left, letting it go`);
     void host.disconnect("end");

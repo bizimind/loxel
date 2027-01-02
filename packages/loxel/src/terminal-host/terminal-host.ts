@@ -9,6 +9,8 @@
 import { z } from "zod";
 
 import type { TerminalState } from "@/api/terminal-stream";
+import { type TerminalColors, TerminalColorsSchema } from "@/terminal-screen/palette";
+import type { SearchQuery, SearchResult, TextRange } from "@/terminal-screen/screen-text";
 
 /** A JSON value: what can be stored in a session's {@link TerminalSessionMeta}. */
 export type JsonValue =
@@ -64,6 +66,8 @@ export const TerminalSpawnSpecSchema = z.object({
   rows: SizeSchema,
   scrollbackLines: SizeSchema,
   meta: TerminalSessionMetaSchema,
+  /** As `setReplies` (capability `screens`), for what the program asks before that can arrive. */
+  replyColors: TerminalColorsSchema.optional(),
 });
 
 export type TerminalSpawnRequest = z.infer<typeof TerminalSpawnSpecSchema> & {
@@ -210,7 +214,59 @@ export interface TerminalOutputEvent {
   frame: Uint8Array;
 }
 
+/**
+ * A binary message for the renderer behind a screen subscription (terminal-screen/screen-frame.ts),
+ * which names the subscription itself.
+ */
+export interface TerminalScreenEvent {
+  type: "screen";
+  message: Uint8Array;
+}
+
+/** A renderer that is to get a session's screen, and how often. */
+export const ScreenSubscribeRequestSchema = z.object({
+  id: TerminalIdSchema,
+  /** Chosen by the caller, unique among its subscriptions to every host; never 0. */
+  subscription: z.number().int().positive(),
+  /** Which renderer it is: its subscriptions share what is learned of the way to it. */
+  link: z.number().int(),
+  /** Frames a second at most; 0 sends nothing until `setRate`. */
+  rate: z.number().nonnegative(),
+  /** The version of the screen the renderer still has, if any. */
+  have: z.number().int().nullable(),
+});
+export type ScreenSubscribeRequest = z.infer<typeof ScreenSubscribeRequestSchema>;
+
+/**
+ * Sessions' screens, streamed as what changed on them. A subscription lives until it is taken back,
+ * also after its session's program ended, whose last screen and history it can still read.
+ */
+export interface TerminalScreens {
+  /** Whether session `id` runs in a host that streams screens. */
+  supports(id: string): boolean;
+  subscribe(request: ScreenSubscribeRequest): void;
+  /** Change how often frames are sent; `have` is as in `subscribe`, for one shown again. */
+  setRate(subscription: number, rate: number, have: number | null): void;
+  /** Send a whole screen: the renderer cannot use the changes it gets. */
+  restart(subscription: number): void;
+  unsubscribe(subscription: number): void;
+  /** The renderer's binary answer to a frame (`encodeAck`). */
+  ack(message: Uint8Array): void;
+  /** Lines by number, answered with a `screen` event (`encodeHistoryPage`) that quotes `request`. */
+  readHistory(subscription: number, request: number, first: number, count: number): void;
+  search(subscription: number, query: SearchQuery): Promise<SearchResult>;
+  readText(subscription: number, range: TextRange): Promise<string>;
+  /** Drop the history and all of the screen but the cursor's line. */
+  clear(subscription: number): void;
+  /**
+   * Answer what the session's program asks of its terminal, with these colors, or, for null, leave
+   * it to a client that parses the output itself.
+   */
+  setReplies(id: string, colors: TerminalColors | null): void;
+}
+
 export type TerminalHostEvent =
+  | TerminalScreenEvent
   | z.infer<typeof TerminalStateEventSchema>
   | TerminalOutputEvent
   | z.infer<typeof TerminalExitEventSchema>
@@ -259,6 +315,8 @@ export interface TerminalHost {
    * knows without it.
    */
   foregroundProcesses(): Promise<ForegroundProcesses>;
+  /** Capability `screens`: a host without it streams none, which `supports` tells. */
+  readonly screens: TerminalScreens;
   /** Receive every event from now on. Returns the unsubscribe function. */
   onEvent(listener: (event: TerminalHostEvent) => void): () => void;
 }
