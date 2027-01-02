@@ -270,7 +270,11 @@ export function ScreenTerminal({ terminalId, cwd, panelApi, onUnavailable }: Scr
      */
     const fitNow = () => {
       if (isDisposed) return;
+      tellSize();
+      // After the size is on its way, since another canvas takes the page a while.
       keepCanvasFit();
+    };
+    const tellSize = () => {
       if (!link.isAttached) {
         // The font is still loading.
         if (!link.metrics) return;
