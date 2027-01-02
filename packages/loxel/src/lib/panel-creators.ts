@@ -1,10 +1,3 @@
-/**
- * Imperative panel creation and lifecycle functions.
- *
- * These use the center layout on screen unless they are given another one, and read from Zustand
- * stores directly. They are module-level (not React hooks) because
- * they must run outside the React render cycle (event handlers, store actions).
- */
 import type {
   AddPanelOptions,
   AddPanelPositionOptions,
@@ -13,6 +6,14 @@ import type {
   IDockviewPanel,
   PanelOptions,
 } from "dockview-react";
+/**
+ * Imperative panel creation and lifecycle functions.
+ *
+ * These use the center layout on screen unless they are given another one, and read from Zustand
+ * stores directly. They are module-level (not React hooks) because
+ * they must run outside the React render cycle (event handlers, store actions).
+ */
+import { flushSync } from "react-dom";
 
 import type { AgentOrigin } from "@/api/agent-terminal-model";
 import * as api from "@/api/client";
@@ -41,6 +42,7 @@ import { releasePanelFocus } from "@/lib/focus-hold";
 import { frontendLog } from "@/lib/frontend-logger";
 import { filePanelType } from "@/lib/open-file";
 import type { FilePanelType } from "@/lib/open-file";
+import { requestPanelFocus } from "@/lib/panel-focus";
 import { parseUnifiedDiff } from "@/lib/parse-unified-diff";
 import { isWithin } from "@/lib/project-file-helpers";
 import { saveEditorContent } from "@/lib/save-editor-content";
@@ -73,7 +75,6 @@ import {
 } from "@/store/panel-config";
 import { useProjectStore } from "@/store/projects";
 import { getCenterApi, getCenterApiLayoutKey } from "@/store/tools-bar";
-import { getCurrentWorktreeToolsBar, getWorktreeToolsBar } from "@/store/worktree-tools-bar";
 import { useWorktreeStore } from "@/store/worktrees";
 
 const uiLog = frontendLog.child("ui");
@@ -145,6 +146,15 @@ function placementReference(
 }
 
 /**
+ * Show an open panel and move keyboard focus into it. Activating it asks for focus by itself
+ * (CenterHost), but activating the panel that is already active changes nothing, so this asks too.
+ */
+function activatePanel(panel: IDockviewPanel): void {
+  panel.api.setActive();
+  requestPanelFocus(panel.id, panel.view.content.element);
+}
+
+/**
  * Run a layout change opened without focus, leaving the user where they were. The active tab is
  * activated again if the change activated another: closing an active tab activates its group, and
  * dockview ignores `skipSetActive` for moves into a new split. DOM focus is handed back if the
@@ -207,17 +217,21 @@ function rememberBatch(placement: PanelPlacement | undefined, group: DockviewGro
 function addPlacedPanel(
   dv: DockviewApi,
   placement: PanelPlacement | undefined,
-  options: PanelOptions & Pick<AddPanelOptions, "renderer">,
+  options: PanelOptions,
   focus = true,
 ): IDockviewPanel {
   const joined = batchGroup(dv, placement);
   const ref = joined ? undefined : placementReference(dv, placement);
   return keepingUserFocus(dv, focus, () => {
-    const panel = dv.addPanel({
-      ...options,
-      position: joined ? { referenceGroup: joined } : ref && placedPosition(ref, placement),
-      inactive: !focus,
-    });
+    const add = () =>
+      dv.addPanel({
+        ...options,
+        position: joined ? { referenceGroup: joined } : ref && placedPosition(ref, placement),
+        inactive: !focus,
+      });
+    // A new split animates open with the panel's content in it (layout-change-animation.ts),
+    // which React draws at once here
+    const panel = placement?.split ? flushSync(add) : add();
     if (!joined) rememberBatch(placement, panel.group);
     // Added before closing, so a group holding only the replaced tab isn't removed in between.
     if (ref && placement?.replace) ref.api.close();
@@ -274,7 +288,7 @@ function movePlacedPanel(
     }
   });
   if (!joined) rememberBatch(placement, panel.group);
-  if (focus) panel.api.setActive();
+  if (focus) activatePanel(panel);
 }
 
 // -- Panel creators --
@@ -331,9 +345,6 @@ export function createTerminal(
   // The open inbox can send a terminal again if the window reloaded before confirming it.
   if (cApi.getPanel(panelId)) return;
 
-  if (worktree) {
-    getWorktreeToolsBar(worktree).getState().addTerminal({ id: panelId, title, terminalId });
-  }
   uiLog.info("Panel created", { panelType: "terminal", panelId, terminalId, cwd });
 
   addPlacedPanel(
@@ -447,7 +458,7 @@ function browserPanelOptions(
   url: string,
   incognito: boolean,
   id = newBrowserPanelId(),
-): PanelOptions & Pick<AddPanelOptions, "renderer"> {
+): PanelOptions {
   if (incognito) openIncognitoTab(id, layoutKey, url);
   const params: BrowserPanelParams = incognito ? { url: "", incognito: true } : { url };
   return {
@@ -456,8 +467,6 @@ function browserPanelOptions(
     tabComponent: "browserTab",
     title: incognito ? INCOGNITO_TAB_TITLE : nextPanelTitle(dv, "Browser"),
     params,
-    // Keep the <webview> attached while hidden or moved: re-attaching it reloads the page.
-    renderer: "always",
   };
 }
 
@@ -623,11 +632,7 @@ export function reopenClosedTab(): void {
     const terminalId = crypto.randomUUID();
     options.id = terminalPanelId(terminalId);
     options.params = { ...options.params, terminalId };
-    const title = options.title ?? nextPanelTitle(dv, "Terminal");
-    options.title = title;
-    if (worktree) {
-      getCurrentWorktreeToolsBar().getState().addTerminal({ id: options.id, title, terminalId });
-    }
+    options.title ??= nextPanelTitle(dv, "Terminal");
   }
 
   const group = dv.getGroup(groupId);
@@ -677,7 +682,7 @@ export function openFileBacked(
   const existing = cApi.getPanel(panelId);
   if (existing) {
     if (placement) movePlacedPanel(cApi, existing, placement, focus);
-    else if (focus) existing.api.setActive();
+    else if (focus) activatePanel(existing);
     if (params?.line) {
       existing.api.updateParameters({ line: params.line, column: params.column });
     }
@@ -709,7 +714,7 @@ export function openVirtualDocument(
   const panelId = `virtual-document-${uri}`;
   const existing = cApi.getPanel(panelId);
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     if (line) existing.api.updateParameters({ line, column });
     return;
   }
@@ -937,7 +942,7 @@ export function openDiff(): void {
 
   const existing = cApi.getPanel("diff");
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     return;
   }
 
@@ -984,7 +989,7 @@ export function openPatchDiff(params: PatchDiffParams): void {
     );
   });
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     return;
   }
   addPatchDiffPanel(cApi, params);
@@ -1063,7 +1068,7 @@ export function openLocalDb(): void {
 
   const existing = cApi.getPanel("localdb-main");
   if (existing) {
-    existing.api.setActive();
+    activatePanel(existing);
     return;
   }
 

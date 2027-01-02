@@ -1,45 +1,33 @@
 import type { DockviewApi } from "dockview-react";
 
 import type { LayoutKey } from "./active-worktree";
-import { collapseZone, expandZone, findZoneGroup } from "./layout-actions";
+import { useAppPanelsStore } from "./app-panels";
 import { usePanelBadgeStore } from "./panel-badges";
-import type { PanelId, PanelZone } from "./panel-config";
-import { ALLOWED_ZONES, ZONE_DIRECTION_MAP, getPanelTitle } from "./panel-config";
-import type { SidebarZone } from "./settings-store";
-import type { ToolsBarEntry } from "./worktree-tools-bar";
-import { getCurrentWorktreeToolsBar } from "./worktree-tools-bar";
+import type { PanelId, SideToolbar, SidebarZone, ToolbarItemId } from "./panel-config";
+import { getSidebarPanelDef, isToolbarAppItem, itemToolbar } from "./panel-config";
+import { getCurrentWorktreeToolsBar, useWorktreeToolsBar } from "./worktree-tools-bar";
 
 /** Maps zone -> the state key for its active panel. */
-const ACTIVE_PANEL_KEY = {
-  left: "activeLeftPanel",
-  bottom: "activeBottomPanel",
-  right: "activeRightPanel",
-} as const;
+export const ACTIVE_PANEL_KEY = { left: "activeLeftPanel", bottom: "activeBottomPanel" } as const;
 
 /** Maps zone -> the state key for its entries array. */
-const ENTRIES_KEY = {
-  left: "leftEntries",
-  bottom: "bottomEntries",
-  right: "rightEntries",
-} as const;
+export const ENTRIES_KEY = { left: "leftEntries", bottom: "bottomEntries" } as const;
 
-/** Find which zone a panel is in, or null if not present. */
-function findPanelZone(
-  panelId: PanelId,
-  leftEntries: ToolsBarEntry[],
-  bottomEntries: ToolsBarEntry[],
-  rightEntries: ToolsBarEntry[],
-): SidebarZone | null {
-  if (leftEntries.some((e) => e.panelId === panelId)) return "left";
-  if (bottomEntries.some((e) => e.panelId === panelId)) return "bottom";
-  if (rightEntries.some((e) => e.panelId === panelId)) return "right";
-  return null;
+/** Whether a tool panel is shown: the open panel of its zone. */
+export function useSidebarPanelShown(panelId: PanelId): boolean {
+  const key = ACTIVE_PANEL_KEY[getSidebarPanelDef(panelId).zone];
+  return useWorktreeToolsBar((s) => s[key] === panelId);
 }
 
-/** The zone a sidebar panel's tool bar icon is in, or null if it has none. */
-export function getSidebarPanelZone(panelId: PanelId): SidebarZone | null {
-  const { leftEntries, bottomEntries, rightEntries } = getCurrentWorktreeToolsBar().getState();
-  return findPanelZone(panelId, leftEntries, bottomEntries, rightEntries);
+/**
+ * A side toolbar's items in order: the left one's panels in the shown worktree, the right one's
+ * app-wide buttons (the same in every worktree).
+ */
+export function getToolbarItems(toolbar: SideToolbar): ToolbarItemId[] {
+  if (toolbar === "right") return [...useAppPanelsStore.getState().order];
+  return getCurrentWorktreeToolsBar()
+    .getState()
+    .leftEntries.map((e) => e.panelId);
 }
 
 /** The visible panel of a sidebar zone, or null when the zone is collapsed. */
@@ -47,8 +35,11 @@ export function getActiveSidebarPanel(zone: SidebarZone): PanelId | null {
   return getCurrentWorktreeToolsBar().getState()[ACTIVE_PANEL_KEY[zone]];
 }
 
-/** Module-level reference to the outer (sidebar) dockview API. */
-let outerApi: DockviewApi | null = null;
+/** Whether a tool panel is the open panel of its zone. */
+export function isSidebarPanelOpen(panelId: PanelId): boolean {
+  return getActiveSidebarPanel(getSidebarPanelDef(panelId).zone) === panelId;
+}
+
 /** Module-level reference to the center (editor/terminal) dockview API. */
 let centerApi: DockviewApi | null = null;
 /**
@@ -58,23 +49,12 @@ let centerApi: DockviewApi | null = null;
 let centerApiLayoutKey: LayoutKey | null = null;
 const centerApiListeners = new Set<(api: DockviewApi | null) => void>();
 
-/** Set the outer dockview API reference. Called from App.tsx onReady. */
-export function setDockviewApi(api: DockviewApi | null): void {
-  outerApi = api;
-}
+/** On the element holding a tool panel's content in its zone (ZoneLayout); the value is its id. */
+export const ZONE_PANEL_ATTR = "data-zone-panel";
 
-/**
- * Make the editor area the outer layout's active group, as a click in it would. Content laid over
- * the layout from outside it (browser pages) takes focus without dockview seeing the click.
- */
-export function activateEditorArea(): void {
-  const centerHost = outerApi?.getPanel("centerHost");
-  if (centerHost && !centerHost.api.isGroupActive) centerHost.api.setActive();
-}
-
-/** The content element of a sidebar panel, or null if the outer layout doesn't hold it. */
+/** The content element of a tool panel, or null if its zone doesn't render it. */
 export function getSidebarPanelElement(panelId: PanelId): HTMLElement | null {
-  return outerApi?.getPanel(panelId)?.view.content.element ?? null;
+  return document.querySelector<HTMLElement>(`[${ZONE_PANEL_ATTR}="${CSS.escape(panelId)}"]`);
 }
 
 /**
@@ -89,6 +69,11 @@ export function setCenterApi(api: DockviewApi | null, layoutKey: LayoutKey | nul
   for (const listener of centerApiListeners) {
     listener(api);
   }
+}
+
+/** Unregister `api` as the center API, unless another layout's has replaced it already. */
+export function clearCenterApi(api: DockviewApi): void {
+  if (centerApi === api) setCenterApi(null);
 }
 
 /** Get the center dockview API (for panel creation, action handling, etc.). */
@@ -111,19 +96,13 @@ export function subscribeCenterApi(listener: (api: DockviewApi | null) => void):
 }
 
 /**
- * Toggle a sidebar panel open/closed.
- * Reads entries from the scoped store, writes active panel state to it,
- * and uses the global outerApi for dockview expand/collapse.
+ * Toggle a sidebar panel open/closed: the zone shows its active panel, and is collapsed with none
+ * (ZoneLayout renders from this store).
  */
 export function togglePanel(panelId: PanelId): void {
   const scoped = getCurrentWorktreeToolsBar();
-  const state = scoped.getState();
-  const { leftEntries, bottomEntries, rightEntries } = state;
-  const zone = findPanelZone(panelId, leftEntries, bottomEntries, rightEntries);
-  if (!zone) return;
-
-  const key = ACTIVE_PANEL_KEY[zone];
-  const current = state[key];
+  const key = ACTIVE_PANEL_KEY[getSidebarPanelDef(panelId).zone];
+  const current = scoped.getState()[key];
   const nowActive = current !== panelId;
   scoped.setState({ [key]: nowActive ? panelId : null });
 
@@ -135,25 +114,20 @@ export function togglePanel(panelId: PanelId): void {
       badges.clear(panelId);
     }
   }
-
-  if (outerApi) {
-    if (nowActive) expandZone(outerApi, zone);
-    else collapseZone(outerApi, zone);
-  }
 }
 
-/** Panels to open once the outer layout being swapped in (worktree switch) is restored. */
+/** Panels to open once the zones of the worktree being switched to are loaded. */
 let panelsToShowAfterRestore: PanelId[] = [];
 
 /**
- * Open a sidebar panel once the next outer layout restore completes. Use right after switching
- * worktrees: until then the outer API still holds the previous worktree's layout.
+ * Open a sidebar panel once the next worktree's zones are loaded. Use right after switching
+ * worktrees: until then its saved zones may not have been read yet, and would replace the change.
  */
 export function showPanelAfterLayoutRestore(panelId: PanelId): void {
   panelsToShowAfterRestore.push(panelId);
 }
 
-/** Open the panels queued by {@link showPanelAfterLayoutRestore}. Called on outer restore. */
+/** Open the panels queued by {@link showPanelAfterLayoutRestore}. Called once the zones load. */
 export function showPanelsQueuedForRestore(): void {
   const panelIds = panelsToShowAfterRestore;
   panelsToShowAfterRestore = [];
@@ -162,100 +136,28 @@ export function showPanelsQueuedForRestore(): void {
 
 /** Open a sidebar panel if it is not already the active panel of its zone. */
 export function showPanel(panelId: PanelId): void {
-  const state = getCurrentWorktreeToolsBar().getState();
-  const zone = findPanelZone(panelId, state.leftEntries, state.bottomEntries, state.rightEntries);
-  if (!zone || state[ACTIVE_PANEL_KEY[zone]] === panelId) return;
-  togglePanel(panelId);
+  if (!isSidebarPanelOpen(panelId)) togglePanel(panelId);
 }
 
 /**
- * Move a panel between toolbar zones (entries only, no dockview move).
- * Used when dockview has already moved the panel (e.g. onDidDrop in App.tsx).
+ * Reorder a side toolbar's item (a toolbar icon dropped, or ⌃⌘↑/↓), before the item `before` in
+ * its toolbar, or last: a left zone's panel among the panels of the shown worktree, an app-wide
+ * button among the buttons, for every worktree. Items never leave their toolbar, so `before` in
+ * another one changes nothing; the bottom zone's toggles don't move.
  */
-export function movePanel(panelId: PanelId, toZone: PanelZone): void {
-  if (toZone === "center") return;
-
+export function reorderToolbarItem(id: ToolbarItemId, before: ToolbarItemId | null = null): void {
+  if (id === before) return;
+  const toolbar = itemToolbar(id);
+  if (toolbar === "bottom" || (before !== null && itemToolbar(before) !== toolbar)) return;
+  if (isToolbarAppItem(id)) {
+    useAppPanelsStore
+      .getState()
+      .moveItem(id, before !== null && isToolbarAppItem(before) ? before : null);
+    return;
+  }
   const scoped = getCurrentWorktreeToolsBar();
-  const state = scoped.getState();
-  const fromZone = findPanelZone(
-    panelId,
-    state.leftEntries,
-    state.bottomEntries,
-    state.rightEntries,
-  );
-  if (!fromZone || fromZone === toZone) return;
-
-  const allowed = ALLOWED_ZONES[panelId];
-  if (allowed && !allowed.includes(toZone)) return;
-
-  // Move entry from source to target
-  const fromKey = ENTRIES_KEY[fromZone];
-  const toKey = ENTRIES_KEY[toZone];
-  const updates: Record<string, unknown> = {
-    [fromKey]: state[fromKey].filter((e) => e.panelId !== panelId),
-    [toKey]: [...state[toKey], { panelId }],
-  };
-
-  // Preserve active state: if the panel was active in source, activate in target
-  const wasActive = state[ACTIVE_PANEL_KEY[fromZone]] === panelId;
-  if (wasActive) {
-    updates[ACTIVE_PANEL_KEY[fromZone]] = null;
-    updates[ACTIVE_PANEL_KEY[toZone]] = panelId;
-  }
-
-  scoped.setState(updates);
-
-  if (wasActive && outerApi) {
-    collapseZone(outerApi, fromZone);
-  }
-}
-
-/**
- * Move a panel to a different toolbar zone AND its dockview group.
- *
- * This is the single correct way to move a panel between zones from
- * the toolbar UI. It updates both the store entries and the dockview
- * layout in one operation. Used by ToolbarZone drop handlers.
- *
- * For moves initiated by dockview itself (onDidDrop in App.tsx), use
- * `movePanel()` instead -- the dockview panel has already been moved,
- * only entries need updating.
- */
-export function movePanelToZone(panelId: PanelId, toZone: SidebarZone): void {
-  const scoped = getCurrentWorktreeToolsBar();
-  const activeKey = ACTIVE_PANEL_KEY[toZone];
-  const targetWasCollapsed = scoped.getState()[activeKey] === null;
-
-  movePanel(panelId, toZone);
-
-  if (!outerApi) return;
-
-  const panel = outerApi.getPanel(panelId);
-  if (!panel) return;
-
-  // Find target group from the updated entries, skipping the moved panel
-  // (it's still physically in its old group at this point)
-  const targetGroup = findZoneGroup(outerApi, toZone, panelId);
-
-  if (targetGroup) {
-    panel.api.moveTo({ group: targetGroup, position: "center" });
-  } else {
-    // Target zone is empty (no group exists) -- close and re-add with zone positioning.
-    // This re-mounts the React component, but sidebar panels are stateless (store-driven).
-    const centerRef = outerApi.getPanel("centerHost");
-    if (!centerRef) return;
-
-    panel.api.close();
-    outerApi.addPanel({
-      id: panelId,
-      component: panelId,
-      title: getPanelTitle(panelId),
-      position: { referencePanel: centerRef.id, direction: ZONE_DIRECTION_MAP[toZone] },
-    });
-  }
-
-  // If the panel is now active in the target zone and it was collapsed, expand it
-  if (targetWasCollapsed && scoped.getState()[activeKey] === panelId) {
-    expandZone(outerApi, toZone);
-  }
+  const entries = scoped.getState().leftEntries.filter((e) => e.panelId !== id);
+  const at = before ? entries.findIndex((e) => e.panelId === before) : -1;
+  entries.splice(at === -1 ? entries.length : at, 0, { panelId: id });
+  scoped.setState({ leftEntries: entries });
 }

@@ -32,7 +32,7 @@ Use it to understand what the user means by "the right panel", "the one below Ap
 
 - `layout` is a group, or `children` arranged `left-to-right` or `top-to-bottom`, in that order. Above, `g7f3a` is on the left, and `g04c9` is over `gb21e` on the right.
 - `tabs` lists each group's tabs in tab-bar order, so a tab's neighbours in the list, in the same group, are its neighbours on screen.
-- `shown`: whether the window shows this worktree now. `maximized`: the one group on screen while maximized, else `null`. `floating` lists groups floating over the others, if any.
+- `shown`: whether the window shows this worktree now. `maximized`: the one group on screen while maximized, else `null`.
 
 Each tab has:
 

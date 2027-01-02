@@ -16,7 +16,7 @@ import { openFromInbox, openRequest } from "@/lib/open-path";
 import { handleFileMoved } from "@/lib/panel-creators";
 import { consumeSavedContent } from "@/lib/save-editor-content";
 import { runTabsCommand } from "@/lib/tabs-command";
-import { windowTabs } from "@/lib/window-tabs";
+import { allWindowTabs, windowTabs } from "@/lib/window-tabs";
 import { queryClient } from "@/query-client";
 import { useAgentTerminalsStore } from "@/store/agent-terminals";
 import { type EditorKey, useEditorStateStore } from "@/store/editor-state";
@@ -27,7 +27,7 @@ import { projectRef, useProjectStore } from "@/store/projects";
 import { useSchemaConsentStore } from "@/store/schema-consent";
 import { consumeNonce } from "@/store/server-storage";
 import { applyStoreUpdate } from "@/store/store-sync";
-import { getCurrentWorktreeToolsBar } from "@/store/worktree-tools-bar";
+import { isSidebarPanelOpen } from "@/store/tools-bar";
 import { useWorktreeStore } from "@/store/worktrees";
 
 import {
@@ -208,13 +208,7 @@ export function useWsBridge(): void {
 function bridgeConnection({ server: connectionServer, ws }: ServerConnection): () => void {
   ws.connect();
 
-  const getLogsIsActive = (): boolean => {
-    const { activeLeftPanel, activeBottomPanel, activeRightPanel } =
-      getCurrentWorktreeToolsBar().getState();
-    return (
-      activeLeftPanel === "logs" || activeBottomPanel === "logs" || activeRightPanel === "logs"
-    );
-  };
+  const getLogsIsActive = (): boolean => isSidebarPanelOpen("logs");
 
   const unsubscribe = ws.subscribe((message: WsMessage, server: ServerId) => {
     // The window's own state and settings come from its own server alone (`localConnection`).
@@ -383,6 +377,17 @@ function bridgeConnection({ server: connectionServer, ws }: ServerConnection): (
             return null;
           })
           .then((tabs) => ws.send({ type: "tabs_answer", requestId: message.requestId, tabs }));
+        break;
+
+      case "all_tabs_request":
+        void allWindowTabs(server, message.worktrees)
+          .catch((err: unknown) => {
+            serverLog.error("Could not list the window's tabs", {
+              error: err instanceof Error ? err : undefined,
+            });
+            return null;
+          })
+          .then((tabs) => ws.send({ type: "all_tabs_answer", requestId: message.requestId, tabs }));
         break;
 
       case "tabs_command_request":

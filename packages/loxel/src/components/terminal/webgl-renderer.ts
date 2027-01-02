@@ -6,9 +6,12 @@
  * line height and fractional cell widths. vite.config.ts snaps those glyphs and the cell width to
  * whole device pixels.
  *
- * Chromium allows ~16 live WebGL contexts per window and force-loses the oldest beyond that, so a
- * terminal only holds one while its panel is visible: hidden tabs fall back to the DOM renderer and
- * re-acquire WebGL when shown again (which also retries after a context loss).
+ * Chromium allows ~16 live WebGL contexts per window and force-loses the oldest beyond that. A
+ * terminal keeps its context while hidden: switching to the DOM renderer redraws every row on the
+ * main thread, which stalls the window (worse the busier the terminal). Only once the window's
+ * terminals hold more than `CONTEXT_BUDGET` contexts do the ones hidden longest fall back to the DOM
+ * renderer, when the window is idle; they re-acquire WebGL when shown again (which also retries after
+ * a context loss).
  *
  * Bidirectional text is drawn by the WebGL renderer only: a row transform (see bidi-row.ts) tells
  * it which cell to draw in each column.
@@ -34,9 +37,38 @@ declare module "@xterm/addon-webgl" {
 
 const log = frontendLog.child("terminal");
 
+/** WebGL contexts a window's terminals hold at most, under Chromium's cap of about 16. */
+const CONTEXT_BUDGET = 12;
+
+/**
+ * The terminals holding a WebGL context, each with when it was hidden (undefined while shown).
+ * Over the budget, the ones hidden longest give theirs up.
+ */
+const holders = new Map<() => void, number | undefined>();
+let evictLater = 0;
+
+/** Give up the contexts of the terminals hidden longest, down to the budget, once the window is idle. */
+function scheduleEviction(): void {
+  if (holders.size <= CONTEXT_BUDGET || evictLater) return;
+  evictLater = requestIdleCallback(
+    () => {
+      evictLater = 0;
+      // Holders may have left since it was scheduled (closed, or lost their context)
+      if (holders.size <= CONTEXT_BUDGET) return;
+      const hidden = [...holders].filter(([, hiddenAt]) => hiddenAt !== undefined);
+      hidden.sort(([, a], [, b]) => (a ?? 0) - (b ?? 0));
+      for (const [release] of hidden.slice(0, holders.size - CONTEXT_BUDGET)) release();
+    },
+    { timeout: 2000 },
+  );
+}
+
 export interface WebglRenderer {
-  /** Switch to the WebGL renderer. No-op if already attached or the terminal isn't open yet. */
-  attach(): void;
+  /**
+   * Whether the terminal is on screen: shown, it switches to the WebGL renderer (no-op until the
+   * terminal is open); hidden, it keeps the renderer until the budget needs its context.
+   */
+  setShown(shown: boolean): void;
   /** Switch back to the DOM renderer and release the WebGL context. */
   detach(): void;
   /** Draw right-to-left text in display order (or not), redrawing the screen on a change. */
@@ -61,6 +93,7 @@ export function createWebglRenderer(
     target.setRowTransform(bidiText ? rowTransform : undefined);
 
   const dispose = ({ releaseContext }: { releaseContext: boolean }) => {
+    holders.delete(release);
     if (!addon) return;
     const canvases = terminal.element ? [...terminal.element.querySelectorAll("canvas")] : [];
     addon.dispose();
@@ -73,27 +106,37 @@ export function createWebglRenderer(
     }
   };
 
+  const release = () => dispose({ releaseContext: true });
+
+  const attach = () => {
+    if (addon || !terminal.element) return;
+    try {
+      const next = new WebglAddon();
+      next.onContextLoss(() => {
+        log.warn("WebGL context lost, falling back to DOM renderer", { terminalId });
+        dispose({ releaseContext: false });
+        onContextLoss();
+      });
+      // Before loading, so the first frame already uses it.
+      applyBidiText(next);
+      terminal.loadAddon(next);
+      addon = next;
+    } catch (error) {
+      log.warn("WebGL renderer unavailable, using DOM renderer", { terminalId, error });
+    }
+  };
+
   return {
-    attach() {
-      if (addon || !terminal.element) return;
-      try {
-        const next = new WebglAddon();
-        next.onContextLoss(() => {
-          log.warn("WebGL context lost, falling back to DOM renderer", { terminalId });
-          dispose({ releaseContext: false });
-          onContextLoss();
-        });
-        // Before loading, so the first frame already uses it.
-        applyBidiText(next);
-        terminal.loadAddon(next);
-        addon = next;
-      } catch (error) {
-        log.warn("WebGL renderer unavailable, using DOM renderer", { terminalId, error });
+    setShown(shown) {
+      if (shown) {
+        attach();
+        if (addon) holders.set(release, undefined);
+      } else if (addon) {
+        holders.set(release, holders.get(release) ?? performance.now());
       }
+      scheduleEviction();
     },
-    detach() {
-      dispose({ releaseContext: true });
-    },
+    detach: release,
     setBidiText(enabled) {
       if (enabled === bidiText) return;
       bidiText = enabled;

@@ -25,6 +25,7 @@ import {
   onLastIncognitoTabClosed,
   openIncognitoTab,
   setBrowserPageUrl,
+  setBrowserPageFavicon,
   setBrowserPageWebContents,
   unloadBrowserPages,
   updateIncognitoTab,
@@ -103,6 +104,13 @@ describe("browser pages", () => {
     setBrowserPageWebContents("p1", 7);
     expect(setBrowserPagePlace.mock.calls).toEqual([
       [7, { worktreePath: "/wt/a", windowId: WINDOW_ID, panelId: "p1" }],
+    ]);
+
+    const faviconUrl = "https://p1.test/icon.png";
+    setBrowserPageFavicon("p1", faviconUrl);
+    expect(setBrowserPagePlace.mock.lastCall).toEqual([
+      7,
+      { worktreePath: "/wt/a", windowId: WINDOW_ID, panelId: "p1", faviconUrl },
     ]);
   });
 

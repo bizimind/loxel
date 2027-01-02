@@ -16,35 +16,30 @@ import {
 
 import type { ActionId } from "./keybindings/action-registry";
 
-export type PanelZone = "left" | "bottom" | "right" | "center";
+/** A tool zone: the left one beside the editor area, or the bottom one under it. */
+export type SidebarZone = "left" | "bottom";
 
-/**
- * All panel IDs. Sidebar panels are described in SIDEBAR_PANELS below.
- * Center-only IDs (diff, editor) exist for backward compatibility with
- * persisted dockview layouts and the ALLOWED_ZONES map.
- */
-export type PanelId = "changes" | "projectFiles" | "git" | "diff" | "editor" | "comments" | "logs";
+/** The sidebar panels' IDs; SIDEBAR_PANELS below describes them. */
+export type PanelId = "changes" | "projectFiles" | "git" | "comments" | "logs";
 
 export interface SidebarPanelDef {
   id: PanelId;
   label: string;
   icon: LucideIcon;
-  /** The zone this panel starts in by default. */
-  defaultZone: "left" | "bottom" | "right";
-  /** All zones this panel is allowed in (for drag constraints). */
-  allowedZones: readonly PanelZone[];
+  /**
+   * The zone this panel is in: the worktree's panels on the left, the project's (Git, Logs) at the
+   * bottom. Panels reorder within their zone and never leave it.
+   */
+  zone: SidebarZone;
   /** Whether this panel is the default-active panel for its zone on fresh load. */
   defaultActive: boolean;
-  /** Title used in dockview tab. Falls back to `label` if not set. */
-  dockviewTitle?: string;
 }
 
 /**
  * Single source of truth for all sidebar panel configuration.
  * Order within each zone determines toolbar icon order and layout creation order.
  *
- * Sidebar groups never split — all panels in a zone share one tabbed group.
- * This is enforced by onWillShowOverlay in App.tsx, not per-panel config.
+ * A zone shows one of its panels at a time (ZoneLayout).
  *
  * To add/remove/reconfigure a sidebar panel: edit this array.
  * To change which panels are open by default: toggle `defaultActive`.
@@ -54,43 +49,19 @@ export const SIDEBAR_PANELS: readonly SidebarPanelDef[] = [
     id: "projectFiles",
     label: "Project Files",
     icon: FolderTreeIcon,
-    defaultZone: "left",
-    allowedZones: ["left", "bottom", "right"],
-    defaultActive: false,
-    dockviewTitle: "Files",
-  },
-  {
-    id: "changes",
-    label: "Changes",
-    icon: FileDiffIcon,
-    defaultZone: "left",
-    allowedZones: ["left", "bottom", "right"],
+    zone: "left",
     defaultActive: false,
   },
-  {
-    id: "git",
-    label: "Git",
-    icon: GitBranchIcon,
-    defaultZone: "bottom",
-    allowedZones: ["left", "bottom", "right"],
-    defaultActive: false,
-  },
+  { id: "changes", label: "Changes", icon: FileDiffIcon, zone: "left", defaultActive: false },
+  { id: "git", label: "Git", icon: GitBranchIcon, zone: "bottom", defaultActive: false },
   {
     id: "comments",
     label: "Comments",
     icon: MessageSquareIcon,
-    defaultZone: "right",
-    allowedZones: ["left", "bottom", "right"],
+    zone: "left",
     defaultActive: false,
   },
-  {
-    id: "logs",
-    label: "Logs",
-    icon: ScrollTextIcon,
-    defaultZone: "bottom",
-    allowedZones: ["left", "bottom", "right"],
-    defaultActive: false,
-  },
+  { id: "logs", label: "Logs", icon: ScrollTextIcon, zone: "bottom", defaultActive: false },
 ];
 
 // ---------------------------------------------------------------------------
@@ -135,7 +106,7 @@ export interface CenterPanelDef {
  *
  * To add a new center panel type: add an entry here, then register its
  * React component in panels.tsx `components` and its tab in `tabComponents`.
- * Everything else (isCenterPanel, quickstart, keybinding dispatch, split logic)
+ * Everything else (quickstart, keybinding dispatch, split logic)
  * is derived automatically from this registry.
  */
 export const CENTER_PANELS = [
@@ -342,73 +313,96 @@ export function getCreateEventForAction(actionId: string): string | undefined {
 // Sidebar derived lookups
 // ---------------------------------------------------------------------------
 
-function panelsInZone(zone: "left" | "bottom" | "right"): SidebarPanelDef[] {
-  return SIDEBAR_PANELS.filter((def) => def.defaultZone === zone);
+/** The panels of a zone, in their default order. */
+export function panelsInZone(zone: SidebarZone): PanelId[] {
+  return SIDEBAR_PANELS.filter((def) => def.zone === zone).map((def) => def.id);
 }
 
 const panelDefMap = new Map<PanelId, SidebarPanelDef>(SIDEBAR_PANELS.map((def) => [def.id, def]));
 
-/** Which zones each PanelId is allowed in. Includes center-only panels. */
-function buildAllowedZones(): Record<PanelId, readonly PanelZone[]> {
-  const zones: Partial<Record<PanelId, readonly PanelZone[]>> = {
-    diff: ["center"],
-    editor: ["center"],
-  };
-  for (const def of SIDEBAR_PANELS) {
-    zones[def.id] = def.allowedZones;
-  }
-  return zones as Record<PanelId, readonly PanelZone[]>;
+/**
+ * The right toolbar's app-wide buttons: the Resource Monitor, the notification center and Settings.
+ * They reorder among themselves, and their order is the app's (app-panels.ts), the same in every
+ * worktree. Each opens as a popover or dialog, or, in its panel mode, as an app panel: a column at
+ * the window's right edge beside the toolbar.
+ */
+export type ToolbarAppItemId = "resourceMonitor" | "notifications" | "settings";
+/** Their default order. */
+export const TOOLBAR_APP_ITEMS: readonly ToolbarAppItemId[] = [
+  "resourceMonitor",
+  "notifications",
+  "settings",
+];
+
+/** A toolbar's item: a tool panel's toggle, or one of the app-wide buttons. */
+export type ToolbarItemId = PanelId | ToolbarAppItemId;
+
+/**
+ * The toolbars: the left one (the notch) holds the left zone's toggles, the right one the app-wide
+ * buttons, and the bottom one (the status bar's chips) the bottom zone's toggles.
+ */
+export type Toolbar = "left" | "right" | "bottom";
+/** A side toolbar: one whose items reorder. */
+export type SideToolbar = Exclude<Toolbar, "bottom">;
+
+export function isToolbarAppItem(id: string): id is ToolbarAppItemId {
+  return (TOOLBAR_APP_ITEMS as readonly string[]).includes(id);
 }
 
-export const ALLOWED_ZONES: Record<PanelId, readonly PanelZone[]> = buildAllowedZones();
+/** Whether `id` names a toolbar item: a tool panel or an app-wide button. */
+export function isToolbarItem(id: string): id is ToolbarItemId {
+  return isToolbarAppItem(id) || isSidebarPanel(id);
+}
 
-/** Default toolbar entries per zone, derived from SIDEBAR_PANELS defaultZone. */
-export const DEFAULT_TOOLBAR_ENTRIES = {
-  leftEntries: panelsInZone("left").map((def) => ({ panelId: def.id })),
-  bottomEntries: panelsInZone("bottom").map((def) => ({ panelId: def.id })),
-  rightEntries: panelsInZone("right").map((def) => ({ panelId: def.id })),
+/** The toolbar holding an item: its panel's zone's, or the right one for an app-wide button. */
+export function itemToolbar(id: ToolbarItemId): Toolbar {
+  return isToolbarAppItem(id) ? "right" : getSidebarPanelDef(id).zone;
+}
+
+/** Default toolbar entries per zone, derived from SIDEBAR_PANELS. */
+export const DEFAULT_TOOLBAR_ENTRIES: Record<
+  "leftEntries" | "bottomEntries",
+  { panelId: PanelId }[]
+> = {
+  leftEntries: panelsInZone("left").map((panelId) => ({ panelId })),
+  bottomEntries: panelsInZone("bottom").map((panelId) => ({ panelId })),
 };
 
+function defaultActive(zone: SidebarZone): PanelId | null {
+  return SIDEBAR_PANELS.find((def) => def.zone === zone && def.defaultActive)?.id ?? null;
+}
+
 /** Default active panel per zone (first `defaultActive: true` panel, or null). */
-export const DEFAULT_ACTIVE_LEFT: PanelId | null =
-  panelsInZone("left").find((def) => def.defaultActive)?.id ?? null;
+export const DEFAULT_ACTIVE_LEFT: PanelId | null = defaultActive("left");
 
-export const DEFAULT_ACTIVE_BOTTOM: PanelId | null =
-  panelsInZone("bottom").find((def) => def.defaultActive)?.id ?? null;
+export const DEFAULT_ACTIVE_BOTTOM: PanelId | null = defaultActive("bottom");
 
-export const DEFAULT_ACTIVE_RIGHT: PanelId | null =
-  panelsInZone("right").find((def) => def.defaultActive)?.id ?? null;
+/** All sidebar zones. Use this instead of inline `["left", "bottom"] as const`. */
+export const SIDEBAR_ZONES: readonly SidebarZone[] = ["left", "bottom"];
 
-/** All sidebar zones. Use this instead of inline `["left", "bottom", "right"] as const`. */
-export const SIDEBAR_ZONES: readonly ("left" | "bottom" | "right")[] = ["left", "bottom", "right"];
+/** Initial size for each zone (width for the left one, height for the bottom one). */
+export const ZONE_INITIAL_SIZES = { left: 250, bottom: 300 } as const;
+/** The smallest an open zone can be dragged: the left zone's width, the bottom zone's height. */
+export const ZONE_MIN_SIZES = { left: 220, bottom: 120 } as const;
 
-/** Maps sidebar zone → dockview direction for positioning relative to center. */
-export const ZONE_DIRECTION_MAP = { left: "left", bottom: "below", right: "right" } as const;
+/** Whether `id` names a tool panel (one of SIDEBAR_PANELS). */
+export function isSidebarPanel(id: string): id is PanelId {
+  return panelDefMap.has(id as PanelId);
+}
 
-/** Initial size for each zone (width for left/right, height for bottom). */
-export const ZONE_INITIAL_SIZES = { left: 250, bottom: 300, right: 320 } as const;
-/** The smallest an open zone can be dragged: a side zone's width, the bottom zone's height. */
-export const ZONE_MIN_SIZES = { left: 220, bottom: 120, right: 220 } as const;
+/** A sidebar panel's definition. */
+export function getSidebarPanelDef(panelId: PanelId): SidebarPanelDef {
+  const def = panelDefMap.get(panelId);
+  if (!def) throw new Error(`Unknown sidebar panel: ${panelId}`);
+  return def;
+}
 
-/** Icon for a sidebar panel (returns undefined for center-only panels). */
+/** Icon for a sidebar panel. */
 export function getPanelIcon(panelId: PanelId): LucideIcon | undefined {
   return panelDefMap.get(panelId)?.icon;
 }
 
-/** Label for a sidebar panel (returns undefined for center-only panels). */
+/** Label for a sidebar panel. */
 export function getPanelLabel(panelId: PanelId): string | undefined {
   return panelDefMap.get(panelId)?.label;
-}
-
-/** Whether a panel ID belongs in the center zone. Derived from CENTER_PANELS. */
-export function isCenterPanel(panelId: string): boolean {
-  return CENTER_PANELS.some((def) =>
-    def.singleton ? panelId === def.idPrefix : panelId.startsWith(def.idPrefix),
-  );
-}
-
-/** Dockview title for a sidebar panel. Falls back to label, then panelId. */
-export function getPanelTitle(panelId: PanelId): string {
-  const def = panelDefMap.get(panelId);
-  return def?.dockviewTitle ?? def?.label ?? panelId;
 }

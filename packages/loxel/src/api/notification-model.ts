@@ -10,6 +10,8 @@ export const TerminalNotificationSourceSchema = z.object({
   panelId: z.string(),
   /** The terminal's worktree, or null for a Home terminal. */
   worktreePath: z.string().nullable(),
+  /** The known program (`TERMINAL_PROGRAMS`) it ran then, for the bell's icon. */
+  program: z.string().optional(),
 });
 export type TerminalNotificationSource = z.infer<typeof TerminalNotificationSourceSchema>;
 

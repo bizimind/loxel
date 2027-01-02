@@ -2,10 +2,18 @@
  * Reads the system's processes for the Resource Monitor. All processes are listed, but the details
  * are only read for the ones Loxel runs.
  */
-import { readFile } from "node:fs/promises";
+import { readFile, readlink } from "node:fs/promises";
+import { basename } from "node:path";
 
 import { PS_ENV, isStoppedState, parseProcessStart } from "@/lib/process-tree";
+import { identifyProgram } from "@/lib/terminal-programs";
 
+import {
+  MACOS_DISCARDS_CHILDREN,
+  listMacProcesses,
+  readMacArguments,
+  readMacEnvironment,
+} from "../macos-processes";
 import { readMacUsage } from "./macos-rusage";
 
 /** Only extreme command lines are longer. They are cut, and marked so that a copy shows it. */
@@ -14,8 +22,6 @@ const MAX_COMMAND_LENGTH = 10_000;
 export function limitCommand(command: string): string {
   return command.length > MAX_COMMAND_LENGTH ? `${command.slice(0, MAX_COMMAND_LENGTH)}…` : command;
 }
-/** The flag in `ps` for a process that does not collect its children (`P_NOCLDWAIT`). */
-const MACOS_DISCARDS_CHILDREN = 0x4000_0000;
 
 /** The name of a process that emptied its own command line. */
 const NO_NAME = "(no name)";
@@ -27,21 +33,32 @@ export interface ListedProcess {
   started: number;
   /** Its terminal device (`ttys012`, `pts/3`), or null. */
   tty: string | null;
-  residentBytes: number;
   /** Stopped by a signal: frozen, or suspended with Ctrl+Z. */
   stopped: boolean;
   /** Has ended, but its parent has not collected it yet. */
   zombie: boolean;
+  /** It ignores the end of its children. macOS then counts their CPU time twice. */
+  discardsChildren: boolean;
+  /** On macOS it can be cut to 16 bytes. The one in {@link ProcessDetails} is whole. */
   name: string;
+  /** The process may have written `name` itself, so it can hold anything, such as arguments. */
+  isNameUnsafe?: boolean;
+}
+
+interface PsProcess extends ListedProcess {
+  residentBytes: number;
 }
 
 export interface ProcessDetails {
+  name: string;
+  /** The name of its program's file. Only on Linux, and if it can be read. */
+  fileName?: string;
   command: string;
+  /** The known program it is. Found here, since `command` does not tell where arguments end. */
+  program?: string;
   memoryBytes: number;
-  /** Only on macOS, where `ps` can read the CPU time of another user's process and Loxel cannot. */
+  /** Only for another user's process on macOS, whose CPU time `ps` can read and Loxel cannot. */
   psCpuSeconds?: number;
-  /** It ignores the end of its children. macOS then counts their CPU time twice. */
-  discardsChildren: boolean;
 }
 
 /** The terminal a process was started in, from its environment variables. */
@@ -57,15 +74,24 @@ async function ps(args: readonly string[]): Promise<string> {
   return stdout;
 }
 
-export function parseProcessList(stdout: string): ListedProcess[] {
+/** `command` starts with the program: a path on macOS. The name of a login shell starts with a dash. */
+function nameOf(command: string): string {
+  return (command.trim().split("/").pop() ?? command).replace(/^-/, "") || NO_NAME;
+}
+
+const LIST_COLUMNS = "pid=,ppid=,stat=,tty=,rss=,flags=,lstart=,comm=";
+
+/** Parses what `ps` prints for {@link LIST_COLUMNS}. */
+export function parseProcessList(stdout: string): PsProcess[] {
   return stdout.split("\n").flatMap((line) => {
     // The command comes last because it can contain spaces. A program can also make it empty. `lstart` is always five words.
     const match =
-      /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)(?:\s+(\S.*))?\s*$/.exec(
+      /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\d+)\s+([0-9a-f]+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)(?:\s+(\S.*))?\s*$/.exec(
         line,
       );
     if (!match) return [];
-    const [, pid, parent, state = "", tty = "", kilobytes, lstart = "", command = ""] = match;
+    const [, pid, parent, state = "", tty = "", kilobytes, flags = "", lstart = "", command = ""] =
+      match;
     return [
       {
         pid: Number(pid),
@@ -76,15 +102,21 @@ export function parseProcessList(stdout: string): ListedProcess[] {
         stopped: isStoppedState(state),
         // Linux shows a process as `Zl` if only its first thread has ended. It is still running.
         zombie: state.startsWith("Z") && !state.includes("l"),
-        // macOS prints a path. The name of a login shell starts with a dash.
-        name: (command.trim().split("/").pop() ?? command).replace(/^-/, "") || NO_NAME,
+        // Linux never prints this flag.
+        discardsChildren: (Number.parseInt(flags, 16) & MACOS_DISCARDS_CHILDREN) !== 0,
+        name: nameOf(command),
       },
     ];
   });
 }
 
 export async function listAllProcesses(): Promise<ListedProcess[]> {
-  return parseProcessList(await ps(["-A", "-o", "pid=,ppid=,stat=,tty=,rss=,lstart=,comm="]));
+  if (process.platform === "darwin") {
+    const processes = listMacProcesses();
+    if (processes) return processes;
+  }
+  const processes = parseProcessList(await ps(["-A", "-o", LIST_COLUMNS]));
+  return processes.map((process) => ({ ...process, isNameUnsafe: true }));
 }
 
 /** A `ps` CPU time in seconds: `[[days-]hours:]minutes:seconds[.hundredths]`. */
@@ -104,41 +136,77 @@ export function readProcessDetails(
 async function readMacDetails(
   processes: readonly ListedProcess[],
 ): Promise<Map<number, ProcessDetails>> {
-  const pids = processes.map(({ pid }) => pid).join(",");
-  const stdout = await ps(["-ww", "-o", "pid=,time=,flags=,command=", "-p", pids]);
-  const listed = new Map(processes.map((process) => [process.pid, process]));
   const details = new Map<number, ProcessDetails>();
-  for (const line of stdout.split("\n")) {
-    const match = /^\s*(\d+)\s+(\S+)\s+([0-9a-f]+)(?:\s+(\S.*))?\s*$/.exec(line);
-    if (!match) continue;
-    const [, number, time = "", flags = "", command = ""] = match;
-    const pid = Number(number);
+  const refused: number[] = [];
+  for (const { pid } of processes) {
+    const usage = readMacUsage(pid);
+    const args = readMacArguments(pid);
+    if (!usage || !args) {
+      refused.push(pid);
+      continue;
+    }
     details.set(pid, {
+      name: nameOf(args[0] ?? ""),
+      command: limitCommand(args.join(" ").trim()),
+      program: identifyProgram(args),
+      memoryBytes: usage.footprintBytes,
+    });
+  }
+  if (refused.length === 0) return details;
+  return new Map([...details, ...(await readDetailsWithPs(refused))]);
+}
+
+/** For processes of other users, which only `ps` can read. */
+async function readDetailsWithPs(pids: readonly number[]): Promise<Map<number, ProcessDetails>> {
+  const [list, commands] = await Promise.all([
+    ps(["-o", LIST_COLUMNS, "-p", pids.join(",")]),
+    ps(["-ww", "-o", "pid=,time=,command=", "-p", pids.join(",")]),
+  ]);
+  const listed = new Map(parseProcessList(list).map((process) => [process.pid, process]));
+  const details = new Map<number, ProcessDetails>();
+  for (const line of commands.split("\n")) {
+    const match = /^\s*(\d+)\s+(\S+)(?:\s+(\S.*))?\s*$/.exec(line);
+    if (!match) continue;
+    const [, number, time = "", command = ""] = match;
+    const pid = Number(number);
+    const process = listed.get(pid);
+    if (!process) continue;
+    details.set(pid, {
+      name: process.name,
       // For a process without a name, `ps` prints part of its environment, which can hold secrets.
-      command: listed.get(pid)?.name === NO_NAME ? "" : limitCommand(command),
-      memoryBytes: readMacUsage(pid)?.footprintBytes ?? listed.get(pid)?.residentBytes ?? 0,
+      command: process.name === NO_NAME ? "" : limitCommand(command),
+      program: process.name === NO_NAME ? undefined : identifyProgram(command.split(" ")),
+      memoryBytes: process.residentBytes,
       psCpuSeconds: parseCpuTime(time),
-      discardsChildren: (Number.parseInt(flags, 16) & MACOS_DISCARDS_CHILDREN) !== 0,
     });
   }
   return details;
+}
+
+/** The file name in a `/proc/<pid>/exe` link. Linux marks a file that was replaced since. */
+export function linuxFileName(link: string): string {
+  return basename(link.replace(/ \(deleted\)$/, ""));
 }
 
 async function readLinuxDetails(
   processes: readonly ListedProcess[],
 ): Promise<Map<number, ProcessDetails>> {
   const read = await Promise.all(
-    processes.map(async ({ pid, name, residentBytes }) => {
+    processes.map(async ({ pid, name }) => {
       try {
-        const [status, cmdline] = await Promise.all([
+        const [status, cmdline, file] = await Promise.all([
           readFile(`/proc/${pid}/status`, "utf8"),
           readFile(`/proc/${pid}/cmdline`, "utf8"),
+          // Not allowed for some processes.
+          readlink(`/proc/${pid}/exe`).catch(() => null),
         ]);
         const command = cmdline.replaceAll("\0", " ").trim();
         const details: ProcessDetails = {
+          name,
+          ...(file === null ? {} : { fileName: linuxFileName(file) }),
           command: limitCommand(command || name),
-          memoryBytes: parseLinuxMemory(status) ?? residentBytes,
-          discardsChildren: false,
+          program: identifyProgram(cmdline.split("\0")),
+          memoryBytes: parseLinuxMemory(status),
         };
         return [[pid, details] as const];
       } catch {
@@ -152,15 +220,16 @@ async function readLinuxDetails(
 
 /**
  * Parses `/proc/<pid>/status`. Counts the memory the process allocated, including swapped memory.
- * Files it has mapped are not counted, because processes share them.
+ * Files it has mapped are not counted, because processes share them. If the system does not tell them
+ * apart, the resident size is used. The kernel's own threads have neither.
  */
-export function parseLinuxMemory(status: string): number | null {
+export function parseLinuxMemory(status: string): number {
   const kilobytes = (field: string) => {
     const [, value] = new RegExp(String.raw`^${field}:\s+(\d+) kB$`, "m").exec(status) ?? [];
-    return value === undefined ? null : Number(value);
+    return value === undefined ? undefined : Number(value);
   };
-  const allocated = kilobytes("RssAnon");
-  return allocated === null ? null : (allocated + (kilobytes("VmSwap") ?? 0)) * 1024;
+  const allocated = kilobytes("RssAnon") ?? kilobytes("VmRSS") ?? 0;
+  return (allocated + (kilobytes("VmSwap") ?? 0)) * 1024;
 }
 
 const ENV_TERMINAL_ID = /(?:^|\s)LOXEL_TERMINAL_ID=([0-9a-f-]{36})(?=\s|$)/;
@@ -193,7 +262,15 @@ export async function readTerminalMarkers(
   const markers = new Map<number, TerminalMarker>();
   if (pids.length === 0) return markers;
   if (process.platform === "darwin") {
-    const stdout = await ps(["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")]);
+    const refused: number[] = [];
+    for (const pid of pids) {
+      const environment = readMacEnvironment(pid);
+      if (environment === null) refused.push(pid);
+      const marker = environment && parseTerminalMarker(environment, socketPath);
+      if (marker) markers.set(pid, marker);
+    }
+    if (refused.length === 0) return markers;
+    const stdout = await ps(["-E", "-ww", "-o", "pid=,command=", "-p", refused.join(",")]);
     for (const line of stdout.split("\n")) {
       const marker = parseTerminalMarker(line, socketPath);
       if (marker) markers.set(Number.parseInt(line, 10), marker);

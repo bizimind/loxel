@@ -18,7 +18,7 @@ import type {
   JavaScriptDialogRequest,
 } from "@/electron/javascript-dialog-protocol";
 import { getFocusedBrowserPanel } from "@/lib/browser-panel-targets";
-import { focusRegisteredPanel } from "@/lib/panel-focus";
+import { focusRegisteredPanel, requestPanelFocus } from "@/lib/panel-focus";
 import { useBrowserBookmarksStore } from "@/store/browser-bookmarks";
 import { useIsBrowserPageLoading } from "@/store/browser-pages";
 import { stubElectronAPI } from "@/test/electron-api-stub";
@@ -344,21 +344,17 @@ describe("focus when a browser panel is activated", () => {
     const address = screen.getByRole("textbox") as HTMLInputElement;
     // Still hidden by dockview, which shows the tab a frame later.
     address.disabled = true;
-    Object.assign(panelApi, { isActive: true, isGroupActive: true });
-    try {
-      activate();
-      expect(document.activeElement).not.toBe(address);
-      address.disabled = false;
-      await act(
-        () =>
-          new Promise<void>((resolve) => {
-            requestAnimationFrame(() => resolve());
-          }),
-      );
-      expect(document.activeElement).toBe(address);
-    } finally {
-      Object.assign(panelApi, { isActive: false, isGroupActive: false });
-    }
+    screen.getByRole("button", { name: "Elsewhere" }).focus();
+    act(() => requestPanelFocus(panelApi.id, null));
+    expect(document.activeElement).not.toBe(address);
+    address.disabled = false;
+    await act(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve());
+        }),
+    );
+    expect(document.activeElement).toBe(address);
   });
 
   test("a panel opened on a URL focuses the page while that page loads", () => {

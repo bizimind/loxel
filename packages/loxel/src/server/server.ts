@@ -16,6 +16,7 @@ import {
 } from "@/api/tabs-command-model";
 import { type WindowTabs, WindowTabsSchema } from "@/api/tabs-model";
 import { BIN_HEADER_SIZE, BIN_MSG_INPUT, parseBinaryHeader } from "@/api/terminal-stream";
+import { type ListedTab, ListedTabsSchema } from "@/api/window-tabs-model";
 import {
   type FileMoveSource,
   LSP_FRESH_SERVER_PARAM,
@@ -53,6 +54,7 @@ import { NodeModulesChanges } from "./node-modules-changes";
 import { NotificationStore } from "./notification-store";
 import { OpenInbox, deliveredNotices } from "./open-inbox";
 import { listenToParent, parentChannelInput, tellParent } from "./parent-channel";
+import { isResourceHistoryEnabled, SETTINGS_STORE_KEY } from "./persisted-settings";
 import { ProjectFilesService } from "./project-files-service";
 import { addProject, loadProjects } from "./project-store";
 import { isListedWorktree, toWorktreeEntry } from "./project-worktrees";
@@ -64,6 +66,7 @@ import {
   checkRequest,
   tcpPrincipal,
 } from "./request-origin";
+import { ResourceHistory } from "./resource-monitor/resource-history";
 import { ResourceMonitor } from "./resource-monitor/resource-monitor";
 import { error } from "./response-helpers";
 import { ReviewDb, getGitAuthorName } from "./review-db";
@@ -94,11 +97,12 @@ import { removeSessionToken, writeSessionToken } from "./session-token";
 import { LOGIN_SHELL_ENV_WAIT_MS, onLoginShellEnvChange, resolveLoginShellEnv } from "./shell-env";
 import { measureSpawn } from "./spawn-metrics";
 import { SERVER_STOP_GRACE_MS } from "./stdio-lsp-manager";
-import { getStore, putStore, recoverOrphanLayoutSessions } from "./store-db";
+import { getStore, onStoreChange, putStore, recoverOrphanLayoutSessions } from "./store-db";
 import { stress } from "./stress-detector";
 import type { TerminalSink } from "./terminal-fanout";
 import type { TerminalSpawnOptions } from "./terminal-manager";
 import { TerminalManager } from "./terminal-manager";
+import { TerminalProgramWatcher } from "./terminal-program-watcher";
 import {
   agentTerminalPolicy,
   isNotificationSequenceEnabled,
@@ -109,7 +113,11 @@ import { toolchainEnvs } from "./toolchain-envs";
 import { toolchainStatusModules } from "./toolchain-statuses";
 import { getCurrentVersion } from "./version";
 import { WindowTabsRequests } from "./window-tabs-requests";
-import { deleteRowsOfMissingWorktrees, deleteWorktreeRows } from "./worktree-rows";
+import {
+  deleteRowsOfMissingWorktrees,
+  deleteWorktreeRows,
+  isMissingWorktree,
+} from "./worktree-rows";
 import { WorktreeStatusTracker } from "./worktree-status-tracker";
 import { INTERNAL_WORKTREE_PREFIX } from "./worktree-utils";
 import { worktreesChangedMessage } from "./ws-messages";
@@ -509,6 +517,11 @@ function windowsShowing(wtPath: string): ServerWebSocket<WsData>[] {
 const windowTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>, WindowTabs>(
   WindowTabsSchema,
   { timeoutMs: 5_000, unreadable: "The Loxel window could not read its layout" },
+);
+/** All of a window's tabs, for the Resource Monitor of another one. */
+const allTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>, ListedTab[]>(
+  ListedTabsSchema,
+  { timeoutMs: 10_000, unreadable: "The Loxel window could not read its layouts" },
 );
 /** Longer than a window waits for a worktree's layout to mount (`settledCenter`). */
 const tabsCommandRequests = new WindowTabsRequests<ServerWebSocket<WsData>, TabsCommandResult>(
@@ -958,6 +971,7 @@ async function reconcileWorktrees(project: ProjectState): Promise<void> {
     log.info(`Worktree moved: ${from} -> ${to}`);
     terminalManager.retargetWorktree(from, to);
     agentTerminals.moveWorktree(from, to);
+    resourceHistory.moveWorktree(from, to);
     releaseWorktreeResources(from);
   }
   // Its directory is gone but nothing says it was removed (deleted by hand, say). Nothing is lost by
@@ -1004,6 +1018,7 @@ function completeWorktreeRemoval(wtPath: string, terminalDelayMs = 0): void {
   });
   forgetWorktreeNotifications(wtPath);
   deleteWorktreeRows(wtPath);
+  resourceHistory.forgetWorktree(wtPath);
 }
 
 /**
@@ -1144,6 +1159,11 @@ async function initializeProject(repoPath: string): Promise<InitProjectResult> {
     forgetWorktreeInLanguageServers(wtPath);
     forgetWorktreeNotifications(wtPath);
   }
+  for (const wtPath of resourceHistory.worktreePaths()) {
+    if (isMissingWorktree(wtPath, worktreesDir, registeredPaths)) {
+      resourceHistory.forgetWorktree(wtPath);
+    }
+  }
 
   const filteredWorktrees: WorktreeEntry[] = managed
     .filter(isListedWorktree)
@@ -1227,8 +1247,15 @@ const terminalManager = new TerminalManager(terminalHosts, {
   isSequenceEnabled: isNotificationSequenceEnabled,
   toolchainEnvs,
   onNotification: (id, meta, payload) => {
+    // With no window open nothing looks for programs, and the last one found may have ended.
+    const program = clients.size > 0 ? programWatcher.programOf(id) : null;
     const notification = notificationStore.add({
-      source: { kind: "terminal", panelId: id, worktreePath: meta.worktreePath },
+      source: {
+        kind: "terminal",
+        panelId: id,
+        worktreePath: meta.worktreePath,
+        ...(program === null ? {} : { program }),
+      },
       title: payload.title,
       body: payload.body,
       urgency: payload.urgency ?? "normal",
@@ -1245,6 +1272,13 @@ const terminalManager = new TerminalManager(terminalHosts, {
     dropQueuedTerminal(id);
   },
 });
+/** Finds the known program each terminal runs, for the icon of its tab. */
+const programWatcher = new TerminalProgramWatcher({
+  // Only a window shows the icons.
+  terminals: () => (clients.size > 0 ? terminalManager.running() : []),
+  onChange: () => broadcastAll({ type: "terminals_changed" }),
+});
+programWatcher.start();
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
@@ -1338,7 +1372,19 @@ const resourceMonitor = new ResourceMonitor(
     ),
   }),
   config.cliSocketPath,
+  undefined,
+  undefined,
+  (sample) => resourceHistory.add(sample),
 );
+
+const resourceHistory = new ResourceHistory({
+  path: join(config.stateDir, "resource-history.db"),
+  sample: () => resourceMonitor.usage(),
+  places: {
+    projectOf: (worktreePath) => findProjectForPath(worktreePath)?.cwd ?? null,
+    exists: existsSync,
+  },
+});
 
 /** The worktree language-server connection a socket is, if it is one. */
 function worktreeLspData(ws: ServerWebSocket<WsData>): WorktreeLspData | null {
@@ -1419,6 +1465,10 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
 
     case "tabs_answer":
       windowTabsRequests.answer(ws, msg.requestId, msg.tabs);
+      break;
+
+    case "all_tabs_answer":
+      allTabsRequests.answer(ws, msg.requestId, msg.tabs);
       break;
 
     case "tabs_command_answer":
@@ -1611,6 +1661,14 @@ if (repoArg) {
   }
 }
 
+// Before the projects, which delete what it has of worktrees removed meanwhile.
+const applyResourceHistorySetting = () =>
+  resourceHistory.setEnabled(isResourceHistoryEnabled(getStore(SETTINGS_STORE_KEY)));
+applyResourceHistorySetting();
+onStoreChange((key) => {
+  if (key === SETTINGS_STORE_KEY && !shuttingDown) applyResourceHistorySetting();
+});
+
 // Initialize all projects in parallel — no worktree focus, client subscribes on connect
 await homeDrafts.start().catch((err: unknown) => {
   log.error("Failed to start Home's drafts", { error: err });
@@ -1709,6 +1767,7 @@ const routeContext: RouteContext = {
         cwd: meta.cwd,
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
         isFrozen,
+        knownProgram: programWatcher.programOf(id),
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
@@ -1730,7 +1789,15 @@ const routeContext: RouteContext = {
         terminalManager.running().flatMap(({ id, isFrozen }) => (isFrozen ? [id] : [])),
       );
       const terminals = usage.terminals.map((t) => ({ ...t, isFrozen: frozen.has(t.id) }));
-      return { ...usage, terminals };
+      const windows = [...clients.values()].flatMap(({ windowId }) => windowId ?? []);
+      return { ...usage, terminals, windows };
+    },
+    windowTabs: async (windowId, worktrees) => {
+      const [ws] = [...clients].find(([, client]) => client.windowId === windowId) ?? [];
+      if (!ws) return [];
+      return allTabsRequests.ask(ws, (requestId) =>
+        sendTo(ws, { type: "all_tabs_request", requestId, worktrees }),
+      );
     },
     end: (processes) => resourceMonitor.end(processes),
     restartLanguageServer: (name, worktreePath) => {
@@ -1739,6 +1806,7 @@ const routeContext: RouteContext = {
       manager.restartSessions("Restarted from the Resource Monitor", worktreePath ?? undefined);
       return true;
     },
+    history: resourceHistory,
   },
   askWindowTabs,
   runTabsCommand,
@@ -1958,6 +2026,7 @@ const server = Bun.serve<WsData>({
       clients.delete(ws);
       if (lastFocusedClient === ws) lastFocusedClient = null;
       windowTabsRequests.windowClosed(ws);
+      allTabsRequests.windowClosed(ws);
       tabsCommandRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
       const [inUse] = activeWindowSockets(null);
@@ -2105,6 +2174,8 @@ function shutdown(exitCode = 0, terminals: TerminalsOnShutdown = "end") {
 }
 
 function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
+  resourceHistory.close();
+  programWatcher.stop();
   homeDrafts.stop();
   // Teardown all worktree resources
   for (const [wtPath, resources] of wtResources) {

@@ -26,17 +26,6 @@ export function gridGroups({ data }: GridNode): SavedGroup[] {
   return Array.isArray(data) ? data.flatMap(gridGroups) : [data];
 }
 
-/** The groups floating over the grid or in a popout window, which holds one or a grid of them. */
-export function detachedGroups({
-  floatingGroups = [],
-  popoutGroups = [],
-}: SerializedDockview): SavedGroup[] {
-  return [...floatingGroups, ...popoutGroups].flatMap((window) => [
-    ...(window.data ? [window.data] : []),
-    ...(window.grid ? gridGroups(window.grid.root) : []),
-  ]);
-}
-
 /**
  * A saved layout with the numeric ids dockview gave its groups before `newGroupId` replaced, and
  * the layout itself when it has none. The new ids come from the old ones and `seed`, the layout's
@@ -44,7 +33,7 @@ export function detachedGroups({
  * worktree no window has shown yet, and must name its groups the same every time.
  */
 export function withGroupIds(saved: SerializedDockview, seed: string): SerializedDockview {
-  const savedIds = [...gridGroups(saved.grid.root), ...detachedGroups(saved)].map(({ id }) => id);
+  const savedIds = gridGroups(saved.grid.root).map(({ id }) => id);
   const used = new Set(savedIds.filter((id) => GROUP_ID.test(id)));
   const replaced = new Map<string, string>();
   for (const id of savedIds) {
@@ -58,14 +47,9 @@ export function withGroupIds(saved: SerializedDockview, seed: string): Serialize
 
   const layout = structuredClone(saved);
   const replacement = (id: string) => replaced.get(id) ?? id;
-  for (const group of [...gridGroups(layout.grid.root), ...detachedGroups(layout)]) {
+  for (const group of gridGroups(layout.grid.root)) {
     group.id = replacement(group.id);
   }
   if (layout.activeGroup) layout.activeGroup = replacement(layout.activeGroup);
-  for (const popout of layout.popoutGroups ?? []) {
-    if (popout.gridReferenceGroup) {
-      popout.gridReferenceGroup = replacement(popout.gridReferenceGroup);
-    }
-  }
   return layout;
 }

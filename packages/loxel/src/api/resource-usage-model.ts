@@ -39,6 +39,8 @@ export const ProcessUsageSchema = ProcessIdentitySchema.extend({
   name: z.string(),
   /** The command line. */
   command: z.string(),
+  /** The known program (`TERMINAL_PROGRAMS`) it is, if it is one. */
+  program: z.string().optional(),
   owner: ProcessOwnerSchema,
   /** Percent of one core since the last sample. Null for the first sample. */
   cpuPercent: z.number().nullable(),
@@ -107,6 +109,13 @@ export const ResourceUsageSchema = z.object({
   tools: z.array(ToolUsageSchema),
 });
 export type ResourceUsage = z.infer<typeof ResourceUsageSchema>;
+
+/** The answer of `GET /api/resource-usage`. */
+export const ResourceUsageAnswerSchema = ResourceUsageSchema.extend({
+  /** The IDs of the open windows, to ask each for its tabs. */
+  windows: z.array(z.string()),
+});
+export type ResourceUsageAnswer = z.infer<typeof ResourceUsageAnswerSchema>;
 
 /** The body of `POST /api/resource-usage/end`. */
 export const EndProcessesBodySchema = z.object({

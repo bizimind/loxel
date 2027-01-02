@@ -22,7 +22,6 @@ import { stringify as yamlStringify } from "yaml";
 
 import type { LogEntry, LogLevel } from "@/api/log-entry-model";
 import { LOG_CATEGORIES } from "@/api/log-entry-model";
-import { DraggablePanelHeader } from "@/components/panels/DraggablePanelHeader";
 import { downloadTextFile } from "@/lib/download-file";
 import { highlightCode } from "@/lib/highlighter";
 import { lazyLspClients } from "@/lib/lsp-clients";
@@ -204,7 +203,7 @@ function FilterSidebar() {
   const toggleLogCategory = useUIStore((s) => s.toggleLogCategory);
 
   return (
-    <div className="border-border bg-card flex h-full w-32 shrink-0 flex-col gap-3 overflow-y-auto border-r px-2 py-2.5 dark:bg-transparent">
+    <div className="flex h-full w-32 shrink-0 flex-col gap-3 overflow-y-auto px-2 py-2.5">
       <div>
         <div className="text-muted-foreground mb-1 text-[10px] font-semibold tracking-wider uppercase">
           Level
@@ -397,9 +396,9 @@ export function LogsPanel() {
   if (!initialized) {
     return (
       <div className="flex h-full flex-col">
-        <DraggablePanelHeader panelId="logs">
-          <span className="text-sm font-medium">Logs</span>
-        </DraggablePanelHeader>
+        <div className="shrink-0 px-3 py-2">
+          <span className="text-[13px] font-semibold">Logs</span>
+        </div>
         <div className="text-muted-foreground flex flex-1 items-center justify-center text-sm">
           Loading...
         </div>
@@ -409,12 +408,32 @@ export function LogsPanel() {
 
   return (
     <div className="flex h-full flex-col">
-      <DraggablePanelHeader
-        panelId="logs"
-        className="bg-card flex items-center gap-2 dark:bg-transparent"
-      >
-        <span className="text-sm font-medium">Logs</span>
+      <div className="bg-card flex shrink-0 items-center gap-2 px-3 py-2 dark:bg-transparent">
+        <span className="text-[13px] font-semibold">Logs</span>
         <span className="text-muted-foreground text-xs">{filteredEntries.length}</span>
+
+        <div className="relative ml-2 flex max-w-72 min-w-0 flex-1 items-center">
+          <SearchIcon className="text-muted-foreground pointer-events-none absolute left-2.5 size-3.5" />
+          <input
+            type="text"
+            aria-label="Filter logs by text"
+            placeholder="Filter logs..."
+            value={logTextFilter}
+            onChange={(e) => setLogTextFilter(e.target.value)}
+            className="bg-muted/50 text-foreground placeholder:text-muted-foreground focus:ring-ring h-7 w-full rounded-full pr-7 pl-8 text-xs focus:ring-1 focus:outline-none"
+          />
+          {logTextFilter.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setLogTextFilter("")}
+              aria-label="Clear log text filter"
+              title="Clear filter"
+              className="text-muted-foreground hover:text-foreground absolute right-2 p-0.5 transition-colors"
+            >
+              <XIcon className="size-3" />
+            </button>
+          )}
+        </div>
 
         <div className="flex-1" />
 
@@ -452,37 +471,12 @@ export function LogsPanel() {
         >
           <EraserIcon className="size-3.5" />
         </button>
-      </DraggablePanelHeader>
+      </div>
 
       <div className="flex min-h-0 flex-1">
         {sidebarOpen && <FilterSidebar />}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="border-border bg-editor-surface flex items-center border-b px-2 py-1">
-            <div className="relative flex flex-1 items-center">
-              <SearchIcon className="text-muted-foreground pointer-events-none absolute left-1.5 size-3" />
-              <input
-                type="text"
-                aria-label="Filter logs by text"
-                placeholder="Filter logs..."
-                value={logTextFilter}
-                onChange={(e) => setLogTextFilter(e.target.value)}
-                className="bg-background text-foreground placeholder:text-muted-foreground ring-muted-foreground/75 focus:ring-ring dark:bg-muted/50 w-full rounded py-0.5 pr-6 pl-6 font-mono text-xs ring-1 ring-inset focus:outline-none dark:ring-0"
-              />
-              {logTextFilter.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setLogTextFilter("")}
-                  aria-label="Clear log text filter"
-                  title="Clear filter"
-                  className="text-muted-foreground hover:text-foreground absolute right-1 p-0.5 transition-colors"
-                >
-                  <XIcon className="size-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
           <div ref={scrollRef} className="bg-editor-surface min-w-0 flex-1 overflow-auto">
             <div ref={topSentinelRef} className="h-px" />
 

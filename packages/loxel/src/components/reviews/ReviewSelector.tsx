@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { Review, ReviewContext } from "@/api/review-model";
+import { PANEL_HEADER_BUTTON } from "@/components/panels/PanelHeader";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
@@ -117,26 +118,25 @@ export function ReviewSelector({ defaultContext, defaultName }: ReviewSelectorPr
   }, [open]);
 
   return (
-    <div ref={triggerRef}>
+    <div ref={triggerRef} className="flex min-w-0">
       {/* Trigger button */}
+      {/* With no review selected only its icon, so the panel's title keeps its room */}
       <button
+        type="button"
         className={cn(
-          "flex items-center gap-1 rounded px-2 py-0.5 text-[10px] transition-colors",
+          PANEL_HEADER_BUTTON,
+          "max-w-full min-w-6 shrink text-[11px]",
           selectedCount > 0
-            ? "bg-comment-bg text-comment-marker hover:bg-comment-bg/80 font-medium dark:font-normal"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            ? "bg-comment-bg text-comment-marker hover:bg-comment-bg/80 hover:text-comment-marker px-1.5 font-medium dark:font-normal"
+            : "w-6",
         )}
+        title={selectedCount > 0 ? (activeReview?.name ?? "Reviews") : "Reviews"}
+        aria-label={selectedCount > 0 ? undefined : "Reviews"}
         onClick={() => setOpen(!open)}
       >
-        <MessageSquarePlusIcon className="size-3" />
-        {selectedCount > 0 ? (
-          <>
-            {activeReview?.name ?? "Reviews"}
-            {selectedCount > 1 && ` +${selectedCount - 1}`}
-          </>
-        ) : (
-          "Reviews"
-        )}
+        <MessageSquarePlusIcon className="size-3.5 shrink-0" />
+        {selectedCount > 0 && <span className="truncate">{activeReview?.name ?? "Reviews"}</span>}
+        {selectedCount > 1 && <span className="shrink-0">+{selectedCount - 1}</span>}
       </button>
 
       {/* Dropdown — portaled to body to escape overflow:hidden containers */}

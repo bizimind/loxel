@@ -15,7 +15,7 @@ function RefLabel({ ref }: { ref: RefInfo }) {
   return (
     <span
       className={cn(
-        "pointer-events-auto inline-block h-5 min-w-0 shrink overflow-hidden rounded px-1.5 text-[10px] leading-5 font-medium [text-overflow:ellipsis] whitespace-nowrap transition-all [direction:rtl] hover:z-10 hover:shrink-0 hover:overflow-visible",
+        "pointer-events-auto inline-block h-5 min-w-0 shrink overflow-hidden rounded-full px-2 text-[10px] leading-5 font-medium [text-overflow:ellipsis] whitespace-nowrap transition-all [direction:rtl] hover:z-10 hover:shrink-0 hover:overflow-visible",
         ref.type === "HEAD" &&
           "bg-ref-head-bg text-ref-head ring-ref-head/35 dark:bg-ref-head font-semibold ring-1 ring-inset dark:font-medium dark:text-white dark:ring-0",
         // Light pills are opaque tints with a hairline edge, so they stay clean on a selected row.

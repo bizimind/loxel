@@ -1,7 +1,6 @@
 import {
   ArrowRightIcon,
   CopyIcon,
-  type LucideIcon,
   OctagonPauseIcon,
   PlayIcon,
   RotateCwIcon,
@@ -10,15 +9,10 @@ import {
 
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { copyToClipboard } from "@/lib/clipboard";
-import type { MonitorTab, ResourceNode } from "@/lib/resource-tree";
+import type { Resource, ResourceNode, RevealTarget } from "@/lib/resource-tree";
 
-import { STOP_LABELS, type StopKind, stopKind } from "./resource-actions";
-
-const STOP_ICONS: Record<StopKind, LucideIcon> = {
-  end: XIcon,
-  close: XIcon,
-  restart: RotateCwIcon,
-};
+import { type StopKind, stopKind } from "./resource-actions";
+import { statsText } from "./ResourceTable";
 
 export interface RowMenuState {
   node: ResourceNode;
@@ -30,29 +24,31 @@ export interface RowMenuState {
 
 interface RowMenuProps {
   menu: RowMenuState;
+  /** The resources to copy the numbers of: those the table shows. */
+  resources: readonly Resource[];
   onClose: () => void;
-  onShowTab: (tab: MonitorTab) => void;
+  onReveal: (target: RevealTarget) => void;
   onSetFrozen: (node: ResourceNode, isFrozen: boolean) => void;
   onStop: (node: ResourceNode, kind: StopKind) => void;
 }
 
-/** Whether there is anything to do with the row. Projects and worktrees have no menu. */
-export function hasRowMenu(node: ResourceNode): boolean {
-  return node.tab !== undefined || node.terminalId !== undefined || stopKind(node) !== null;
-}
-
-/** What can be done with a row, on a right-click. */
+/**
+ * What can be done with a row, on a right-click. Every row has the same items, so each is always in
+ * the same place. Those that do not apply to the row are disabled. Only language servers have one
+ * more, to restart them.
+ */
 export function RowMenu({
   menu: { node, x, y, dialog },
+  resources,
   onClose,
-  onShowTab,
+  onReveal,
   onSetFrozen,
   onStop,
 }: RowMenuProps) {
-  const { tab, command, processes } = node;
+  const { target, pid, command } = node;
   const stop = stopKind(node);
-  const StopIcon = stop && STOP_ICONS[stop];
-  const pid = processes?.length === 1 ? processes[0]?.pid : undefined;
+  const stats = statsText(node, resources);
+  const canResume = node.terminalId !== undefined && node.isFrozen;
   return (
     <ContextMenu
       open
@@ -60,44 +56,50 @@ export function RowMenu({
       position={{ x, y }}
       container={dialog}
     >
-      {tab && (
-        <ContextMenuItem onClick={() => onShowTab(tab)}>
-          <ArrowRightIcon />
-          Go to Tab
+      <ContextMenuItem disabled={!target} onClick={() => target && onReveal(target)}>
+        <ArrowRightIcon />
+        Reveal
+      </ContextMenuItem>
+      <ContextMenuItem
+        disabled={node.terminalId === undefined}
+        onClick={() => onSetFrozen(node, !node.isFrozen)}
+      >
+        {canResume ? <PlayIcon /> : <OctagonPauseIcon />}
+        {canResume ? "Resume" : "Freeze"}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <CopyItem what="Name" text={node.label} />
+      <CopyItem what="Stats" text={stats} />
+      <CopyItem what="Process ID" text={pid?.toString()} />
+      <CopyItem what="Command" text={command} />
+      <ContextMenuSeparator />
+      {stop === "restart" && (
+        <ContextMenuItem onClick={() => onStop(node, stop)}>
+          <RotateCwIcon />
+          Restart Language Server…
         </ContextMenuItem>
       )}
-      {node.terminalId !== undefined && (
-        <ContextMenuItem onClick={() => onSetFrozen(node, !node.isFrozen)}>
-          {node.isFrozen ? <PlayIcon /> : <OctagonPauseIcon />}
-          {node.isFrozen ? "Resume" : "Freeze"}
-        </ContextMenuItem>
-      )}
-      {pid !== undefined && (
-        <>
-          <ContextMenuItem onClick={() => copyToClipboard(String(pid), "process ID")}>
-            <CopyIcon />
-            Copy Process ID
-          </ContextMenuItem>
-          {command && (
-            <ContextMenuItem onClick={() => copyToClipboard(command, "command")}>
-              <CopyIcon />
-              Copy Command
-            </ContextMenuItem>
-          )}
-        </>
-      )}
-      {stop && StopIcon && (
-        <>
-          {(tab || pid !== undefined) && <ContextMenuSeparator />}
-          <ContextMenuItem
-            variant={stop === "restart" ? "default" : "destructive"}
-            onClick={() => onStop(node, stop)}
-          >
-            <StopIcon />
-            {STOP_LABELS[stop]}…
-          </ContextMenuItem>
-        </>
-      )}
+      <ContextMenuItem
+        disabled={stop === null || stop === "restart"}
+        variant="destructive"
+        onClick={() => stop && onStop(node, stop)}
+      >
+        <XIcon />
+        Close…
+      </ContextMenuItem>
     </ContextMenu>
+  );
+}
+
+/** Copies `text`. Disabled if the row has none. */
+function CopyItem({ what, text }: { what: string; text: string | null | undefined }) {
+  return (
+    <ContextMenuItem
+      disabled={!text}
+      onClick={() => text && copyToClipboard(text, what.toLowerCase())}
+    >
+      <CopyIcon />
+      Copy {what}
+    </ContextMenuItem>
   );
 }

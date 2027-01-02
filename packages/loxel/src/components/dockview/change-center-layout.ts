@@ -13,7 +13,7 @@ import { getCenterApi, getCenterApiLayoutKey, subscribeCenterApi } from "@/store
 import { releaseClosedPanels } from "./closed-panels";
 import { newGroupId } from "./group-ids";
 import { layoutSnapshot } from "./layout-snapshot";
-import { isOuterSwapping, replaceSavedLayout, savedLayout } from "./PersistedLayout";
+import { replaceSavedLayout, savedLayout } from "./PersistedLayout";
 
 /** The last queued change. Each change starts when the one before it finishes. */
 let changes: Promise<unknown> = Promise.resolve();
@@ -36,7 +36,8 @@ const MOUNT_TIMEOUT_MS = 10_000;
 function centerOf(key: LayoutKey): DockviewApi | null | undefined {
   const isActive = activeLayoutKey() === key;
   if (getCenterApiLayoutKey() !== key) return isActive ? undefined : null;
-  return isActive && !isOuterSwapping() ? getCenterApi() : undefined;
+  // Still set while the layout of a worktree switched away from unmounts
+  return isActive ? getCenterApi() : undefined;
 }
 
 /**
