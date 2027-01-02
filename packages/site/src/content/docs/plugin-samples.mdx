@@ -1,0 +1,118 @@
+---
+title: Plugin samples
+description: Four complete Loxel plugins with their source, from the smallest to a GitHub panel.
+section: "Plugins"
+order: 4
+---
+
+import { Code } from "astro:components";
+
+import commitsHtml from "../../../../loxel/examples/plugins/recent-commits/index.html?raw";
+import commitsJs from "../../../../loxel/examples/plugins/recent-commits/index.js?raw";
+import commitsManifest from "../../../../loxel/examples/plugins/recent-commits/loxel-plugin.json?raw";
+import githubDetails from "../../../../loxel/examples/plugins/github/details.js?raw";
+import githubJs from "../../../../loxel/examples/plugins/github/github.js?raw";
+import githubList from "../../../../loxel/examples/plugins/github/list.js?raw";
+import githubManifest from "../../../../loxel/examples/plugins/github/loxel-plugin.json?raw";
+import helloHtml from "../../../../loxel/examples/plugins/hello/index.html?raw";
+import helloJs from "../../../../loxel/examples/plugins/hello/index.js?raw";
+import helloManifest from "../../../../loxel/examples/plugins/hello/loxel-plugin.json?raw";
+import statusHtml from "../../../../loxel/examples/plugins/github-status/index.html?raw";
+import statusJs from "../../../../loxel/examples/plugins/github-status/index.js?raw";
+import statusManifest from "../../../../loxel/examples/plugins/github-status/loxel-plugin.json?raw";
+import types from "../../../../loxel/src/plugins/loxel-plugin.d.ts?raw";
+
+Each of these is a complete plugin. To run one, get its folder from the [samples on GitHub](https://github.com/bizimind/loxel/tree/main/packages/loxel/examples/plugins) and [add it](/docs/plugins#adding-a-plugin).
+
+| Sample                            | Where it sits        | Asks for     | Shows                                                   |
+| --------------------------------- | -------------------- | ------------ | ------------------------------------------------------- |
+| [Hello](#hello)                   | A tab                | Nothing      | The worktree's name, the theme, and keeping data        |
+| [Recent Commits](#recent-commits) | The bottom           | Reading Git  | Reading the repository, and following the open worktree |
+| [GitHub Status](#github-status)   | The right edge       | One website  | Requests, and opening links                             |
+| [GitHub](#github)                 | Left side, and a tab | Running `gh` | Two panels working together, and running a program      |
+
+---
+
+## Hello
+
+The smallest useful plugin. It greets the open worktree and counts your clicks, which Loxel keeps.
+
+`loxel-plugin.json`
+
+<Code code={helloManifest} lang="json" />
+
+`index.html`
+
+<Code code={helloHtml} lang="html" />
+
+`index.js`
+
+<Code code={helloJs} lang="js" />
+
+---
+
+## Recent Commits
+
+Lists the latest commits and counts changed files. It sits at the bottom, so it follows the worktree you open.
+
+`loxel-plugin.json`
+
+<Code code={commitsManifest} lang="json" />
+
+`index.html`
+
+<Code code={commitsHtml} lang="html" />
+
+`index.js`
+
+<Code code={commitsJs} lang="js" />
+
+---
+
+## GitHub Status
+
+Asks one website how GitHub is doing, and opens it when you click.
+
+`loxel-plugin.json`
+
+<Code code={statusManifest} lang="json" />
+
+`index.html`
+
+<Code code={statusHtml} lang="html" />
+
+`index.js`
+
+<Code code={statusJs} lang="js" />
+
+---
+
+## GitHub
+
+Shows the repository's pull requests, their checks and issues. The list sits on the left, and a click opens the details in a tab. It gets its data by running `gh`, GitHub's command line tool, so sign in with `gh auth login` first. It only reads, but a plugin that runs programs could do more, which is why Loxel warns you.
+
+`loxel-plugin.json`
+
+<Code code={githubManifest} lang="json" />
+
+`github.js` holds every command it runs:
+
+<Code code={githubJs} lang="js" />
+
+`list.js`, the side panel:
+
+<Code code={githubList} lang="js" />
+
+`details.js`, the tab:
+
+<Code code={githubDetails} lang="js" />
+
+The two HTML pages, the styles and a few helpers are in the [sample's folder](https://github.com/bizimind/loxel/tree/main/packages/loxel/examples/plugins/github).
+
+---
+
+## Types for your editor
+
+Save this as `loxel-plugin.d.ts` in your plugin's folder to get completion and checks (see [Your first plugin](/docs/build-a-plugin#your-first-plugin)).
+
+<Code code={types} lang="ts" />
