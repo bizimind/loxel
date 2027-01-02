@@ -12,6 +12,7 @@ import { closeBrowserPage } from "@/store/browser-pages";
 import { forgetClosedTabGroup } from "@/store/closed-tabs";
 import { getCenterPanelDef } from "@/store/panel-config";
 import { usePanelNotificationStore } from "@/store/panel-notifications";
+import { closePluginPages, pluginTabPageKey } from "@/store/plugin-pages";
 
 const uiLog = frontendLog.child("ui");
 
@@ -49,6 +50,11 @@ export function releaseClosedPanels(
     if (removedDef?.type === "browser") {
       usePanelNotificationStore.getState().unregisterPanel(server, event.id);
       closeBrowserPage(event.id);
+    }
+
+    if (removedDef?.type === "plugin") {
+      const key = pluginTabPageKey(layoutKey, event.id);
+      closePluginPages((page) => page.key === key);
     }
 
     // Notify server when the last panel showing an external file closes, so its watcher can

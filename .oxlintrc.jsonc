@@ -178,6 +178,14 @@
     "**/*.schema.json",
   ],
   "overrides": [
+    {
+      // Plugin samples are plain browser scripts, written in JavaScript with JSDoc types.
+      "files": ["packages/loxel/examples/**/*.js"],
+      "rules": {
+        "no-implicit-globals": "off",
+        "typescript/non-nullable-type-assertion-style": "off",
+      },
+    },
     { "files": ["packages/wt/**/*.ts"], "rules": { "no-console": "error" } },
     {
       "files": ["**/*.cjs"],

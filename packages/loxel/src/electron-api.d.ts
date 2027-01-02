@@ -233,6 +233,22 @@ interface Window {
     quitQuestionShown: (id: number) => void;
     /** The user's answer to a quit question. */
     answerQuitQuestion: (reply: import("@/lib/quit-terminals").QuitReply) => void;
+    /** The plugins, and whether they are on. */
+    getPlugins: () => Promise<import("@/plugins/plugin-state").PluginsState>;
+    /** Add, remove or change a plugin. */
+    requestPlugins: (
+      request: import("@/plugins/plugin-state").PluginRequest,
+    ) => Promise<import("@/plugins/plugin-state").PluginRequestResult>;
+    onPluginsChanged: (
+      callback: (state: import("@/plugins/plugin-state").PluginsState) => void,
+    ) => () => void;
+    /** Tell main about a plugin page before its webview attaches, and each time it changes. */
+    setPluginPage: (page: import("@/plugins/plugin-state").PluginPage) => void;
+    setPluginTheme: (theme: import("@/plugins/plugin-state").PluginTheme) => void;
+    /** A plugin page asked to open something. */
+    onPluginOpen: (
+      callback: (request: import("@/plugins/plugin-state").PluginOpenRequest) => void,
+    ) => () => void;
   };
   loxelWindow?: {
     /** Stable per-BrowserWindow ID assigned by Electron main; null in non-Electron contexts. */

@@ -78,6 +78,12 @@ const QUIT_QUESTION = "quit:question";
 const QUIT_QUESTION_WITHDRAWN = "quit:question-withdrawn";
 const QUIT_QUESTION_SHOWN = "quit:question-shown";
 const QUIT_ANSWER = "quit:answer";
+const PLUGINS_GET = "plugins:get";
+const PLUGINS_REQUEST = "plugins:request";
+const PLUGINS_CHANGED = "plugins:changed";
+const PLUGIN_PAGE = "plugins:page";
+const PLUGIN_THEME = "plugins:theme";
+const PLUGIN_OPEN = "plugins:open";
 
 // Per-window identity assigned by main when this BrowserWindow was created.
 // Stable across renderer reloads (Cmd+R) — different per BrowserWindow.
@@ -281,5 +287,19 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener(QUIT_QUESTION_WITHDRAWN, handler);
   },
   quitQuestionShown: (id) => ipcRenderer.send(QUIT_QUESTION_SHOWN, id),
+  getPlugins: () => ipcRenderer.invoke(PLUGINS_GET),
+  requestPlugins: (request) => ipcRenderer.invoke(PLUGINS_REQUEST, request),
+  onPluginsChanged: (callback) => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on(PLUGINS_CHANGED, handler);
+    return () => ipcRenderer.removeListener(PLUGINS_CHANGED, handler);
+  },
+  setPluginPage: (page) => ipcRenderer.send(PLUGIN_PAGE, page),
+  setPluginTheme: (theme) => ipcRenderer.send(PLUGIN_THEME, theme),
+  onPluginOpen: (callback) => {
+    const handler = (_event, request) => callback(request);
+    ipcRenderer.on(PLUGIN_OPEN, handler);
+    return () => ipcRenderer.removeListener(PLUGIN_OPEN, handler);
+  },
   answerQuitQuestion: (reply) => ipcRenderer.send(QUIT_ANSWER, reply),
 });

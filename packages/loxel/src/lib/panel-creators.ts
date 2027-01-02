@@ -49,6 +49,7 @@ import { saveEditorContent } from "@/lib/save-editor-content";
 import { forgetOutboxPath } from "@/lib/save-outbox";
 import { threeWayMerge } from "@/lib/three-way-merge";
 import { virtualDocumentConnection, virtualDocumentTitle } from "@/lib/virtual-documents";
+import type { PluginPanelKey } from "@/plugins/plugin-state";
 import { queryKeys } from "@/queries/query-keys";
 import { getQueryScope } from "@/queries/use-scope";
 import { queryClient } from "@/query-client";
@@ -1080,4 +1081,29 @@ export function openLocalDb(): void {
     title: "Database",
     position: ref ? { referencePanel: ref.id, direction: "within" } : undefined,
   });
+}
+
+export interface PluginTabParams {
+  panel: PluginPanelKey;
+  /** What the plugin opened the panel with. Saved with the layout. */
+  input?: unknown;
+}
+
+/** Open or focus the tab of a plugin's panel. Each panel has one tab per worktree. */
+export function openPluginTab(panel: PluginPanelKey, title: string, input?: unknown): void {
+  const cApi = centerApiFor("plugin");
+  if (!cApi) {
+    showToast("Open a worktree to use this panel");
+    return;
+  }
+  const id = `plugin-${panel.slice("plugin:".length)}`;
+  const existing = cApi.getPanel(id);
+  if (existing) {
+    if (input !== undefined) existing.api.updateParameters({ input });
+    activatePanel(existing);
+    return;
+  }
+  const params: PluginTabParams = { panel, ...(input === undefined ? {} : { input }) };
+  const options = { id, component: "plugin", tabComponent: "pluginTab", title, params };
+  addPlacedPanel(cApi, undefined, options);
 }

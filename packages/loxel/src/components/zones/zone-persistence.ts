@@ -19,6 +19,7 @@ import {
   sharedLayoutCache,
 } from "@/components/dockview/layout-storage";
 import { isRecord } from "@/lib/is-record";
+import { isPluginPanelKey } from "@/plugins/plugin-state";
 import { type LayoutKey, layoutWorktree } from "@/store/active-worktree";
 import {
   getSidebarPanelDef,
@@ -76,7 +77,8 @@ export function createDefaultZoneState(): ZoneState {
 }
 
 /**
- * A usable zones' state from stored or migrated data, or null when it isn't one at all. Unknown
+ * A usable zones' state from stored or migrated data, or null when it isn't one at all. Plugins'
+ * panels are kept whether their plugins are there or not, so they keep their place. Other unknown
  * items (and app-wide buttons, which zones held for a while) and panels in a zone other than their
  * own are dropped, a panel listed twice keeps its first place, and every panel missing from its
  * zone is added at the zone's end, so each panel is in its zone exactly once. A right zone, stored
@@ -92,17 +94,15 @@ export function parseZoneState(value: unknown): ZoneState | null {
   const slot = (zone: SidebarZone, raw: Record<string, unknown>): ZoneSlot => {
     const entries: PanelId[] = [];
     for (const id of Array.isArray(raw.entries) ? raw.entries : []) {
-      if (typeof id !== "string" || !isSidebarPanel(id) || entries.includes(id)) continue;
-      if (getSidebarPanelDef(id).zone === zone) entries.push(id);
+      if (typeof id !== "string" || entries.some((entry) => entry === id)) continue;
+      if (isPluginPanelKey(id)) entries.push(id);
+      else if (isSidebarPanel(id) && getSidebarPanelDef(id).zone === zone) entries.push(id);
     }
     const size =
       typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size > 0
         ? Math.max(raw.size, ZONE_MIN_SIZES[zone])
         : ZONE_INITIAL_SIZES[zone];
-    const active =
-      typeof raw.active === "string" && isSidebarPanel(raw.active) && entries.includes(raw.active)
-        ? raw.active
-        : null;
+    const active = entries.find((id) => id === raw.active) ?? null;
     return { entries, active, size };
   };
   const state: ZoneState = { left: slot("left", left), bottom: slot("bottom", bottom) };

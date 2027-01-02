@@ -1,0 +1,23 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "version": "0.1.0",
+  "minLoxelVersion": "0.1.451",
+  "panels": [
+    {
+      "id": "list",
+      "title": "GitHub",
+      "icon": "git-pull-request",
+      "place": "left",
+      "page": "list.html"
+    },
+    {
+      "id": "details",
+      "title": "GitHub Details",
+      "icon": "git-pull-request",
+      "place": "editor",
+      "page": "details.html"
+    }
+  ],
+  "permissions": { "links": ["github.com"], "programs": ["gh"] }
+}

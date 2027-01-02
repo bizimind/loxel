@@ -627,6 +627,7 @@ type SettingsSection =
   | "schemas"
   | "fileAssociations"
   | "security"
+  | "plugins"
   | "worktrees";
 
 export interface SettingsState {

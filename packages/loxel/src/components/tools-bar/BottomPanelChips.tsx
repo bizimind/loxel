@@ -1,5 +1,5 @@
 import { focusAreaProps } from "@/lib/focus-targets";
-import { useWorktreeToolsBar } from "@/store/worktree-tools-bar";
+import { useZonePanels } from "@/store/tools-bar";
 
 import { ToolbarActivePill } from "./ToolbarZone";
 import { ToolsBarIcon } from "./ToolsBarIcon";
@@ -11,7 +11,7 @@ import { ToolsBarIcon } from "./ToolsBarIcon";
  * own for keyboard navigation (←/→).
  */
 export function BottomPanelChips() {
-  const bottomEntries = useWorktreeToolsBar((s) => s.bottomEntries);
+  const panels = useZonePanels("bottom");
 
   return (
     <div
@@ -19,7 +19,7 @@ export function BottomPanelChips() {
       {...focusAreaProps("bottom-bar")}
     >
       <ToolbarActivePill kind="zone" />
-      {bottomEntries.map(({ panelId }) => (
+      {panels.map((panelId) => (
         <ToolsBarIcon key={panelId} panelId={panelId} labeled />
       ))}
     </div>

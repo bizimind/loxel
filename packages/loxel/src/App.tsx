@@ -12,6 +12,7 @@ import { HomeCenter, WorktreeCenter } from "./components/dockview/CenterHost";
 import { FileSearchModal } from "./components/file-search/FileSearchModal";
 import { StatusBar, StatusBarRow } from "./components/panels/StatusBar";
 import { ScreenshotTrafficLights, WindowCap } from "./components/panels/WindowCap";
+import { PluginPagePool } from "./components/plugins/PluginPagePool";
 import { AddProjectWizard } from "./components/projects/AddProjectWizard";
 import { ResourceMonitorDialog } from "./components/resource-monitor/ResourceMonitorDialog";
 import { SearchModal } from "./components/search/SearchModal";
@@ -128,6 +129,7 @@ export default function App() {
       <ScreenshotTrafficLights />
       {/* After the layouts, so its pages stack over their slots there. */}
       <BrowserPagePool />
+      <PluginPagePool />
       <AddProjectWizard />
       <SettingsModal />
       <ResourceMonitorDialog />

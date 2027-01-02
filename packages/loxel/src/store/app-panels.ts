@@ -12,8 +12,15 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { STORAGE_PREFIX } from "@/lib/env";
+import { type PluginsState, isPluginPanelKey } from "@/plugins/plugin-state";
 
-import { TOOLBAR_APP_ITEMS, type ToolbarAppItemId } from "./panel-config";
+import {
+  type OwnAppItemId,
+  TOOLBAR_APP_ITEMS,
+  type ToolbarAppItemId,
+  pluginPanelsIn,
+} from "./panel-config";
+import { usePluginsStore } from "./plugins";
 import { serverAppPanelsStorage } from "./server-storage";
 
 export type AppPanelId = ToolbarAppItemId;
@@ -22,38 +29,73 @@ export type AppPanelId = ToolbarAppItemId;
 export type AppPanelMode = "popover" | "panel";
 
 /**
- * Each panel's width bounds in the column: Settings and the Resource Monitor need room, the
+ * Each of Loxel's panels' width bounds in the column: Settings and the Resource Monitor need room, the
  * monitor's table its name column and first two columns at least, and all three at first.
  */
-export const APP_PANEL_WIDTHS: Record<AppPanelId, { min: number; initial: number }> = {
+const OWN_PANEL_WIDTHS: Record<OwnAppItemId, { min: number; initial: number }> = {
   notifications: { min: 260, initial: 320 },
   settings: { min: 460, initial: 560 },
   resourceMonitor: { min: 600, initial: 760 },
 };
+const PLUGIN_PANEL_WIDTHS = { min: 260, initial: 340 };
+
+export function appPanelWidths(id: AppPanelId): { min: number; initial: number } {
+  return isPluginPanelKey(id) ? PLUGIN_PANEL_WIDTHS : OWN_PANEL_WIDTHS[id];
+}
 
 interface AppPanelsState {
-  modes: Record<AppPanelId, AppPanelMode>;
-  /** The buttons in the right toolbar, in order; each one exactly once. */
+  modes: Record<OwnAppItemId, AppPanelMode>;
+  /**
+   * The buttons in the right toolbar, in order; each one exactly once. Also holds those of plugins
+   * that are gone, so they come back in their place (`appItemsNow`).
+   */
   order: AppPanelId[];
   /** The panel the column shows, or null when it is closed. */
   open: AppPanelId | null;
   /** The widths the user gave the panels; the others have their initial width. */
   resized: Partial<Record<AppPanelId, number>>;
-  setMode: (id: AppPanelId, mode: AppPanelMode) => void;
+  setMode: (id: OwnAppItemId, mode: AppPanelMode) => void;
   setOpen: (id: AppPanelId | null) => void;
   setWidth: (id: AppPanelId, width: number) => void;
   /** Move `id`'s button before `before`'s, or last. */
   moveItem: (id: AppPanelId, before: AppPanelId | null) => void;
 }
 
-const INITIAL_MODES: Record<AppPanelId, AppPanelMode> = {
+const INITIAL_MODES: Record<OwnAppItemId, AppPanelMode> = {
   resourceMonitor: "popover",
   notifications: "popover",
   settings: "popover",
 };
 
+/** Whether a saved value can name an app panel. A plugin's can, whether its plugin is there or not. */
 function isAppPanel(value: unknown): value is AppPanelId {
-  return (TOOLBAR_APP_ITEMS as readonly unknown[]).includes(value);
+  if (typeof value !== "string") return false;
+  return (TOOLBAR_APP_ITEMS as readonly string[]).includes(value) || isPluginPanelKey(value);
+}
+
+/** The right toolbar's buttons now, in order: a plugin's only while its plugin is there. */
+export function appItemsNow(order: readonly AppPanelId[], plugins: PluginsState): AppPanelId[] {
+  const added = pluginPanelsIn("right", plugins);
+  const isHere = (id: AppPanelId) => (isPluginPanelKey(id) ? added.includes(id) : true);
+  return [...new Set([...order.filter(isHere), ...added])];
+}
+
+function shownPanel(open: AppPanelId | null, plugins: PluginsState): AppPanelId | null {
+  if (open === null || !isPluginPanelKey(open)) return open;
+  return pluginPanelsIn("right", plugins).includes(open) ? open : null;
+}
+
+/** The panel the column shows now: none once its plugin is gone. */
+export function useShownAppPanel(): AppPanelId | null {
+  return shownPanel(
+    useAppPanelsStore((s) => s.open),
+    usePluginsStore(),
+  );
+}
+
+/** {@link useShownAppPanel} outside React. */
+export function getShownAppPanel(): AppPanelId | null {
+  return shownPanel(useAppPanelsStore.getState().open, usePluginsStore.getState());
 }
 
 /** A persisted record of the panels' values, keeping only those that pass `valid`. */
@@ -64,9 +106,8 @@ function savedRecord<T, R extends Partial<Record<AppPanelId, T>>>(
 ): R {
   const result = { ...fallback };
   if (typeof saved !== "object" || saved === null) return result;
-  for (const id of TOOLBAR_APP_ITEMS) {
-    const value: unknown = (saved as Record<string, unknown>)[id];
-    if (valid(value)) result[id] = value;
+  for (const [id, value] of Object.entries(saved)) {
+    if (isAppPanel(id) && valid(value)) Object.assign(result, { [id]: value });
   }
   return result;
 }
@@ -105,9 +146,14 @@ export function validSharedAppPanels(saved: unknown): SharedAppPanels {
 const OPEN_SESSION_KEY = `${STORAGE_PREFIX}-appPanelOpen`;
 
 /** The panel the window's column showed before a reload, if it still opens as a panel. */
-function sessionOpen(modes: Record<AppPanelId, AppPanelMode>): AppPanelId | null {
+function sessionOpen(modes: AppPanelsState["modes"]): AppPanelId | null {
   const saved = sessionStorage.getItem(OPEN_SESSION_KEY);
-  return isAppPanel(saved) && modes[saved] === "panel" ? saved : null;
+  return isAppPanel(saved) && hasPanelMode(saved, modes) ? saved : null;
+}
+
+/** Whether `id` opens in the column. A plugin's panel always does. */
+function hasPanelMode(id: AppPanelId, modes: AppPanelsState["modes"]): boolean {
+  return isPluginPanelKey(id) || modes[id] === "panel";
 }
 
 export const useAppPanelsStore = create<AppPanelsState>()(
@@ -152,18 +198,18 @@ export function applySharedAppPanels(saved: unknown): void {
   const { open } = useAppPanelsStore.getState();
   useAppPanelsStore.setState({
     ...shared,
-    ...(open !== null && shared.modes[open] !== "panel" && { open: null }),
+    ...(open !== null && !hasPanelMode(open, shared.modes) && { open: null }),
   });
 }
 
 /** Whether `id` opens in the app panel column rather than as its popover or dialog. */
 export function opensAsPanel(id: AppPanelId): boolean {
-  return useAppPanelsStore.getState().modes[id] === "panel";
+  return hasPanelMode(id, useAppPanelsStore.getState().modes);
 }
 
 /** The width `id` has in the column: the one the user gave it, or its initial one. */
 export function appPanelWidth(state: Pick<AppPanelsState, "resized">, id: AppPanelId): number {
-  return state.resized[id] ?? APP_PANEL_WIDTHS[id].initial;
+  return state.resized[id] ?? appPanelWidths(id).initial;
 }
 
 /** Whether the column shows `id`. */

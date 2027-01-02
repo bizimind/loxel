@@ -9,6 +9,7 @@ export const DOC_SECTIONS = [
   "Agents",
   "In the code",
   "Review & Git",
+  "Plugins",
   "Reference",
 ] as const;
 

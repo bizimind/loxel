@@ -9,6 +9,8 @@ export interface ConfirmationOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  /** For a description with more than a few lines. */
+  wide?: boolean;
 }
 
 interface PendingConfirmation extends ConfirmationOptions {
@@ -55,6 +57,7 @@ export function ConfirmDialogHost() {
       confirmLabel={pending?.confirmLabel}
       cancelLabel={pending?.cancelLabel}
       destructive={pending?.destructive}
+      wide={pending?.wide}
       onConfirm={() => settle(true)}
       onCancel={() => settle(false)}
     />

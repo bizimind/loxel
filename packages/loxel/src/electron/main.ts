@@ -144,6 +144,8 @@ import { LayoutWindows } from "./layout-windows";
 import { localFontsCheckHandler } from "./local-fonts-permission";
 import { startMainProcessMonitor } from "./main-perf-monitor";
 import { applyPersistedTheme, installNativeTheme, windowBackgroundColor } from "./native-theme";
+import { registerPluginScheme } from "./plugin-session";
+import { attachPluginWebview, installPlugins, isPluginWebview, setUpPluginPage } from "./plugins";
 import {
   ASK,
   QUIT,
@@ -768,6 +770,8 @@ app.on("web-contents-created", (_, contents) => {
       metaKeyHeld = input.type === "keyDown";
     }
   });
+  // A plugin's page gets none of what browser panels' pages do.
+  if (setUpPluginPage(contents)) return;
   forwardWebviewKeystrokes(contents);
   trackWebviewDialogs(contents);
   trackWebviewNotifications(contents);
@@ -802,6 +806,10 @@ app.on("web-contents-created", (_, contents) => {
 
   // Lock down every webview's preferences, whatever its element asks for.
   contents.on("will-attach-webview", (event, webPreferences, params) => {
+    if (isPluginWebview(params)) {
+      if (!attachPluginWebview(contents, webPreferences, params)) event.preventDefault();
+      return;
+    }
     if (!secureWebviewAttach(webPreferences, params, incognitoPartition)) event.preventDefault();
   });
 });
@@ -867,6 +875,7 @@ if (process.platform === "darwin") {
   );
 }
 
+registerPluginScheme();
 installWebviewKeystrokeForwarding();
 installWebviewCopyImage();
 installBrowserPageLifecycle();
@@ -1152,6 +1161,7 @@ app.whenReady().then(async () => {
       configureWebAuthn: (options) => app.configureWebAuthn(options),
     });
     if (passkeysEnabled) console.log("[electron] Passkeys enabled for browser panels");
+    installPlugins();
     const browserSession = session.fromPartition(BROWSER_PARTITION);
     // Installed fonts are for Loxel's own window (the font pickers); browser panels never get
     // them, nor any permission outside their short allowlist.

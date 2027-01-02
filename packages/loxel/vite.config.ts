@@ -232,6 +232,7 @@ export default defineConfig(({ mode }) => {
                         "webview-preload.cjs",
                         "service-worker-preload.cjs",
                         "incognito-preload.cjs",
+                        "plugin-preload.cjs",
                       ]) {
                         const src = path.join(import.meta.dirname, "src/electron", file);
                         copyFileSync(src, path.join(outDir, file));

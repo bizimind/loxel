@@ -2,13 +2,13 @@ import { PanelRightIcon } from "lucide-react";
 
 import { switchAppPanelMode } from "@/lib/app-panels";
 import { cn } from "@/lib/utils";
-import type { AppPanelId } from "@/store/app-panels";
+import type { OwnAppItemId } from "@/store/panel-config";
 
 /**
  * The button in an app panel's popover or dialog switching it to its panel mode, in the app panel
  * column (the panel's header switches it back, AppPanelHeader).
  */
-export function AppPanelModeToggle({ id, className }: { id: AppPanelId; className?: string }) {
+export function AppPanelModeToggle({ id, className }: { id: OwnAppItemId; className?: string }) {
   return (
     <button
       type="button"

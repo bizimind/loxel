@@ -10,6 +10,7 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  wide?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -21,6 +22,7 @@ export function ConfirmDialog({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   destructive = false,
+  wide = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -32,10 +34,12 @@ export function ConfirmDialog({
   }, [open]);
 
   return (
-    <DialogShell open={open} onCancel={onCancel} className="w-80">
+    <DialogShell open={open} onCancel={onCancel} className={wide ? "w-[460px]" : "w-80"}>
       <div className="px-4 pt-4 pb-2">
         <h3 className="text-foreground text-sm font-medium">{title}</h3>
-        <div className="text-muted-foreground mt-1 text-xs leading-relaxed">{description}</div>
+        <div className="text-muted-foreground mt-1 max-h-[60vh] overflow-y-auto text-xs leading-relaxed">
+          {description}
+        </div>
       </div>
       <div className="flex items-center justify-end gap-2 px-4 py-3">
         <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={onCancel}>

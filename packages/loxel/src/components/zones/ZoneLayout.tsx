@@ -9,15 +9,22 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { zonePanels } from "@/components/dockview/panels";
 import { WindowCap } from "@/components/panels/WindowCap";
+import { PluginZonePanel } from "@/components/plugins/PluginPanel";
 import { SidePanelsNotch } from "@/components/tools-bar/SidePanelsNotch";
 import { ResizeHandle } from "@/components/ui/resize-handle";
 import { cn } from "@/lib/utils";
+import { isPluginPanelKey } from "@/plugins/plugin-state";
 import { type LayoutKey, layoutWorktree } from "@/store/active-worktree";
-import { type SidebarZone, ZONE_INITIAL_SIZES, ZONE_MIN_SIZES } from "@/store/panel-config";
 import {
-  ACTIVE_PANEL_KEY,
-  ENTRIES_KEY,
+  type PanelId,
+  type SidebarZone,
+  ZONE_INITIAL_SIZES,
+  ZONE_MIN_SIZES,
+} from "@/store/panel-config";
+import {
   showPanelsQueuedForRestore,
+  useActiveZonePanel,
+  useZonePanels,
   ZONE_PANEL_ATTR,
 } from "@/store/tools-bar";
 import {
@@ -64,8 +71,8 @@ export function ZoneLayout({ layoutKey, children }: { layoutKey: LayoutKey; chil
  * while its content keeps at least the zone's minimum size and is clipped meanwhile.
  */
 function Zone({ zone, layoutKey }: { zone: SidebarZone; layoutKey: LayoutKey }) {
-  const entries = useWorktreeToolsBar((s) => s[ENTRIES_KEY[zone]]);
-  const active = useWorktreeToolsBar((s) => s[ACTIVE_PANEL_KEY[zone]]);
+  const panels = useZonePanels(zone);
+  const active = useActiveZonePanel(zone);
   const savedSize = useWorktreeToolsBar((s) => s.sidebarSizes[zone]);
   const ref = useRef<HTMLDivElement>(null);
   // The size while the handle is dragged, written to the store once the drag ends.
@@ -111,11 +118,8 @@ function Zone({ zone, layoutKey }: { zone: SidebarZone; layoutKey: LayoutKey }) 
           {/* The left zone starts below the title row the tab rows make, which drags the window above it */}
           {side && <WindowCap />}
           <div data-zone-card className="relative min-h-0 flex-1 overflow-hidden">
-            {entries.map(({ panelId }) => {
-              const panel = zonePanels[panelId];
-              if (!panel) return null;
+            {panels.map((panelId) => {
               const shown = panelId === active;
-              const { Component, mountOnlyWhenShown } = panel;
               return (
                 <div
                   key={panelId}
@@ -126,7 +130,7 @@ function Zone({ zone, layoutKey }: { zone: SidebarZone; layoutKey: LayoutKey }) 
                   tabIndex={-1}
                   className="h-full w-full outline-none"
                 >
-                  {(shown || !mountOnlyWhenShown) && <Component />}
+                  <ZonePanel panelId={panelId} shown={shown} />
                 </div>
               );
             })}
@@ -150,6 +154,13 @@ function Zone({ zone, layoutKey }: { zone: SidebarZone; layoutKey: LayoutKey }) 
       )}
     </div>
   );
+}
+
+function ZonePanel({ panelId, shown }: { panelId: PanelId; shown: boolean }) {
+  // Its page loads when first shown, and then lives in the page pool.
+  if (isPluginPanelKey(panelId)) return shown && <PluginZonePanel panelKey={panelId} />;
+  const { Component, mountOnlyWhenShown } = zonePanels[panelId];
+  return (shown || !mountOnlyWhenShown) && <Component />;
 }
 
 /**

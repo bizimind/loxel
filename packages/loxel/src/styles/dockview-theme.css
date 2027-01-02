@@ -853,8 +853,30 @@
   background-color: var(--editor-surface);
 }
 
-:root[data-dragging] .panel-content-host {
+:root[data-dragging] .panel-content-host,
+:root[data-dragging] .plugin-page-host {
   pointer-events: none;
+}
+
+/* A plugin's page (PluginPagePool.tsx), over its panel's slot. */
+.plugin-page-host {
+  outline: none;
+  position: fixed;
+  left: anchor(left);
+  top: anchor(top);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 0 0 var(--card-radius) var(--card-radius);
+  corner-shape: superellipse(1.75);
+  background-color: var(--editor-surface);
+}
+
+/* A tab's page is its group's whole card, not what is below a panel's header. */
+.plugin-page-host[data-place="editor"] {
+  border-radius: var(--card-radius);
 }
 
 /* A change of the editor area's layout (layout-change-animation.ts). Each group animates from its

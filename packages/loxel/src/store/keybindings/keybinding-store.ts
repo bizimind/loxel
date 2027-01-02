@@ -10,7 +10,7 @@ import { STORAGE_PREFIX } from "@/lib/env";
 
 import { serverKeybindingsStorage } from "../server-storage";
 import type { ActionId } from "./action-registry";
-import { ACTION_IDS } from "./action-registry";
+import { isActionId } from "./action-registry";
 import type { KeyBinding } from "./key-combo";
 import { normalizeKeyBinding } from "./key-combo";
 import { buildChordPrefixes, buildReverseLookup } from "./keybinding-resolver";
@@ -127,14 +127,9 @@ export function parseBindingOverrides(template: TemplateName, raw: unknown): Bin
   let parsed: BindingOverrides = {};
   if (typeof raw !== "object" || raw === null) return parsed;
   for (const [id, bindings] of Object.entries(raw)) {
-    if (!ACTION_IDS.has(id as ActionId)) continue;
+    if (!isActionId(id)) continue;
     if (!Array.isArray(bindings) || !bindings.every((b) => typeof b === "string")) continue;
-    parsed = applyOverride(
-      TEMPLATES[template],
-      parsed,
-      id as ActionId,
-      bindings.map(normalizeKeyBinding),
-    );
+    parsed = applyOverride(TEMPLATES[template], parsed, id, bindings.map(normalizeKeyBinding));
   }
   return parsed;
 }

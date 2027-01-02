@@ -7,6 +7,7 @@ import {
   KeyboardIcon,
   PaletteIcon,
   PanelsLeftBottomIcon,
+  PuzzleIcon,
   SettingsIcon,
   ShieldIcon,
   TerminalSquareIcon,
@@ -30,6 +31,7 @@ import { FileAssociationsSection } from "./FileAssociationsSection";
 import { GeneralSection } from "./GeneralSection";
 import { KeybindingsSection } from "./KeybindingsSection";
 import { LayoutSection } from "./LayoutSection";
+import { PluginsSection } from "./PluginsSection";
 import { SchemasSection } from "./SchemasSection";
 import { SecuritySection } from "./SecuritySection";
 import { TerminalSection } from "./TerminalSection";
@@ -51,6 +53,7 @@ const SECTIONS: SectionDef[] = [
   { key: "schemas", label: "Schemas", icon: FileJson2Icon },
   { key: "fileAssociations", label: "File Associations", icon: FileTypeIcon },
   { key: "security", label: "Security", icon: ShieldIcon },
+  { key: "plugins", label: "Plugins", icon: PuzzleIcon },
 ];
 
 /**
@@ -286,6 +289,10 @@ export function SettingsSections({ compact = false }: { compact?: boolean }) {
 
         <div id="settings-security" className={SECTION_CLASS}>
           <SecuritySection />
+        </div>
+
+        <div id="settings-plugins" className={SECTION_CLASS}>
+          <PluginsSection />
         </div>
       </div>
     </div>

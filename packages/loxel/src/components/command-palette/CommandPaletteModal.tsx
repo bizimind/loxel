@@ -13,7 +13,7 @@ import {
   useCommandPaletteStore,
 } from "@/store/command-palette";
 import type { ActionId } from "@/store/keybindings/action-registry";
-import { ACTIONS, isActionId } from "@/store/keybindings/action-registry";
+import { allActions, isActionId } from "@/store/keybindings/action-registry";
 import type { KeyBinding } from "@/store/keybindings/key-combo";
 import {
   getBindingsForAction,
@@ -38,7 +38,11 @@ interface PaletteRow {
  * palette takes focus, and gives it back before running the chosen action.
  */
 function actionsEnabledAtOpen(): ReadonlySet<ActionId> {
-  return new Set(ACTIONS.filter((a) => isActionEnabledHere(a.id)).map((a) => a.id));
+  return new Set(
+    allActions()
+      .filter((a) => isActionEnabledHere(a.id))
+      .map((a) => a.id),
+  );
 }
 
 const NO_ACTIONS: ReadonlySet<ActionId> = new Set();
@@ -48,7 +52,7 @@ function commandRows(
   kbState: KeybindingState,
   enabled: ReadonlySet<ActionId>,
 ): PaletteRow[] {
-  const visible = ACTIONS.filter((a) => !a.hidden && enabled.has(a.id));
+  const visible = allActions().filter((a) => !a.hidden && enabled.has(a.id));
   const labelOf = (action: (typeof visible)[number]) => action.contextLabel?.() ?? action.label;
   const toRow = (action: (typeof visible)[number], indices: number[]): PaletteRow => ({
     key: action.id,

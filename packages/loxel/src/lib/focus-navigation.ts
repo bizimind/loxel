@@ -27,7 +27,7 @@
 import type { IDockviewPanel } from "dockview-react";
 
 import { formatWorktreeRef } from "@/api/worktree-ref";
-import { type AppPanelId, opensAsPanel, useAppPanelsStore } from "@/store/app-panels";
+import { type AppPanelId, getShownAppPanel, opensAsPanel } from "@/store/app-panels";
 import { findAdjacentCenterGroup } from "@/store/layout-actions";
 import type { MoveDirection } from "@/store/layout-actions";
 import {
@@ -40,6 +40,7 @@ import {
   isToolbarItem,
   itemToolbar,
 } from "@/store/panel-config";
+import { pluginPanelAround } from "@/store/plugin-pages";
 import { useProjectStore } from "@/store/projects";
 import {
   getActiveSidebarPanel,
@@ -63,6 +64,7 @@ import {
 import { focusVisibly } from "./dom-focus";
 import {
   FOCUS_AREA_ATTR,
+  panelHost,
   SIDEBAR_ENTRY_ATTR,
   TOOLBAR_ITEM_ATTR,
   TOOLBAR_PANEL_ATTR,
@@ -120,7 +122,9 @@ function afterLayout(fn: () => void): void {
 }
 
 /** The area an element is in, or null for one in none (the page itself, a portalled menu). */
-function areaOf(element: Element): FocusArea | null {
+function areaOf(target: Element): FocusArea | null {
+  // A plugin's page is laid over its panel, outside it: it is where its panel is.
+  const element = pluginPanelAround(target) ?? target;
   const zonePanel = element.closest(`[${ZONE_PANEL_ATTR}]`)?.getAttribute(ZONE_PANEL_ATTR);
   if (zonePanel && isSidebarPanel(zonePanel)) {
     const side = getSidebarPanelDef(zonePanel).zone;
@@ -300,7 +304,7 @@ function focusAppPanelContent(id: AppPanelId): void {
 }
 
 /** Focus a sidebar panel's content once its zone shows it (`visible`: shown as focused). */
-function focusSidebarPanel(panelId: PanelId, visible = true): void {
+export function focusSidebarPanel(panelId: PanelId, visible = true): void {
   afterLayout(() => {
     const content = getSidebarPanelElement(panelId);
     if (content) requestPanelFocus(panelId, content, { visible });
@@ -315,7 +319,7 @@ function focusSidebarPanel(panelId: PanelId, visible = true): void {
 function focusBarItem({ element, panelId, zone, appPanel }: BarItem): boolean {
   // The app panel column, like a zone: open, it shows the panel landed on; closed, only the icon
   if (appPanel) {
-    const open = useAppPanelsStore.getState().open;
+    const open = getShownAppPanel();
     if (open === null) return focusVisibly(element);
     if (open === appPanel) focusAppPanelContent(appPanel);
     else showAppPanel(appPanel);
@@ -336,7 +340,7 @@ function focusBarItem({ element, panelId, zone, appPanel }: BarItem): boolean {
 function enterBar(bar: Bar): boolean {
   const items = barItems(bar);
   const open = bar === "right" ? null : getActiveSidebarPanel(bar);
-  const openApp = useAppPanelsStore.getState().open;
+  const openApp = getShownAppPanel();
   const isOpen = (i: BarItem) =>
     (open !== null && i.panelId === open) || (openApp !== null && i.appPanel === openApp);
   const item = items.find(isOpen) ?? items[0];
@@ -371,7 +375,9 @@ function moveInBar(
  * moves isn't shown as keyboard focus.
  */
 export function toggleSidebarPanel(panelId: PanelId, { fromPointer = false } = {}): void {
-  const hadFocus = getSidebarPanelElement(panelId)?.contains(document.activeElement) ?? false;
+  const focused = document.activeElement;
+  const hadFocus =
+    !!getSidebarPanelElement(panelId)?.contains(focused) || !!panelHost(panelId)?.contains(focused);
   togglePanel(panelId);
   if (isSidebarPanelOpen(panelId)) focusSidebarPanel(panelId, !fromPointer);
   else if (hadFocus) focusActiveCenterPanel();
@@ -692,7 +698,7 @@ function toggleAppItem(id: AppPanelId): void {
     openAppItem(id);
     return;
   }
-  if (useAppPanelsStore.getState().open !== id) {
+  if (getShownAppPanel() !== id) {
     showAppPanel(id);
     return;
   }

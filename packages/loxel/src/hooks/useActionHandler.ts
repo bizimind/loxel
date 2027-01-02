@@ -28,10 +28,12 @@ import { dispatchLoxelEvent } from "@/lib/loxel-events";
 import { restartLanguageServers } from "@/lib/lsp-client";
 import { navigateToNotification } from "@/lib/notification-navigation";
 import { reopenClosedTab } from "@/lib/panel-creators";
+import { togglePluginPanel } from "@/lib/plugin-panels";
 import { manageRepoTrust } from "@/lib/repo-trust-dialog";
 import { getActiveEditorFile, getActiveEditorFilePath } from "@/lib/reveal-in-explorer";
 import { renameActiveTab } from "@/lib/tab-rename";
 import { toolchainStatusItems } from "@/lib/toolchain-status-items";
+import { isPluginPanelKey } from "@/plugins/plugin-state";
 import { requireActiveWorktree } from "@/queries/use-scope";
 import { openAddProjectWizard } from "@/store/add-project-wizard";
 import { closeCenterTab } from "@/store/closed-tabs";
@@ -135,6 +137,11 @@ function getActiveProjectWorktrees() {
 export function useActionHandler(): (actionId: ActionId) => void {
   return useCallback((actionId: ActionId) => {
     releasePanelFocus();
+
+    if (isPluginPanelKey(actionId)) {
+      togglePluginPanel(actionId);
+      return;
+    }
 
     // Check for panel creation actions derived from CENTER_PANELS registry
     const createEvent = getCreateEventForAction(actionId);

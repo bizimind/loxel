@@ -11,10 +11,12 @@ import { hideAppPanel, switchAppPanelMode } from "@/lib/app-panels";
 import { focusActiveCenterPanel } from "@/lib/focus-navigation";
 import { panelHeaderProps } from "@/lib/focus-targets";
 import { cn } from "@/lib/utils";
+import { isPluginPanelKey } from "@/plugins/plugin-state";
 import { type AppPanelId, useAppPanelsStore } from "@/store/app-panels";
+import type { OwnAppItemId } from "@/store/panel-config";
 
 /** What an app panel opens as outside its panel mode, for its header's toggle. */
-const POPOVER_NAMES: Record<AppPanelId, string> = {
+const POPOVER_NAMES: Record<OwnAppItemId, string> = {
   notifications: "popover",
   settings: "dialog",
   resourceMonitor: "dialog",
@@ -45,11 +47,14 @@ export function AppPanelHeader({
     >
       <PanelHeaderTitle Icon={Icon} title={title} />
       {children}
-      <PanelHeaderButton
-        label={`Open as a ${POPOVER_NAMES[id]}`}
-        Icon={PictureInPicture2Icon}
-        onClick={() => switchAppPanelMode(id, "popover")}
-      />
+      {/* A plugin's panel opens only here. */}
+      {!isPluginPanelKey(id) && (
+        <PanelHeaderButton
+          label={`Open as a ${POPOVER_NAMES[id]}`}
+          Icon={PictureInPicture2Icon}
+          onClick={() => switchAppPanelMode(id, "popover")}
+        />
+      )}
       <PanelHeaderClose
         onClose={() => {
           if (useAppPanelsStore.getState().open === id) hideAppPanel(focusActiveCenterPanel);

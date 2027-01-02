@@ -61,7 +61,9 @@ function withoutLeaderCmd(pending: readonly KeyCombo[], combo: KeyCombo): KeyCom
 
 /** Whether an action applies where focus is now (see `ActionDef.isEnabled`). */
 export function isActionEnabledHere(actionId: ActionId): boolean {
-  return getActionDef(actionId)?.isEnabled?.() ?? true;
+  const action = getActionDef(actionId);
+  // A plugin's action is gone while plugins are off, and its key is free for the focused widget.
+  return action !== undefined && (action.isEnabled?.() ?? true);
 }
 
 /** The action a binding's actions run where focus is now, if any. Tree actions are widget-local. */

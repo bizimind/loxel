@@ -3,7 +3,8 @@ import { UpdateIndicator } from "@/components/panels/UpdateIndicator";
 import { WindowCap } from "@/components/panels/WindowCap";
 import { focusAreaProps } from "@/lib/focus-targets";
 import { useShownWorktree } from "@/queries/use-scope";
-import { useAppPanelsStore } from "@/store/app-panels";
+import { appItemsNow, useAppPanelsStore } from "@/store/app-panels";
+import { usePluginsStore } from "@/store/plugins";
 
 import { ToolbarItem } from "./ToolbarItem";
 import { ToolbarActivePill, ToolbarDropSlot, ToolbarZone } from "./ToolbarZone";
@@ -19,6 +20,7 @@ export function RightToolsBar() {
   // A restored worktree waiting for the project list shows no worktree yet
   const hasWorktree = Boolean(useShownWorktree());
   const order = useAppPanelsStore((s) => s.order);
+  const plugins = usePluginsStore();
 
   return (
     <div
@@ -41,7 +43,7 @@ export function RightToolsBar() {
           className="toolbar-drop-area toolbar-active-scope flex flex-col items-center gap-1"
         >
           <ToolbarActivePill kind="app" />
-          {order.map((id) => (
+          {appItemsNow(order, plugins).map((id) => (
             <ToolbarItem key={id} id={id} />
           ))}
           <ToolbarDropSlot />
