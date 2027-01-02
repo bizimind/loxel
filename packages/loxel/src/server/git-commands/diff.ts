@@ -80,10 +80,10 @@ export async function getUnstagedDiff(cwd: string): Promise<DiffInfo> {
 
 export async function getCommitDiff(cwd: string, commit: string): Promise<DiffInfo> {
   validateCommitHash(commit);
+  // A failure is an error, never an empty diff: a treeless partial clone can't read old trees.
   const result = await gitText(["diff-tree", "-p", "--root", commit], {
     cwd,
     env: readOnlyGitEnv(cwd),
-    nothrow: true,
   });
   // A root commit has no parent, so the old side is the empty tree: null.
   return { files: parseDiffOutput(result), baseRef: await resolveCommit(cwd, `${commit}^`) };
