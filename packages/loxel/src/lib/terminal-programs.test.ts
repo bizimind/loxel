@@ -27,6 +27,10 @@ describe("identifyProgram", () => {
     ["a title in brackets", ["node (vitest)", ""], "vitest"],
     ["a Python module", ["/usr/bin/python3.13", "-m", "pytest", "-x"], "pytest"],
     ["an unknown script", ["node", "server.js", "vite"], "node"],
+    ["inline code that names a program", ["node", "-e", "/a/node_modules/vite/bin/x"], "node"],
+    ["inline Python code", ["python3", "-c", "vite"], "python"],
+    // Takes minutes if the search for the package is not linear.
+    ["a very long path", ["node", `/${"a".repeat(1_000_000)}`], "node"],
     ["an interpreter alone", ["/Library/Python.app/Contents/MacOS/Python"], "python"],
     ["a title set by the program", ["npm run dev"], "npm"],
     ["a title with a version", ["next-server (v16.1.0)"], "nextjs"],

@@ -214,6 +214,9 @@ const OPTIONS_WITH_VALUE = new Set([
   "-W",
 ]);
 
+/** Their options that are followed by code instead of a script. */
+const CODE_OPTIONS = new Set(["-e", "--eval", "-p", "--print", "-c"]);
+
 /** The program with this command line, or undefined if it is none of {@link TERMINAL_PROGRAMS}. */
 export function identifyProgram(args: readonly string[]): string | undefined {
   const [program = "", ...rest] = args;
@@ -249,6 +252,7 @@ function scriptOf(args: readonly string[]): string | undefined {
     const arg = args[i]!;
     // `python -m pytest`
     if (arg === "-m") return args[i + 1];
+    if (CODE_OPTIONS.has(arg)) return undefined;
     if (OPTIONS_WITH_VALUE.has(arg)) i++;
     else if (!arg.startsWith("-")) return arg;
   }
@@ -257,7 +261,8 @@ function scriptOf(args: readonly string[]): string | undefined {
 
 function byScript(script: string | undefined): string | undefined {
   if (!script) return undefined;
-  const [, packageName] = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(script) ?? [];
+  // `^` keeps this fast: without it, a long path that does not match is searched from every start.
+  const [, packageName] = /^.*\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(script) ?? [];
   const byPackage = packageName === undefined ? undefined : BY_PACKAGE.get(packageName);
   if (byPackage) return byPackage;
   const name = commandName(script);
