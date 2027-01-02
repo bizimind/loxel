@@ -12,6 +12,12 @@ export interface LinkConditions {
   jitter: number;
 }
 
+/**
+ * How late a timer can be. The last of a wait is watched instead, or the link would be some
+ * milliseconds longer than it says. Nothing goes out early.
+ */
+const TIMER_SLACK_MS = 4;
+
 /** Forwards bytes in order, each chunk held for the one-way delay current when it came. */
 class DelayLine {
   private readonly queue: { data: Buffer; readyAt: number }[] = [];
@@ -42,7 +48,8 @@ class DelayLine {
       const wait = next.readyAt - performance.now();
       if (wait > 0) {
         this.isWaiting = true;
-        setTimeout(() => this.forward(), wait);
+        if (wait > TIMER_SLACK_MS) setTimeout(() => this.forward(), wait - TIMER_SLACK_MS);
+        else setImmediate(() => this.forward());
         return;
       }
       this.queue.shift();

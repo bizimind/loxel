@@ -64,7 +64,7 @@ function session(cols = 80, rows = 24) {
     stream.resizing();
     terminal.resize(newCols, newRows);
     source.renumber();
-    stream.changed();
+    stream.resized();
   };
   /** The rows with text a renderer would show now. */
   const shownRows = () => {
@@ -88,10 +88,9 @@ describe("ScreenStream after a resize", () => {
   };
 
   test("a shell's screen is sent at once", () => {
-    const { clock, frames, resize } = watched();
+    const { frames, resize } = watched();
     const before = frames.length;
     resize(60, 24);
-    clock.advance(2);
     expect(frames).toHaveLength(before + 1);
   });
 
@@ -427,7 +426,7 @@ function simulate(seed: number, steps: number): void {
     else if (action < 0.99) {
       terminal.resize(10 + pick(80), 3 + pick(25));
       source.renumber();
-      stream.changed();
+      stream.resized();
     } else if (renderer.toRenderer.length > 1 && !isWholeFrame(renderer.toRenderer[0]!)) {
       // Never by the connection, which is reliable: a renderer that went wrong and must recover.
       renderer.toRenderer.shift();

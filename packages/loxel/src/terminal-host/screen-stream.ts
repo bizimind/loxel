@@ -308,12 +308,20 @@ export class ScreenStream {
     this.changed();
   }
 
-  /** The emulator changed: it parsed output, or was resized or cleared. */
+  /** The emulator parsed output, or was cleared. */
   changed(): void {
-    const now = this.clock.now();
-    if (!this.isDirty) this.dirtySince = now;
+    this.printedAt = this.clock.now();
+    this.markDirty();
+  }
+
+  /** The emulator was resized, all at once: only for output is there more to wait for. */
+  resized(): void {
+    this.markDirty();
+  }
+
+  private markDirty(): void {
+    if (!this.isDirty) this.dirtySince = this.clock.now();
     this.isDirty = true;
-    this.printedAt = now;
     if (this.isWatched) this.pump();
   }
 

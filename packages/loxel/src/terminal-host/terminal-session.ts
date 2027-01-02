@@ -400,7 +400,7 @@ export class TerminalSession {
     this.emulator.resize(cols, rows);
     // The lines may have been wrapped anew.
     this.source.renumber();
-    this.screens.changed();
+    this.screens.resized();
   }
 
   setReplies(colors: TerminalColors | null): void {
