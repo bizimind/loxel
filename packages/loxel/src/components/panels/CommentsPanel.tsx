@@ -14,7 +14,8 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import type { PlacedThread } from "@/api/review-model";
 import { CommentMarkdown, CommentPreview } from "@/components/comments/CommentMarkdown";
 import { OutdatedDiff } from "@/components/comments/OutdatedDiff";
-import { DraggablePanelHeader } from "@/components/panels/DraggablePanelHeader";
+import { PanelHeaderButton } from "@/components/panels/PanelHeader";
+import { ToolPanelHeader } from "@/components/panels/ToolPanelHeader";
 import { ReviewSelector } from "@/components/reviews/ReviewSelector";
 import { Button } from "@/components/ui/button";
 import { useReviewContext } from "@/hooks/useReviewContext";
@@ -90,23 +91,15 @@ export function CommentsPanel() {
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Header with ReviewSelector */}
-      <DraggablePanelHeader panelId="comments" className="flex items-center gap-1.5">
-        <h2 className="text-foreground text-sm font-medium">
-          Comments{totalThreads > 0 ? ` (${totalThreads})` : ""}
-        </h2>
-        <div className="flex-1" />
+      <ToolPanelHeader panelId="comments" count={totalThreads}>
         <ReviewSelector defaultContext={reviewContext} defaultName={reviewDefaultName} />
-        <Button
-          variant="ghost"
-          size="icon-xs"
+        <PanelHeaderButton
+          label="Open as markdown"
+          Icon={FileTextIcon}
           onClick={handleExportMarkdown}
           disabled={totalThreads === 0}
-          title="Open as markdown"
-        >
-          <FileTextIcon className="size-3.5" />
-        </Button>
-      </DraggablePanelHeader>
+        />
+      </ToolPanelHeader>
 
       {selectedReviewIds.length === 0 ? (
         <div className="text-muted-foreground flex flex-1 items-center justify-center px-4 text-center text-xs">
@@ -157,10 +150,10 @@ function FileThreadGroup({
   const fileName = filePath.split("/").pop() ?? filePath;
 
   return (
-    <div className="border-border border-b">
+    <div className="pb-1">
       {/* File header */}
       <button
-        className="hover:bg-muted/30 flex w-full items-center gap-1.5 px-2 py-1.5 text-[11px] transition-colors"
+        className="hover:bg-muted/30 corner-superellipse mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] transition-colors"
         onClick={() => setExpanded(!expanded)}
       >
         {expanded ? (
@@ -213,7 +206,7 @@ function ThreadRow({
   return (
     <div
       className={cn(
-        "flex w-full cursor-pointer flex-col gap-0.5 px-3 py-1.5 text-left text-xs transition-colors",
+        "corner-superellipse mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer flex-col gap-0.5 rounded-lg px-3 py-1.5 text-left text-xs transition-colors",
         isActive ? "bg-accent dark:bg-muted/50" : "hover:bg-muted/20",
       )}
       onClick={onClick}
@@ -340,7 +333,7 @@ function ThreadDetail({ thread }: { thread: PlacedThread }) {
   );
 
   return (
-    <div className="bg-muted/20 border-border border-t">
+    <div className="bg-muted/20 corner-superellipse mx-1 mb-1 overflow-hidden rounded-lg">
       {/* All comments */}
       {thread.comments.map((comment) => (
         <div key={comment.id} className="border-border border-b px-3 py-2 last:border-b-0">
@@ -362,7 +355,7 @@ function ThreadDetail({ thread }: { thread: PlacedThread }) {
       <div className="border-border border-t p-2">
         <textarea
           ref={textareaRef}
-          className="bg-background border-input text-foreground placeholder:text-muted-foreground dark:bg-muted dark:border-border w-full resize-none rounded border p-2 text-xs focus:ring-1 focus:ring-[var(--ring)] focus:outline-none"
+          className="bg-background border-input text-foreground placeholder:text-muted-foreground dark:bg-muted dark:border-border w-full resize-none rounded-lg border p-2 text-xs focus:ring-1 focus:ring-[var(--ring)] focus:outline-none"
           rows={2}
           placeholder="Reply..."
           value={replyBody}
@@ -404,9 +397,9 @@ function LostThreadsGroup({
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div className="border-border border-b">
+    <div className="pb-1">
       <button
-        className="text-muted-foreground hover:bg-muted/30 flex w-full items-center gap-1.5 px-2 py-1.5 text-[11px] transition-colors"
+        className="text-muted-foreground hover:bg-muted/30 corner-superellipse mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] transition-colors"
         onClick={() => setExpanded(!expanded)}
       >
         {expanded ? (
@@ -426,7 +419,7 @@ function LostThreadsGroup({
             <div key={thread.id}>
               <div
                 className={cn(
-                  "border-border cursor-pointer border-t px-3 py-2 text-xs transition-colors",
+                  "corner-superellipse mx-1 cursor-pointer rounded-lg px-3 py-2 text-xs transition-colors",
                   isActive ? "bg-muted/50" : "hover:bg-muted/20",
                 )}
                 onClick={() => onThreadClick(thread)}

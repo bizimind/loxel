@@ -1,4 +1,7 @@
 import "./index.css";
+import "./styles/window-chrome.css";
+import "./styles/toolbars.css";
+import "./styles/app-panels.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

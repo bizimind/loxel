@@ -53,7 +53,7 @@ Open the Changes panel (`Cmd+Shift+C`) to see what the agent produced: every cha
 
 ## Leave comments
 
-Open the Comments panel, create a review session (click **Reviews** in the header → new review icon → name → `Enter`), and go through the diff file by file. Select any span of code that raises a question and click **Add comment** in the gutter. Comments are anchored to content, not line numbers — they follow the code if the agent rewrites it. Leave intent-based questions ("is this the right abstraction boundary?") rather than line-level corrections. See [Code Review](/docs/code-review) for the full anchor system reference.
+Open the Comments panel, create a review session (click the **Reviews** button in the header → new review icon → name → `Enter`), and go through the diff file by file. Select any span of code that raises a question and click **Add comment** in the gutter. Comments are anchored to content, not line numbers — they follow the code if the agent rewrites it. Leave intent-based questions ("is this the right abstraction boundary?") rather than line-level corrections. See [Code Review](/docs/code-review) for the full anchor system reference.
 
 ---
 

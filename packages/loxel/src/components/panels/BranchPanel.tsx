@@ -23,8 +23,9 @@ import { useUIStore } from "@/store/ui";
 import { useWorktreeUI } from "@/store/worktree-ui";
 
 // Indentation constants for consistent alignment
-const INDENT_BASE = 8; // Base left padding
 const INDENT_STEP = 16; // Indent per depth level
+// Base left padding: one level in from the section labels (HEAD, Local, ...) the rows sit under
+const INDENT_BASE = 8 + INDENT_STEP;
 const CHEVRON_WIDTH = 16; // Width reserved for chevron
 
 interface BranchGroup {
@@ -194,8 +195,8 @@ export function BranchPanel({ hideHeader }: { hideHeader?: boolean }) {
     <div className="flex h-full flex-col overflow-hidden">
       {!hideHeader && (
         <>
-          <div className="border-border flex items-center justify-between border-b px-3 py-2">
-            <h2 className="text-foreground text-sm font-medium">Branches</h2>
+          <div className="flex items-center justify-between px-3 py-2">
+            <h2 className="text-foreground text-[13px] font-semibold">Branches</h2>
             <Button
               variant="ghost"
               size="icon-xs"
@@ -206,7 +207,7 @@ export function BranchPanel({ hideHeader }: { hideHeader?: boolean }) {
           </div>
 
           {showCreateForm && (
-            <div className="border-border flex gap-1 border-b p-2">
+            <div className="flex gap-1 p-2">
               <Input
                 placeholder="New branch name"
                 value={newBranchName}
@@ -359,7 +360,8 @@ function SectionHeader({
 }) {
   return (
     <button
-      className="hover:bg-muted/60 dark:bg-muted/50 dark:hover:bg-muted flex w-full items-center gap-1.5 px-2 py-1 text-xs font-medium transition-colors duration-100"
+      // A quiet section label, like the project tree's Drafts, rather than a shaded band
+      className="text-muted-foreground hover:text-foreground hover:bg-muted/40 corner-superellipse mx-1 mt-1.5 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-lg px-2 py-1 text-[10px] font-semibold tracking-wider uppercase transition-colors duration-100"
       onClick={onToggle}
     >
       <span className="flex size-3 shrink-0 items-center justify-center">
@@ -370,8 +372,8 @@ function SectionHeader({
         )}
       </span>
       {icon}
-      <span className="text-foreground">{title}</span>
-      <span className="text-muted-foreground ml-auto text-[11px] dark:text-[10px]">{count}</span>
+      <span>{title}</span>
+      <span className="ml-auto font-normal tracking-normal">{count}</span>
     </button>
   );
 }
@@ -420,7 +422,7 @@ function BranchGroupSection({
   return (
     <div>
       <button
-        className="hover:bg-muted/50 flex w-full items-center gap-1.5 py-1 pr-3 text-xs"
+        className="hover:bg-muted/50 corner-superellipse mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-lg py-1 pr-3 text-xs"
         style={{ paddingLeft: indentPx }}
         onClick={onToggle}
       >
@@ -493,7 +495,7 @@ function RemoteBranchGroupSection({
   return (
     <div>
       <button
-        className="hover:bg-muted/50 flex w-full items-center gap-1.5 py-1 pr-2 text-xs transition-colors duration-100"
+        className="hover:bg-muted/50 corner-superellipse mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-lg py-1 pr-2 text-xs transition-colors duration-100"
         style={{ paddingLeft: indentPx }}
         onClick={onToggle}
       >
@@ -543,7 +545,7 @@ function RemoteBranchItem({
 
   return (
     <div
-      className="hover:bg-muted flex items-center gap-1 py-1 pr-2 text-xs transition-colors duration-100"
+      className="hover:bg-muted dark:hover:bg-primary/50 corner-superellipse mx-1 flex items-center gap-1 rounded-lg py-1 pr-2 text-xs transition-colors duration-100"
       style={{ paddingLeft: indentPx }}
       onContextMenu={onContextMenu}
     >
@@ -577,9 +579,9 @@ function BranchItem({
   return (
     <div
       className={cn(
-        "group hover:bg-muted dark:hover:bg-primary/50 flex items-center gap-1 py-1 pr-2 text-xs transition-colors duration-100",
-        // Light marks the current branch with its check and weight, keeping blue for selection.
-        branch.isHead && "dark:bg-primary font-medium dark:font-normal",
+        "group hover:bg-muted dark:hover:bg-primary/50 corner-superellipse mx-1 flex items-center gap-1 rounded-lg py-1 pr-2 text-xs transition-colors duration-100",
+        // The current branch is marked by its check and weight; blue is kept for selection.
+        branch.isHead && "font-medium",
       )}
       style={{ paddingLeft: indentPx }}
       onContextMenu={onContextMenu}

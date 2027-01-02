@@ -1,28 +1,24 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 
 import { act, cleanup, render } from "@testing-library/react";
-import type { DockviewPanelApi } from "dockview-react";
 
-import { usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
 import { stubElectronAPI } from "@/test/electron-api-stub";
 
 import { holdPanelFocus, isPanelFocusHeld, releasePanelFocus } from "./focus-hold";
+import { registerPanelFocus, requestPanelFocus, resetPanelFocusRequest } from "./panel-focus";
 
-/** An active panel's API; `activate` fires the event of activating it. */
-function activePanel() {
-  let onActive = () => {};
-  const api = {
-    id: "panel",
-    isActive: true,
-    isGroupActive: true,
-    onDidActiveChange: (listener: () => void) => {
-      onActive = listener;
-      return { dispose: () => {} };
-    },
-    onDidActiveGroupChange: () => ({ dispose: () => {} }),
-    onDidGroupChange: () => ({ dispose: () => {} }),
-  } as unknown as DockviewPanelApi;
-  return { api, activate: () => onActive() };
+/** A panel's content with a focus handler registered for it, which focuses its input if `takes`. */
+function panel(takes = true) {
+  const content = document.createElement("div");
+  const input = document.createElement("input");
+  content.append(input);
+  document.body.append(content);
+  const focus = mock(() => {
+    if (takes) input.focus();
+    return takes;
+  });
+  const unregister = registerPanelFocus("panel", focus);
+  return { content, focus, unregister };
 }
 
 const frame = () =>
@@ -35,40 +31,32 @@ const frame = () =>
 afterEach(() => {
   cleanup();
   releasePanelFocus();
+  resetPanelFocusRequest();
+  document.body.replaceChildren();
   delete window.electronAPI;
 });
 
 describe("held focus", () => {
-  test("leaves the panels alone, on mount and activation, until the user clicks", async () => {
-    const { api, activate } = activePanel();
-    const focus = mock();
-    function Panel() {
-      usePanelActivationFocus(api, focus);
-      return <input />;
-    }
+  test("leaves the panels alone until the user clicks", () => {
+    const { content, focus, unregister } = panel();
     holdPanelFocus();
-    render(<Panel />);
-    activate();
-    await frame();
+    requestPanelFocus("panel", content);
     expect(focus).not.toHaveBeenCalled();
 
     window.dispatchEvent(new Event("pointerdown"));
-    activate();
-    await frame();
+    requestPanelFocus("panel", content);
     expect(focus).toHaveBeenCalledTimes(1);
+    unregister();
   });
 
-  test("drops the focus of a request made just before", async () => {
-    const focus = mock();
-    const { api } = activePanel();
-    function Panel() {
-      usePanelActivationFocus(api, focus);
-      return null;
-    }
-    render(<Panel />);
+  test("drops a request made just before, still waiting for its panel", async () => {
+    const { content, focus, unregister } = panel(false);
+    requestPanelFocus("panel", content);
+    expect(focus).toHaveBeenCalledTimes(1);
     holdPanelFocus();
     await frame();
-    expect(focus).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledTimes(1);
+    unregister();
   });
 
   test("ends when the user presses a control with the keyboard", () => {

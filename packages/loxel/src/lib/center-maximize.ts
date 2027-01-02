@@ -5,6 +5,7 @@
 
 import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-react";
 
+import { panelHoldingFocus } from "@/lib/focus-targets";
 import { getCenterApi } from "@/store/tools-bar";
 
 /**
@@ -22,11 +23,9 @@ export function maximizeGroupLabel(isMaximized: boolean): string {
   return isMaximized ? "Restore Group Size" : "Maximize Group";
 }
 
-/** Floating and popout groups can't be maximized, and alone in the grid there is nothing to hide. */
+/** Alone in the grid, a group has nothing to hide. */
 export function canToggleGroupMaximized(api: DockviewApi, group: DockviewGroupPanel): boolean {
-  if (group.api.isMaximized()) return true;
-  const isInGrid = (g: DockviewGroupPanel) => g.api.location.type === "grid";
-  return isInGrid(group) && api.groups.some((g) => g !== group && isInGrid(g));
+  return group.api.isMaximized() || api.groups.some((g) => g !== group);
 }
 
 export function canTogglePanelMaximized(panel: IDockviewPanel): boolean {
@@ -48,16 +47,22 @@ export function togglePanelMaximized(panel: IDockviewPanel): void {
   panel.group.api.maximize();
 }
 
+/** The panel the maximize key acts on: the one holding focus, or the center's active tab. */
+function focusedCenterPanel(): IDockviewPanel | undefined {
+  const api = getCenterApi();
+  return api ? (panelHoldingFocus(api) ?? api.activePanel) : undefined;
+}
+
 export function canToggleActiveGroupMaximized(): boolean {
-  const panel = getCenterApi()?.activePanel;
+  const panel = focusedCenterPanel();
   return panel !== undefined && canTogglePanelMaximized(panel);
 }
 
 export function toggleActiveGroupMaximized(): void {
-  const panel = getCenterApi()?.activePanel;
+  const panel = focusedCenterPanel();
   if (panel) togglePanelMaximized(panel);
 }
 
 export function activeGroupMaximizeLabel(): string {
-  return maximizeGroupLabel(getCenterApi()?.activePanel?.group.api.isMaximized() ?? false);
+  return maximizeGroupLabel(focusedCenterPanel()?.group.api.isMaximized() ?? false);
 }

@@ -55,8 +55,8 @@ const { activeWorktreeFields, useWorktreeStore } = await import("@/store/worktre
 const { restoreLayoutWhenAnotherGroupActivates } = await import("./center-maximize");
 const { focusAreaProps } = await import("./focus-targets");
 const { isPanelFocusHeld, releasePanelFocus } = await import("./focus-hold");
-const { runTabsCommand } = await import("./tabs-command");
-const { windowTabs } = await import("./window-tabs");
+const { runTabsCommand, showAndAskToClose } = await import("./tabs-command");
+const { allWindowTabs, windowTabs } = await import("./window-tabs");
 
 const SHOWN = localRef("/repo/shown");
 const HIDDEN = localRef("/repo/hidden");
@@ -242,6 +242,15 @@ describe.each([
   });
 });
 
+test("the tabs of all worktrees are listed at once, shown or not", async () => {
+  const tabs = await allWindowTabs(SHOWN.server, [SHOWN.path, HIDDEN.path, "/repo/none"]);
+  const titlesIn = (path: string) =>
+    tabs.filter((tab) => tab.worktreePath === path).map(({ title }) => title);
+  expect(titlesIn(SHOWN.path)).toEqual(["a", "b", "c", "t1", "t2"]);
+  expect(titlesIn(HIDDEN.path)).toEqual(["a", "b", "c", "t1", "t2"]);
+  expect(titlesIn("/repo/none")).toEqual([]);
+});
+
 describe("a worktree that is not shown", () => {
   test("is saved as it was changed, with its splits' sizes, and leaves the window alone", async () => {
     const shown = await tabsOf();
@@ -343,6 +352,39 @@ describe("in the shown worktree", () => {
     test("is saved, then closed", async () => {
       await close([file("a")], { answer: "Save and Close" });
       expect(writes).toEqual([{ path: "/a", content: "mine" }]);
+    });
+
+    test("is shown before the question, which can save it", async () => {
+      const message = (isUnsaved: boolean) => (isUnsaved ? "Unsaved!" : "Saved");
+      let closing: ReturnType<typeof showAndAskToClose> | undefined;
+      act(() => {
+        closing = showAndAskToClose(SHOWN, file("a"), message);
+      });
+      expect(await screen.findByText("Unsaved!")).toBeDefined();
+      expect(dv.activePanel?.id).toBe(file("a"));
+      press("Save and Close");
+      expect(await closing).toBe("shown");
+      expect(writes).toEqual([{ path: "/a", content: "mine" }]);
+      expect(await tabsOf()).toEqual(["b c*", "t1 t2*"]);
+    });
+
+    test("is offered to be saved once its editor reports them", async () => {
+      act(() => useEditorStateStore.setState({ files: new Map() }));
+      const message = (isUnsaved: boolean) => (isUnsaved ? "Unsaved!" : "Nothing known");
+      let closing: ReturnType<typeof showAndAskToClose> | undefined;
+      act(() => {
+        closing = showAndAskToClose(SHOWN, file("a"), message);
+      });
+      expect(await screen.findByText("Nothing known")).toBeDefined();
+      act(() => {
+        const store = useEditorStateStore.getState();
+        store.openFile(key, SHOWN.server, "/a");
+        store.markDirty(key);
+      });
+      expect(screen.getByText("Unsaved!")).toBeDefined();
+      expect(screen.getByRole("button", { name: "Save and Close" })).toBeDefined();
+      press("Cancel");
+      await closing;
     });
 
     test("is closed without saving", async () => {

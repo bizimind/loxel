@@ -231,17 +231,3 @@
 :root .excalidraw.theme--dark .HintViewer {
   color: var(--muted-foreground);
 }
-
-/* Fix laser pointer / lasso offset when embedded in dockview.
-   Dockview ancestors use transform/contain which create containing blocks for
-   position:fixed. Excalidraw's SVGLayer (position:fixed) renders trail paths
-   in viewport coordinates (including offsetLeft/Top), but the SVG anchors to a
-   dockview ancestor instead of the viewport, causing a double-offset.
-   Fix: make SVGLayer position:absolute covering the container, then use a
-   viewBox on the SVG (set from JS) to map viewport coordinates into the
-   container-relative space. */
-.excalidraw .SVGLayer {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-}

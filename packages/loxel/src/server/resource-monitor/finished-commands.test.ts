@@ -124,7 +124,7 @@ test("counts a command that started and ended between two samples, once", async 
 
 /** All CPU use in the tree, without what the server uses itself, and the part in rows for tools. */
 function treeUse(usage: ResourceUsage) {
-  const names = { worktree: () => null, languageServer: () => undefined };
+  const names = { worktrees: [], worktree: () => null, languageServer: () => undefined };
   const tree = buildResourceTree(usage, { names, tabs: [], pages: [], hidden: new Set() });
   const total = tree.reduce((sum, node) => sum + (node.total.cpu ?? 0), 0);
   const server = usage.processes.find(({ pid }) => pid === process.pid)?.cpuPercent ?? 0;

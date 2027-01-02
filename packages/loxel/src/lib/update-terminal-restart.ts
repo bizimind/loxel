@@ -1,5 +1,5 @@
 /**
- * What the update UI says about the terminals an update restarts: the warning in the top bar and
+ * What the update UI says about the terminals an update restarts: the warning on the right tools bar's Update button and
  * Settings > General, and the confirmation before Install & Restart. See docs/ELECTRON.md#updates.
  */
 import type { RunningTerminal } from "@/api/running-terminals-model";

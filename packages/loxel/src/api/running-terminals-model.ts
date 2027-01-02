@@ -29,6 +29,8 @@ export const RunningTerminalSchema = z.object({
    * for (`?programs`) and its terminal host can tell (capability `foregroundProcess`).
    */
   program: z.string().nullable().optional(),
+  /** The known program its tab shows the logo of (`TERMINAL_PROGRAMS`), null if it runs none. */
+  knownProgram: z.string().nullable().optional(),
 });
 export type RunningTerminal = z.infer<typeof RunningTerminalSchema>;
 

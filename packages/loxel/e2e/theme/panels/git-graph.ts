@@ -1,13 +1,6 @@
-import type { Page } from "@playwright/test";
-
 import type { PanelShot } from "../lib";
-
-async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
-  await page.mouse.move(...from);
-  await page.mouse.down();
-  await page.mouse.move(...to, { steps: 5 });
-  await page.mouse.up();
-}
+import { clickPanelToggle } from "../lib";
+import { resizeZone } from "./_dock";
 
 /** Git panel: branches list, commit graph with a merge and labels, a selected commit's files. */
 const shot: PanelShot = {
@@ -18,24 +11,16 @@ const shot: PanelShot = {
     await page.locator('[title="Git"]').first().click();
     const merge = page.getByText("Merge branch 'feature/search'").first();
     await merge.waitFor({ state: "visible" });
-    const gitGroup = page.locator(".dv-groupview", {
-      has: page.locator('[title="Hide branches"]'),
-    });
-    // The bottom zone opens short; drag the sash above it up so the graph has room.
-    const box = await gitGroup.first().boundingBox();
-    if (box) await drag(page, [box.x + box.width / 2, box.y - 1], [box.x + box.width / 2, 520]);
+    // The bottom zone opens short: room for the graph
+    await resizeZone(page, "bottom", 520);
     await page.locator('[title="Hide branches"]').first().waitFor({ state: "visible" });
     await page.getByText("feat(search): substring product search").first().click();
     await ctx.settle();
     // Show the selected commit's files and open one of them.
-    await page.locator('[title="Changes"]').first().click();
+    await clickPanelToggle(page, "Changes");
     const file = page.locator('[data-tree-path="src/search.ts"]').first();
     await file.waitFor({ state: "visible" });
-    const left = await page.locator(".dv-groupview", { has: file }).first().boundingBox();
-    if (left) {
-      const y = left.y + left.height / 2;
-      await drag(page, [left.x + left.width + 1, y], [left.x + 280, y]);
-    }
+    await resizeZone(page, "left", 340);
     await file.dblclick();
     await page.locator(".monaco-editor .view-lines").first().waitFor({ state: "visible" });
     await page.mouse.move(1000, 700);

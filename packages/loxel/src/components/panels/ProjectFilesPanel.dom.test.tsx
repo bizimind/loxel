@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test"
 import type { QueryClient } from "@tanstack/react-query";
 import { QueryClientProvider, QueryClient as ReactQueryClient } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
 
 import { localRef } from "@/api/local-server";
 import type { DirEntry } from "@/api/project-files-model";
@@ -62,15 +61,9 @@ mock.module("@/components/menus/ProjectFileMenu", () => ({
   ),
 }));
 
-mock.module("@/components/panels/DraggablePanelHeader", () => ({
-  DraggablePanelHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-}));
-
 mock.module("@/hooks/useDragAutoScroll", () => ({
   useDragAutoScroll: () => ({ startAutoScroll: jest.fn(), stopAutoScroll }),
 }));
-
-mock.module("@/hooks/usePanelActive", () => ({ usePanelActive: () => true }));
 
 mock.module("@/lib/loxel-events", () => ({
   dispatchLoxelEvent: (type: string, data: unknown) => {
@@ -91,11 +84,14 @@ mock.module("@/lib/loxel-events", () => ({
   },
 }));
 
+const originalToolsBar = await import("@/store/tools-bar");
 mock.module("@/store/tools-bar", () => ({
+  ...originalToolsBar,
   getCenterApi: () => centerApiState.api,
   // Home's layout, on the window's server.
   getCenterApiLayoutKey: () => (centerApiState.api ? "home" : null),
   showPanel: () => {},
+  useSidebarPanelShown: () => true,
   subscribeCenterApi: (
     listener: (
       api: {

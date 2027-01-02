@@ -40,15 +40,6 @@
   --dv-drag-over-border-color: #3574f0;
 }
 
-/* Light: tool windows (the side and bottom zones) sit on the chrome grey and the editor area
- * (the center dockview, nested in the outer one) stays white, as in JetBrains New UI Light */
-:root:not(.dark) .dockview-theme-abyss {
-  --dv-group-view-background-color: var(--card);
-}
-:root:not(.dark) .dv-shell .dv-shell {
-  --dv-group-view-background-color: var(--editor-surface);
-}
-
 /* Dark mode - JetBrains New UI colors */
 .dark .dockview-theme-abyss {
   color-scheme: dark;
@@ -158,11 +149,8 @@
   outline: none !important;
 }
 
-/* Active tab bottom border: gray by default, blue only for the group that is
-   directly active. The `>` child combinator between the active group and its
-   own tabs container prevents nested groups from inheriting the blue when an
-   ancestor group (e.g. the outer dockview's center-host) carries
-   `dv-active-group`. */
+/* Active tab bottom border: gray by default, blue only for the active group's own tabs (`>`, so
+   the tabs of a dockview nested in it, such as the Git panel's, don't take it too). */
 .dockview-theme-abyss .dv-tab.dv-active-tab {
   box-shadow: inset 0 -2px 0 var(--dv-separator-border);
 }
@@ -190,20 +178,14 @@
 }
 
 /* Neutralize CSS properties that create new containing blocks for position:fixed.
-   Without this, Monaco's fixedOverflowWidgets (hover tooltips, peek definition)
-   render offset because position:fixed anchors to these ancestors instead of
-   the viewport. Properties that create containing blocks: transform, will-change
-   (with transform), contain (layout/paint), perspective, filter.
-   See also excalidraw-theme.css for the same class of fix. */
+   Without this, Monaco's fixedOverflowWidgets (hover tooltips, peek definition) in a panel inside
+   dockview (a tool panel's inner dockview; the editor area's content is laid outside dockview,
+   panel-content-layer.tsx) render offset because position:fixed anchors to these ancestors instead
+   of the viewport. Properties that create containing blocks: transform, will-change (with
+   transform), contain (layout/paint), perspective, filter. */
 .dockview-theme-abyss.dv-dockview,
 .dockview-theme-abyss .dv-dockview {
   contain: none;
-}
-
-.dockview-theme-abyss .dv-render-overlay {
-  contain: none;
-  transform: none;
-  will-change: auto;
 }
 
 .dockview-theme-abyss .dv-pane-container .dv-view,
@@ -291,4 +273,658 @@
   .dv-groupview-panel {
     display: none !important;
   }
+}
+
+/* ── Cards and tabs ─────────────────────────────────────────────────────────────────────────
+   The editor area's dockview (its groups) sits on the chrome with no separator lines; each center group's content is a rounded card in the editor's
+   color, and its tab row stays on the chrome above it. Every tab keeps its full slot as the hit
+   area: the shapes are drawn behind its content. The active tab is the card's color and rises out
+   of it, a squircle top over concave feet that flare into the card; in the focused group a blue
+   underline sits under its title, and elsewhere its text dims. Inner dockviews (inside panels) are left as they are. */
+.dockview-theme-abyss:not(.dockview-inner, .dockview-inner *) {
+  --dv-separator-border: transparent;
+  --tab-radius: 14px;
+  --tab-shape: superellipse(2);
+  --tab-foot: 12px;
+  /* How far down the row the tabs' shapes (the active body, the hover ghost) start. */
+  --tab-shape-top: 4px;
+  --tab-fill: var(--editor-surface);
+  --tab-morph: 180ms cubic-bezier(0.2, 0, 0, 1);
+  --tab-indicator-gap: 3px;
+  /* The hover ghost: level with the active tab's top, clear of a neighboring active tab's foot,
+     and a little further from the card below. */
+  --tab-ghost-inset: 3px;
+  --tab-ghost-bottom: 5px;
+  --tab-ghost-shape: superellipse(1.4);
+  /* Every tab's content is centered between these, near the ghost's middle and a pixel above the
+     active body's (whose underline sits under it), so it reads centered in both and stays level
+     across hovered, active and plain tabs. */
+  --tab-content-top: 5px;
+  --tab-content-bottom: 3px;
+}
+
+:root:not(.dark) .dockview-theme-abyss:not(.dockview-inner, .dockview-inner *) {
+}
+
+.card-dockview .dv-groupview:not(.dockview-inner *) {
+  background-color: var(--card);
+}
+
+.card-dockview .dv-groupview:not(.dockview-inner *) > .dv-content-container {
+  /* Panels paint their own surfaces in --card; inside a card those are the card's color */
+  --card: var(--editor-surface);
+  margin: 0 var(--gutter) var(--gutter);
+  border-radius: var(--card-radius);
+  corner-shape: superellipse(1.75); /* the corner-superellipse utility's */
+  overflow: hidden;
+  background-color: var(--editor-surface);
+  box-shadow: var(--card-shadow);
+}
+
+.card-dockview .dv-tabs-and-actions-container:not(.dockview-inner *) {
+  border-bottom: 0;
+  padding-inline: var(--gutter);
+  background-color: var(--card);
+}
+
+/* A top tab row starting under the title row's controls (traffic lights, sidebar toggle;
+   window-drag-headers.ts measures it) starts its tabs past them. */
+.card-dockview .dv-tabs-and-actions-container[data-window-controls-pad]:not(.dockview-inner *) {
+  padding-left: max(var(--gutter), var(--window-controls-pad));
+}
+
+/* The first tab's feet land where the card's top runs straight, past its corner. Without
+   dockview's GPU hint: a transform makes the strip its own stacking context, which would put the
+   active-tab indicator under the tabs' shapes along with their text, instead of above the shapes. */
+.card-dockview .dv-tabs-container:not(.dockview-inner *) {
+  transform: none;
+  will-change: auto;
+  padding-inline: calc(var(--tab-foot) + var(--card-radius));
+}
+
+/* The + after the tabs (new-tab-menu.tsx), centered on the tabs' content. The strip's end only
+   needs room for the last tab's feet. */
+.card-dockview .dv-tabs-container:not(.dockview-inner *) {
+  padding-inline-end: var(--tab-foot);
+}
+
+.card-dockview .dv-left-actions-container:not(.dockview-inner *) {
+  display: flex;
+  align-items: center;
+  padding-block: var(--tab-content-top) var(--tab-content-bottom);
+}
+
+/* Fades over the ends of a tab strip with tabs scrolled out of view that way (active-tab-indicator.tsx
+   marks the row), over the tabs and their shapes. */
+.tab-strip-fade {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 1px;
+  width: 40px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms;
+}
+
+.tab-strip-fade[data-side="start"] {
+  left: anchor(--tab-strip left);
+  background: linear-gradient(to right, var(--card) 25%, transparent);
+}
+
+.tab-strip-fade[data-side="end"] {
+  right: anchor(--tab-strip right);
+  background: linear-gradient(to left, var(--card) 25%, transparent);
+}
+
+.dv-tabs-and-actions-container[data-overflow-start] .tab-strip-fade[data-side="start"],
+.dv-tabs-and-actions-container[data-overflow-end] .tab-strip-fade[data-side="end"] {
+  opacity: 1;
+}
+
+/* Dockview's count of the tabs out of view, beside the +, drawn like it. */
+.card-dockview .dv-right-actions-container:not(.dockview-inner *) {
+  align-items: center;
+  padding-block: var(--tab-content-top) var(--tab-content-bottom);
+}
+
+.card-dockview .dv-tabs-overflow-dropdown-default:not(.dockview-inner *) {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  justify-content: center;
+  /* Two digits fit, so the strip beside it keeps its width as the count changes */
+  min-width: 36px;
+  height: 24px;
+  margin: 0;
+  padding: 0 6px;
+  border-radius: 8px;
+  corner-shape: superellipse(1.75);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color 150ms,
+    background-color 150ms;
+}
+
+.card-dockview .dv-tabs-overflow-dropdown-default:hover:not(.dockview-inner *) {
+  color: var(--foreground);
+  background-color: var(--muted);
+}
+
+.card-dockview .dv-tabs-overflow-dropdown-default > span {
+  padding: 0;
+}
+
+/* Its list of those tabs, drawn like the app's menus (in the shell's popover layer, outside the
+   card styles' scope). */
+.dockview-theme-abyss .dv-tabs-overflow-container {
+  min-width: 180px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-lg, 10px);
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+}
+
+.dockview-theme-abyss .dv-tabs-overflow-container .dv-tab {
+  height: auto;
+  padding: 6px 8px;
+  border: 0 !important;
+  border-radius: 6px;
+  font-size: 12px;
+  background-color: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.dockview-theme-abyss .dv-tabs-overflow-container .dv-tab.dv-active-tab {
+  color: var(--foreground);
+}
+
+.dockview-theme-abyss .dv-tabs-overflow-container .dv-tab:hover {
+  background-color: var(--primary);
+  color: var(--foreground);
+}
+
+.card-dockview .dv-tabs-container > .dv-tab:not(.dockview-inner *) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  /* Even sides, so a tab's content keeps the same room to both of its edges */
+  padding: var(--tab-content-top) 14px var(--tab-content-bottom);
+  background-color: transparent !important;
+  box-shadow: none !important;
+  color: var(--muted-foreground);
+  transition: color var(--tab-morph);
+}
+
+.card-dockview .dv-tabs-container > .dv-tab:hover:not(.dockview-inner *),
+.card-dockview .dv-tabs-container > .dv-tab.dv-active-tab:not(.dockview-inner *) {
+  color: var(--foreground);
+}
+
+/* Dockview colors an inactive tab through its own, more specific rules; on hover they read the
+   foreground too. */
+.card-dockview .dv-tabs-container > .dv-tab.dv-inactive-tab:hover:not(.dockview-inner *) {
+  --dv-activegroup-hiddenpanel-tab-color: var(--foreground);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--foreground);
+}
+
+/* Every tab's shape, drawn behind its content, is one body that morphs between its states: a soft
+   rounded ghost floating on the chrome (shown on hover), and on the active tab the card's color
+   reaching down to the card under a squircle top. Its colors are typed custom properties (below),
+   so the gradients built from them animate; geometry, radii and glow animate as they are. */
+@property --tab-body {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+.card-dockview .dv-tabs-container > .dv-tab:not(.dockview-inner *)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: var(--tab-shape-top) var(--tab-ghost-inset) var(--tab-ghost-bottom);
+  width: auto;
+  height: auto;
+  border: 1px solid transparent;
+  border-bottom-width: 0;
+  /* Rounder than the active tab's squircle, so its corners read as the active tab's feet offset
+     out to the ghost (the height caps the radius at half of it). */
+  border-radius: 15px;
+  corner-shape: var(--tab-ghost-shape);
+  background: linear-gradient(var(--tab-body), var(--tab-body)) padding-box;
+  pointer-events: none;
+  transition:
+    --tab-body var(--tab-morph),
+    border-color var(--tab-morph),
+    inset var(--tab-morph),
+    border-radius var(--tab-morph),
+    corner-shape var(--tab-morph);
+}
+
+.card-dockview
+  .dv-tabs-container
+  > .dv-tab:not(.dv-active-tab):hover:not(.dockview-inner *)::before {
+  --tab-body: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+.card-dockview .dv-tabs-container > .dv-tab.dv-active-tab:not(.dockview-inner *)::before {
+  --tab-body: var(--tab-fill);
+  border-color: var(--rim-light);
+  inset: var(--tab-shape-top) 0 0;
+  border-radius: var(--tab-radius) var(--tab-radius) 0 0;
+  corner-shape: var(--tab-shape);
+  /* The feet's rings carry the rim down the last stretch of each side: the side borders stop where
+     the feet begin, or the two semi-transparent lines would overlap into a brighter joint. The
+     feet reach 1px into the tab, so they also fill those columns. */
+  --side-end: calc(100% - var(--tab-foot));
+  mask:
+    linear-gradient(#000 0 0) center / calc(100% - 2px) 100% no-repeat,
+    linear-gradient(#000 var(--side-end), transparent var(--side-end)) left / 1px 100% no-repeat,
+    linear-gradient(#000 var(--side-end), transparent var(--side-end)) right / 1px 100% no-repeat;
+}
+
+/* The active-tab indicator (active-tab-indicator.tsx): one per tab row, an underline under the
+   active tab's icon, title and close button, anchored to them so it glides (and resizes) to whichever tab
+   activates. Every row names its active tab's content with the same anchor name, scoped to the
+   group. Blue in the focused group; elsewhere it fades out.
+   The row is the stacking context: the tabs' shapes and the indicator sit at -1, so tree order
+   puts the indicator (after the tabs in the row) over the shapes and the tabs' text above both. */
+/* Its sides from the tab's content with the close button, its height from the icon and title. */
+.card-dockview .dv-tabs-container > .dv-tab.dv-active-tab:not(.dockview-inner *) .dv-default-tab {
+  anchor-name: --active-tab;
+}
+
+.card-dockview
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab:not(.dockview-inner *)
+  .dv-default-tab-content {
+  anchor-name: --active-tab-text;
+}
+
+/* Bounds for the indicator: a narrow group truncates its active tab's title, and the strip clips tabs
+   that overflow it. */
+.card-dockview .dv-tabs-container > .dv-tab.dv-active-tab:not(.dockview-inner *) {
+  anchor-name: --active-tab-box;
+}
+
+.card-dockview .dv-tabs-container:not(.dockview-inner *) {
+  anchor-name: --tab-strip;
+}
+
+.card-dockview .dv-tabs-and-actions-container:not(.dockview-inner *) {
+  position: relative;
+  isolation: isolate;
+}
+
+/* Scoped to the group rather than its row, so the card's top rim (below) can find its tab too. */
+.card-dockview .dv-groupview:not(.dockview-inner *) {
+  position: relative;
+  anchor-scope: --active-tab, --active-tab-text, --active-tab-box, --tab-strip;
+}
+
+.active-tab-indicator {
+  position: absolute;
+  z-index: -1;
+  position-anchor: --active-tab-text;
+  /* An underline under the icon, title and close button, never past the tab or out of the strip */
+  top: calc(anchor(bottom) + var(--tab-indicator-gap));
+  height: 2px;
+  /* (A moving tab's copy has no strip box, layout-change-animation.ts: no bound there) */
+  left: max(
+    anchor(--active-tab left),
+    calc(anchor(--active-tab-box left) + 4px),
+    anchor(--tab-strip left, 0px)
+  );
+  right: max(
+    anchor(--active-tab right),
+    calc(anchor(--active-tab-box right) + 4px),
+    anchor(--tab-strip right, 0px)
+  );
+  border-radius: 9999px;
+  background-color: var(--ring);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    top var(--tab-morph),
+    left var(--tab-morph),
+    right var(--tab-morph),
+    opacity var(--tab-morph);
+}
+
+/* Glides to a newly active tab, but follows its tab at once while the row is being resized
+   (active-tab-indicator.tsx marks the group; the card's top rim below follows the tab the same way). */
+.dv-groupview[data-resizing] > .dv-tabs-and-actions-container .active-tab-indicator {
+  transition: opacity var(--tab-morph);
+}
+
+/* Only the indicator's default anchor follows a scrolled tab strip; active-tab-indicator.tsx
+   takes the indicator and the rim out for one style pass on each scroll, which re-resolves all
+   their anchors. */
+.dv-groupview[data-anchor-refresh] > .dv-tabs-and-actions-container .active-tab-indicator,
+.dv-groupview[data-anchor-refresh]::before,
+.dv-groupview[data-anchor-refresh]::after {
+  display: none;
+}
+
+.card-dockview
+  .dv-groupview.dv-active-group
+  > .dv-tabs-and-actions-container
+  .active-tab-indicator {
+  opacity: 1;
+}
+
+/* The feet: concave corners beside the tab joining it to the card, grown out of their corner as
+   the tab activates. The tab's own pseudo-elements are taken (its body, and dockview's focus ring),
+   so they hang off the wrapper dockview puts in every tab. */
+.card-dockview .dv-tabs-container > .dv-tab:not(.dockview-inner *) > .dv-react-part::before,
+.card-dockview .dv-tabs-container > .dv-tab:not(.dockview-inner *) > .dv-react-part::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 0;
+  width: var(--tab-foot);
+  height: var(--tab-foot);
+  /* A quarter ring around the box's outer top corner: inside it the chrome, then the rim, then the
+     fill reaching the card. A gradient rather than a border with a concave corner shape, whose
+     line thins out toward the card where the curve runs into the box's edge: the ring's ends land
+     exactly on the tab's border and on the card's rim, at full width. */
+  --foot-ring:
+    transparent calc(var(--tab-foot) - 1.5px), var(--rim-light) calc(var(--tab-foot) - 1px),
+    var(--rim-light) var(--tab-foot), var(--tab-fill) calc(var(--tab-foot) + 0.5px);
+  pointer-events: none;
+  opacity: 0;
+  scale: 0;
+  transition:
+    opacity var(--tab-morph),
+    scale var(--tab-morph);
+}
+
+.card-dockview .dv-tabs-container > .dv-tab:not(.dockview-inner *) > .dv-react-part::before {
+  left: calc(1px - var(--tab-foot));
+  background: radial-gradient(circle at 0 0, var(--foot-ring));
+  transform-origin: right bottom;
+}
+
+.card-dockview .dv-tabs-container > .dv-tab:not(.dockview-inner *) > .dv-react-part::after {
+  right: calc(1px - var(--tab-foot));
+  background: radial-gradient(circle at 100% 0, var(--foot-ring));
+  transform-origin: left bottom;
+}
+
+.card-dockview
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab:not(.dockview-inner *)
+  > .dv-react-part::before,
+.card-dockview
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab:not(.dockview-inner *)
+  > .dv-react-part::after {
+  opacity: 1;
+  scale: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockview-theme-abyss:not(.dockview-inner, .dockview-inner *) {
+    --tab-morph: 0s;
+  }
+}
+
+/* An unfocused group's active tab is dimmed. */
+.card-dockview
+  .dv-groupview:not(.dv-active-group)
+  > .dv-tabs-and-actions-container
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab:not(.dockview-inner *) {
+  color: color-mix(in srgb, var(--foreground) 60%, transparent);
+}
+
+/* Light from the top (in light themes a frosted glass edge): a rim along every
+   top-facing edge of a card and its active tab, one path from the card's top up a foot, over the
+   tab and back down (the tab's border and the feet's rings carry it). The card's part is drawn on the group, just outside the card's top edge,
+   where a browser page laid over the card can't cover it: two corner pieces that fade down the
+   card's sides and run along its top to where the active tab's feet begin, anchored to the tab so
+   the gap follows it. Without a tab they meet in the middle. */
+.card-dockview .dv-groupview:not(.dockview-inner *)::before,
+.card-dockview .dv-groupview:not(.dockview-inner *)::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--card-top) - 1px);
+  height: calc(var(--card-radius) + 8px);
+  border-top: 1px solid var(--rim-light);
+  corner-shape: superellipse(1.75);
+  mask-image: linear-gradient(#000 calc(var(--card-radius) / 2), transparent);
+  pointer-events: none;
+  transition:
+    left var(--tab-morph),
+    right var(--tab-morph),
+    border-color var(--tab-morph);
+}
+
+.card-dockview .dv-groupview[data-resizing]:not(.dockview-inner *)::before,
+.card-dockview .dv-groupview[data-resizing]:not(.dockview-inner *)::after {
+  transition: none;
+}
+
+.card-dockview .dv-groupview:not(.dockview-inner *)::before {
+  left: calc(var(--gutter) - 1px);
+  right: calc(
+    anchor(--active-tab-box left, calc(50% - var(--tab-foot) + 1px)) + var(--tab-foot) - 1px
+  );
+  border-left: 1px solid var(--rim-light);
+  border-top-left-radius: calc(var(--card-radius) + 1px);
+}
+
+.card-dockview .dv-groupview:not(.dockview-inner *)::after {
+  left: calc(
+    anchor(--active-tab-box right, calc(50% - var(--tab-foot) + 1px)) + var(--tab-foot) - 1px
+  );
+  right: calc(var(--gutter) - 1px);
+  border-right: 1px solid var(--rim-light);
+  border-top-right-radius: calc(var(--card-radius) + 1px);
+}
+
+/* A tab row at the window's top edge is the title row: never shorter than the traffic lights need
+   when zoomed out (--title-row-h, useWindowControls.ts). The center dockview declares its own row
+   height, so the outer group holding it passes none of this down to the center's lower rows. */
+.card-dockview :is(.dv-groupview[data-window-top], [data-window-top] > .dv-groupview) {
+  --dv-tabs-and-actions-container-height: var(--title-row-h, 36px);
+}
+
+/* A tool card starts this far down its group: below the tab row for the editor's. */
+.card-dockview .dv-groupview:not(.dockview-inner *) {
+  --card-top: var(--dv-tabs-and-actions-container-height);
+}
+
+/* The tool zones (ZoneLayout.tsx): each holds one card on the chrome, like the editor area's, with
+   no tab row (the tools bars switch its panels). The left zone's card starts below the title row,
+   lined up with the editor cards, the strip above it dragging the window; the bottom zone's a
+   gutter down. */
+[data-zone-card] {
+  /* Panels paint their own surfaces in --card; inside a card those are the card's color */
+  --card: var(--editor-surface);
+  margin: 0 var(--gutter) var(--gutter);
+  border-radius: var(--card-radius);
+  corner-shape: superellipse(1.75); /* the corner-superellipse utility's */
+  background-color: var(--editor-surface);
+  box-shadow: var(--card-shadow);
+}
+
+[data-zone="bottom"] > [data-zone-card] {
+  margin-top: var(--gutter);
+}
+
+/* Its top rim (light from the top, as on the editor cards), fading down the card's sides */
+[data-zone-card]::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: calc(var(--card-radius) + 8px);
+  border: 1px solid var(--rim-light);
+  border-bottom: 0;
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
+  corner-shape: superellipse(1.75);
+  mask-image: linear-gradient(#000 calc(var(--card-radius) / 2), transparent);
+  pointer-events: none;
+}
+
+/* While focus is anywhere but the editor area (a tool panel, the worktree sidebar, a tools bar, the
+   status bar, or nothing), its active group is not the focused one: its underline stays, faint, to
+   show where a file opened from there lands, and its tab dims. The editor area includes the browser
+   pages laid over it, which carry its focus area too; focus inside a page's webview matches no
+   :focus-within, so the root says so (data-page-focused, focus-navigation.ts). (In an unfocused window the underline hides,
+   below.) */
+:root:not([data-window-blurred], [data-page-focused])
+  body:not(:has([data-focus-area="center"]:focus-within))
+  .card-dockview
+  .dv-groupview.dv-active-group
+  > .dv-tabs-and-actions-container
+  .active-tab-indicator {
+  opacity: 0.4;
+}
+
+:root:not([data-page-focused])
+  body:not(:has([data-focus-area="center"]:focus-within))
+  .card-dockview
+  .dv-groupview.dv-active-group
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab {
+  color: color-mix(in srgb, var(--foreground) 60%, transparent);
+}
+
+/* While the window is unfocused, no group is the focused one: no underline, and every active tab
+   dimmed like an unfocused group's (the chrome itself dims in window-chrome.css). */
+:root[data-window-blurred]
+  .card-dockview
+  .dv-groupview
+  > .dv-tabs-and-actions-container
+  .active-tab-indicator {
+  opacity: 0;
+}
+
+:root[data-window-blurred]
+  .card-dockview
+  .dv-groupview
+  > .dv-tabs-and-actions-container
+  .dv-tabs-container
+  > .dv-tab.dv-active-tab:not(.dockview-inner *) {
+  color: color-mix(in srgb, var(--foreground) 60%, transparent);
+}
+
+/* Inner dockviews inside a card (the Git panel's branches beside its commits): no lines and no
+   fills of their own, so they read as part of the card rather than cards in it. */
+[data-zone-card] .dockview-inner {
+  --dv-separator-border: transparent;
+  --dv-group-view-background-color: transparent;
+  --dv-tabs-and-actions-container-background-color: transparent;
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+}
+
+[data-zone-card] .dockview-inner .dv-tabs-and-actions-container {
+  border-bottom: 0;
+}
+
+/* A center panel's content (panel-content-layer.tsx: a panel's own content in the layer over the
+   editor area, or a browser page from the page pool): laid over its group's card, with the card's
+   surface and shape; out of the way of a drag, so dockview's drop targets under it take the drop.
+   A layout change animates its box from where it was (layout-change-animation.ts). */
+.panel-content-host {
+  --card: var(--editor-surface);
+  outline: none;
+  position: fixed;
+  left: anchor(left);
+  top: anchor(top);
+  width: anchor-size(width);
+  height: anchor-size(height);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+  corner-shape: superellipse(1.75);
+  background-color: var(--editor-surface);
+}
+
+:root[data-dragging] .panel-content-host {
+  pointer-events: none;
+}
+
+/* A change of the editor area's layout (layout-change-animation.ts). Each group animates from its
+   old box to its new one, so the split containers let it show outside its place; the group the
+   panel lands in is above the others. */
+:root[data-panel-moving] .card-dockview .dv-split-view-container,
+:root[data-panel-moving] .card-dockview .dv-view {
+  overflow: visible;
+}
+
+:root[data-panel-moving] .dv-groupview[data-panel-arriving] {
+  z-index: 1;
+}
+
+/* Content the move hid stays, under the moved panel's, until it lands */
+.panel-content-host[data-hidden]:not([data-lingering]) {
+  display: none;
+}
+
+/* A group a restore shows gets its content once the restored group has shrunk back off it (its
+   page too, which the page pool shows by its inline style) */
+.panel-content-host[data-held] {
+  visibility: hidden !important;
+}
+
+/* The moved tab waits hidden in its place while a copy of it flies there, and its row's underline,
+   which the copy carries, waits there too. */
+.dv-tab[data-tab-landing] {
+  visibility: hidden;
+}
+
+.dv-groupview:has(.dv-tab[data-tab-landing])
+  > .dv-tabs-and-actions-container
+  .active-tab-indicator {
+  visibility: hidden;
+  transition: none;
+}
+
+/* The flying copy: in the top layer over everything, inside copies of the tab's ancestors that add
+   no boxes, so the tab's own rules style it. */
+.moving-tab-layer {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  color: inherit;
+  background: none;
+  pointer-events: none;
+  anchor-scope: all;
+}
+
+.moving-tab-layer .moving-tab-frame {
+  display: contents !important;
+}
+
+.moving-tab-layer .moving-tab-frame::before,
+.moving-tab-layer .moving-tab-frame::after {
+  display: none !important;
+}
+
+.moving-tab-layer .moving-tab {
+  position: absolute !important;
+  margin: 0;
+}
+
+/* The copy's underline sticks to it */
+.moving-tab-layer .active-tab-indicator {
+  transition: none !important;
 }

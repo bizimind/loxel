@@ -9,9 +9,8 @@ type RegisteredComponents = Pick<IDockviewReactProps, "components" | "tabCompone
 /**
  * Removes panels whose content or tab component is not registered from a saved layout, so a layout
  * saved by a version that had them restores without them. Dockview throws on unknown content, and a
- * failed restore loses the whole layout. Groups left without panels go too, floating and popout
- * ones included, a grid group's space going to its largest remaining sibling; groups that were
- * already empty stay.
+ * failed restore loses the whole layout. Groups left without panels go too, their space going to
+ * their largest remaining sibling; groups that were already empty stay.
  */
 export function dropUnregisteredPanels(
   layout: SerializedDockview,
@@ -28,25 +27,13 @@ export function dropUnregisteredPanels(
 
   const dropped = new Set(panelEntries.map(([id]) => id).filter((id) => !(id in panels)));
   const root = pruneNode(layout.grid.root, dropped) ?? { ...layout.grid.root, data: [] };
-  const floatingGroups = layout.floatingGroups?.flatMap((w) => pruneWindow(w, dropped) ?? []);
-  const popoutGroups = layout.popoutGroups?.flatMap((w) => pruneWindow(w, dropped) ?? []);
 
-  const groupIds = [
-    root,
-    ...[...(floatingGroups ?? []), ...(popoutGroups ?? [])].flatMap(windowRoots),
-  ].flatMap(leafGroupIds);
+  const groupIds = leafGroupIds(root);
   const activeGroup =
     layout.activeGroup && groupIds.includes(layout.activeGroup) ? layout.activeGroup : groupIds[0];
   // A maximized node is addressed by its location in the grid, which pruning may have moved.
   const grid = withoutMaximizedNode({ ...layout.grid, root });
-  return {
-    ...layout,
-    grid,
-    panels,
-    activeGroup,
-    ...(floatingGroups && { floatingGroups }),
-    ...(popoutGroups && { popoutGroups }),
-  };
+  return { ...layout, grid, panels, activeGroup };
 }
 
 /** The group without the dropped panels, itself if it held none; null when it held nothing else. */
@@ -84,27 +71,6 @@ function pruneNode(node: GridNode, dropped: Set<string>): GridNode | null {
         : child,
     ),
   };
-}
-
-/** A floating or popout window: one group in `data`, or several in a nested `grid`. */
-interface DetachedWindow {
-  data?: GroupPanelViewState;
-  grid?: { root: GridNode };
-}
-
-function pruneWindow<T extends DetachedWindow>(window: T, dropped: Set<string>): T | null {
-  if (window.grid) {
-    const root = pruneNode(window.grid.root, dropped);
-    return root && { ...window, grid: { ...window.grid, root } };
-  }
-  if (!window.data) return window;
-  const data = pruneGroup(window.data, dropped);
-  return data && { ...window, data };
-}
-
-function windowRoots({ data, grid }: DetachedWindow): GridNode[] {
-  if (grid) return [grid.root];
-  return data ? [{ type: "leaf", data }] : [];
 }
 
 function leafGroupIds({ data }: GridNode): string[] {
