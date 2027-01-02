@@ -68,6 +68,35 @@ export async function pressKey(
   await page.send("Input.dispatchKeyEvent", { ...shared, type: "keyUp" });
 }
 
+const MODIFIER_KEYS: Record<Modifier, [key: string, code: string, keyCode: number]> = {
+  alt: ["Alt", "AltLeft", 18],
+  ctrl: ["Control", "ControlLeft", 17],
+  meta: ["Meta", "MetaLeft", 91],
+  shift: ["Shift", "ShiftLeft", 16],
+};
+
+/** Press modifiers one after the other, as a keyboard does before the key they are for. */
+export async function holdModifiers({ page }: Rig, modifiers: readonly Modifier[]): Promise<void> {
+  for (const [index, modifier] of modifiers.entries()) {
+    const [key, code, windowsVirtualKeyCode] = MODIFIER_KEYS[modifier];
+    const held = maskOf(modifiers.slice(0, index + 1));
+    const event = { type: "rawKeyDown", key, code, windowsVirtualKeyCode, modifiers: held };
+    await page.send("Input.dispatchKeyEvent", event);
+  }
+}
+
+export async function releaseModifiers(
+  { page }: Rig,
+  modifiers: readonly Modifier[],
+): Promise<void> {
+  for (const [index, modifier] of modifiers.entries()) {
+    const [key, code, windowsVirtualKeyCode] = MODIFIER_KEYS[modifier];
+    const held = maskOf(modifiers.slice(index + 1));
+    const event = { type: "keyUp", key, code, windowsVirtualKeyCode, modifiers: held };
+    await page.send("Input.dispatchKeyEvent", event);
+  }
+}
+
 export interface Cell {
   column: number;
   row: number;

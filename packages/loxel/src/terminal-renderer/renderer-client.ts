@@ -2,6 +2,7 @@
  * The main thread's end of the window's terminal renderer: starts its worker, passes messages, and
  * starts it again if it stops answering.
  */
+import { terminalPanelId } from "@/api/running-terminals-model";
 import { frontendLog } from "@/lib/frontend-logger";
 
 import { CanvasPool, type PooledCanvas } from "./canvas-pool";
@@ -129,10 +130,10 @@ class RendererClient {
     this.canvases.fillSoon();
   }
 
-  /** The user may show a terminal next: have all of it ready but for its panel. */
-  warm(terminalId: string): void {
-    for (const { terminalId: id, isShown, listener } of this.views.values()) {
-      if (id === terminalId && !isShown) listener.onWarm();
+  /** The user may show a panel next: if it is a terminal's, have all of it ready but for itself. */
+  warm(panelId: string): void {
+    for (const { terminalId, isShown, listener } of this.views.values()) {
+      if (terminalPanelId(terminalId) === panelId && !isShown) listener.onWarm();
     }
   }
 

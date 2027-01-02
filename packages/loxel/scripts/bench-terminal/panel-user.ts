@@ -1,7 +1,7 @@
 /** What a user does to panels and tabs, with real keys and a real pointer. */
 import type { PageProbe } from "./page-probe";
 import type { Rig } from "./rig";
-import { type Modifier, pressKey } from "./user-input";
+import { holdModifiers, type Modifier, pressKey, releaseModifiers } from "./user-input";
 
 declare const benchProbe: PageProbe;
 
@@ -10,7 +10,10 @@ interface Point {
   y: number;
 }
 
-/** How long the pointer rests on what it came for before it presses: less than people take. */
+/**
+ * How long the pointer rests on what it came for before it presses, and modifiers are down before
+ * the key they are for: less than people take.
+ */
 const AIM_MS = 60;
 
 export class PanelUser {
@@ -44,7 +47,12 @@ export class PanelUser {
   }
 
   /** Go to the next tab of the group in use. */
-  nextTab = (): Promise<void> => this.press("]", ["meta", "shift"]);
+  async nextTab(): Promise<void> {
+    await holdModifiers(this.rig, ["meta", "shift"]);
+    await Bun.sleep(AIM_MS);
+    await this.press("]", ["meta", "shift"]);
+    await releaseModifiers(this.rig, ["meta", "shift"]);
+  }
 
   private async click(): Promise<void> {
     await this.mouse("mouseMoved", false);

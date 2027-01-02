@@ -30,6 +30,7 @@ import { navigateToNotification } from "@/lib/notification-navigation";
 import { reopenClosedTab } from "@/lib/panel-creators";
 import { manageRepoTrust } from "@/lib/repo-trust-dialog";
 import { getActiveEditorFile, getActiveEditorFilePath } from "@/lib/reveal-in-explorer";
+import { adjacentTab } from "@/lib/tab-cycling";
 import { renameActiveTab } from "@/lib/tab-rename";
 import { toolchainStatusItems } from "@/lib/toolchain-status-items";
 import { requireActiveWorktree } from "@/queries/use-scope";
@@ -197,19 +198,9 @@ export function useActionHandler(): (actionId: ActionId) => void {
 
       // -- Panel navigation --
       case "panel.next":
-      case "panel.prev": {
-        const api = getCenterApi();
-        if (!api) break;
-        // Stay in a maximized group: leaving it for another group's tab would restore the layout.
-        const allPanels = api.hasMaximizedGroup() ? (api.activeGroup?.panels ?? []) : api.panels;
-        if (allPanels.length === 0) break;
-        const activeIdx = allPanels.findIndex((p) => p.api.isActive);
-        const dir = actionId === "panel.next" ? 1 : -1;
-        const nextIdx = (activeIdx + dir + allPanels.length) % allPanels.length;
-        const next = allPanels[nextIdx];
-        if (next) next.api.setActive();
+      case "panel.prev":
+        adjacentTab(actionId)?.api.setActive();
         break;
-      }
 
       // -- Focus panel by position (1-9) --
       case "panel.focus.1":

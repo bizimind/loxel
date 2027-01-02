@@ -65,7 +65,7 @@ export function TerminalTab(
       }
       title={title || "Terminal"}
       onRename={(newName) => props.api.setTitle(newName)}
-      onApproach={() => terminalRenderer.warm(terminalId)}
+      onApproach={() => terminalRenderer.warm(props.api.id)}
       titleTooltip={tooltip}
       trailing={
         isFrozen || otherHostBuild ? (

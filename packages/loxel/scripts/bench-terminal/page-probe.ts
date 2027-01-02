@@ -506,6 +506,8 @@ const probe = {
         (event) => {
           // Without a button, moving is not yet doing anything.
           if (type === "pointermove" && (event as PointerEvent).buttons === 0) return;
+          // Nor is holding a modifier.
+          if (["Meta", "Control", "Alt", "Shift"].includes((event as KeyboardEvent).key)) return;
           inputs.push({ type, at: performance.timeOrigin + event.timeStamp });
         },
         true,
