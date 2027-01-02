@@ -111,6 +111,25 @@ describe("BrowserTab", () => {
     expect(container.querySelector("img")).toBeNull();
   });
 
+  test("marks a favicon as a page's, but not the globe or an incognito tab", () => {
+    const api = fakePanelApi("Example");
+    const badge = (params: object) => {
+      const props = { api, containerApi, params } as unknown as BrowserTabProps;
+      const { container, unmount } = render(<BrowserTab {...props} />, {
+        wrapper: ({ children }) => (
+          <LayoutServerContext value={localServerId()}>{children}</LayoutServerContext>
+        ),
+      });
+      const found = container.querySelector('[data-kind="browser"]') !== null;
+      unmount();
+      return found;
+    };
+    const page = { url: "https://example.com/", faviconUrl: "https://example.com/favicon.ico" };
+    expect(badge(page)).toBe(true);
+    expect(badge({ url: page.url })).toBe(false);
+    expect(badge({ ...page, incognito: true })).toBe(false);
+  });
+
   test("shows a spinner instead of the favicon while its page loads", () => {
     const api = fakePanelApi("Example");
     const favicon = "https://example.com/favicon.ico";

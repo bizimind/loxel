@@ -233,6 +233,7 @@ export class ResourceMonitor {
         parent: ownerParent,
         name: detail.name,
         command: detail.command,
+        program: detail.program,
         owner,
         cpuPercent: percent(rate((c) => c.cpuSeconds)),
         finishedCpuPercent: percent(rate((c) => c.finishedCpuSeconds)),

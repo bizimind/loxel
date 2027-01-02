@@ -102,6 +102,7 @@ import { stress } from "./stress-detector";
 import type { TerminalSink } from "./terminal-fanout";
 import type { TerminalSpawnOptions } from "./terminal-manager";
 import { TerminalManager } from "./terminal-manager";
+import { TerminalProgramWatcher } from "./terminal-program-watcher";
 import {
   agentTerminalPolicy,
   isNotificationSequenceEnabled,
@@ -1246,8 +1247,15 @@ const terminalManager = new TerminalManager(terminalHosts, {
   isSequenceEnabled: isNotificationSequenceEnabled,
   toolchainEnvs,
   onNotification: (id, meta, payload) => {
+    // With no window open nothing looks for programs, and the last one found may have ended.
+    const program = clients.size > 0 ? programWatcher.programOf(id) : null;
     const notification = notificationStore.add({
-      source: { kind: "terminal", panelId: id, worktreePath: meta.worktreePath },
+      source: {
+        kind: "terminal",
+        panelId: id,
+        worktreePath: meta.worktreePath,
+        ...(program === null ? {} : { program }),
+      },
       title: payload.title,
       body: payload.body,
       urgency: payload.urgency ?? "normal",
@@ -1264,6 +1272,13 @@ const terminalManager = new TerminalManager(terminalHosts, {
     dropQueuedTerminal(id);
   },
 });
+/** Finds the known program each terminal runs, for the icon of its tab. */
+const programWatcher = new TerminalProgramWatcher({
+  // Only a window shows the icons.
+  terminals: () => (clients.size > 0 ? terminalManager.running() : []),
+  onChange: () => broadcastAll({ type: "terminals_changed" }),
+});
+programWatcher.start();
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
@@ -1752,6 +1767,7 @@ const routeContext: RouteContext = {
         cwd: meta.cwd,
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
         isFrozen,
+        knownProgram: programWatcher.programOf(id),
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
@@ -2159,6 +2175,7 @@ function shutdown(exitCode = 0, terminals: TerminalsOnShutdown = "end") {
 
 function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
   resourceHistory.close();
+  programWatcher.stop();
   homeDrafts.stop();
   // Teardown all worktree resources
   for (const [wtPath, resources] of wtResources) {

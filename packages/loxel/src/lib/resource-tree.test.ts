@@ -608,3 +608,17 @@ describe("compareNodes", () => {
     expect(sorted.map(({ label }) => label)).toEqual(["heavy", "light"]);
   });
 });
+
+test("a group has the program that all of its processes are", () => {
+  const programOf = (...programs: (string | undefined)[]) => {
+    const processes = programs.map((program, i) => ({ ...proc(10 + i, 1, "node"), program }));
+    const all = (nodes: ResourceNode[]): ResourceNode[] =>
+      nodes.flatMap((node) => [node, ...all(node.children)]);
+    const nodes = all(build([proc(1, null, "zsh"), ...processes]));
+    const group = nodes.find(({ kind, label }) => kind === "group" && label === "node");
+    expect(group).toBeDefined();
+    return group?.program;
+  };
+  expect(programOf("vite", "vite", "vite", "vite")).toBe("vite");
+  expect(programOf("vite", "vite", "vite", undefined)).toBeUndefined();
+});
