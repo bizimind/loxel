@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import {
@@ -266,6 +266,136 @@ describe("executeRemove", () => {
     expect(result.removed).toBe(true);
     expect(result.hookRan).toBe(false);
     expect(warnings.join("\n")).toContain("clean.wt.sh failed to run");
+  });
+
+  /** Make the repository's entry for `name` record `path` as its checkout. */
+  async function recordPath(name: string, path: string): Promise<void> {
+    await Bun.write(join(repo.root, "worktrees", name, "gitdir"), `${path}/.git\n`);
+  }
+
+  function forceRemove(name: string): Promise<unknown> {
+    return executeRemove({ name, repoPath: repo.root, deleteBranch: false, force: true });
+  }
+
+  test.each(["plain folder", "other repository", "worktree of another repository"])(
+    "refuses a linked worktrees folder's %s that is not its own worktree",
+    async (kind) => {
+      repo = await createTestRepo({ bare: true });
+      const elsewhere = join(repo.root, "elsewhere");
+      const target = join(elsewhere, "foo");
+      await executeAdd({ name: "foo", repoPath: repo.root });
+      await rm(join(repo.root, ".worktrees"), { recursive: true });
+      await mkdir(elsewhere);
+      await symlink(elsewhere, join(repo.root, ".worktrees"));
+      await recordPath("foo", target);
+
+      const other = join(repo.root, "other");
+      if (kind === "plain folder") await mkdir(target);
+      if (kind === "other repository") await git(["clone", repo.root, target], repo.root);
+      if (kind === "worktree of another repository") {
+        await git(["clone", repo.root, other], repo.root);
+        await git(["worktree", "add", "-b", "theirs", target], other);
+      }
+      await Bun.write(join(target, "keep.txt"), "x");
+
+      await expect(forceRemove("foo")).rejects.toThrow("not a worktree of this repository");
+      expect(await Bun.file(join(target, "keep.txt")).exists()).toBe(true);
+    },
+  );
+
+  test("refuses a folder reached through a link and a parent segment", async () => {
+    repo = await createTestRepo({ bare: true });
+    const added = await executeAdd({ name: "foo", repoPath: repo.root });
+    const inner = join(repo.root, "elsewhere", "inner");
+    const target = join(repo.root, "elsewhere", "foo");
+    await mkdir(inner, { recursive: true });
+    await Bun.write(join(target, "keep.txt"), "x");
+    await symlink(inner, join(repo.root, ".worktrees", "link"));
+    await recordPath("foo", `${join(repo.root, ".worktrees")}/link/../foo`);
+
+    await expect(forceRemove("link/../foo")).rejects.toThrow("not a worktree of this repository");
+    expect(await Bun.file(join(target, "keep.txt")).exists()).toBe(true);
+    expect(await pathExists(added.path)).toBe(true);
+  });
+
+  test("refuses when the repository's worktree entries are links", async () => {
+    repo = await createTestRepo({ bare: true });
+    const added = await executeAdd({ name: "foo", repoPath: repo.root });
+    const entry = join(repo.root, "worktrees", "foo");
+    const elsewhere = join(repo.root, "elsewhere");
+    await rename(entry, elsewhere);
+    await symlink(elsewhere, entry);
+    await rm(added.path, { recursive: true });
+
+    await expect(forceRemove("foo")).rejects.toThrow("contains links");
+    expect(await pathExists(join(elsewhere, "HEAD"))).toBe(true);
+  });
+
+  test("keeps empty folders behind a link when the checkout is gone", async () => {
+    repo = await createTestRepo({ bare: true });
+    const added = await executeAdd({ name: "feat/sub/foo", repoPath: repo.root });
+    const elsewhere = join(repo.root, "elsewhere");
+    await rename(join(repo.root, ".worktrees", "feat"), elsewhere);
+    await symlink(elsewhere, join(repo.root, ".worktrees", "feat"));
+    await rm(added.path, { recursive: true });
+
+    await forceRemove("feat/sub/foo");
+
+    expect(await pathExists(join(elsewhere, "sub"))).toBe(true);
+    expect(await git(["worktree", "list"], repo.root)).not.toContain("foo");
+  });
+
+  test("refuses before clean.wt.sh runs", async () => {
+    repo = await createTestRepo({ bare: true });
+    const added = await executeAdd({ name: "foo", repoPath: repo.root });
+    await writeHook(repo.root, "clean.wt.sh", 'touch "$WT_ROOT/hook-ran"');
+    await rm(join(added.path, ".git"));
+
+    await expect(forceRemove("foo")).rejects.toThrow("not a worktree of this repository");
+    expect(await pathExists(join(repo.root, "hook-ran"))).toBe(false);
+    expect(await pathExists(added.path)).toBe(true);
+  });
+
+  test("removes worktrees in a worktrees folder the user linked elsewhere", async () => {
+    repo = await createTestRepo({ bare: true });
+    const elsewhere = join(repo.root, "elsewhere");
+    await mkdir(elsewhere);
+    await symlink(elsewhere, join(repo.root, ".worktrees"));
+    await executeAdd({ name: "feat/foo", repoPath: repo.root });
+    expect(await pathExists(join(elsewhere, "feat", "foo"))).toBe(true);
+
+    await forceRemove("feat/foo");
+
+    expect(await pathExists(join(elsewhere, "feat"))).toBe(false);
+    expect(await git(["worktree", "list"], repo.root)).not.toContain("foo");
+  });
+
+  test("removes a worktree whose parent folder was moved and linked back", async () => {
+    repo = await createTestRepo({ bare: true });
+    await executeAdd({ name: "feat/foo", repoPath: repo.root });
+    const elsewhere = join(repo.root, "elsewhere");
+    await rename(join(repo.root, ".worktrees", "feat"), elsewhere);
+    await symlink(elsewhere, join(repo.root, ".worktrees", "feat"));
+
+    await forceRemove("feat/foo");
+
+    expect(await pathExists(join(elsewhere, "foo"))).toBe(false);
+    expect(await pathExists(elsewhere)).toBe(true);
+    expect(await git(["worktree", "list"], repo.root)).not.toContain("foo");
+  });
+
+  test("removes only the link of a worktree that was moved and linked back", async () => {
+    repo = await createTestRepo({ bare: true });
+    const added = await executeAdd({ name: "foo", repoPath: repo.root });
+    const elsewhere = join(repo.root, "elsewhere");
+    await rename(added.path, elsewhere);
+    await symlink(elsewhere, added.path);
+
+    await forceRemove("foo");
+
+    expect(await pathExists(added.path)).toBe(false);
+    expect(await Bun.file(join(elsewhere, "README.md")).exists()).toBe(true);
+    expect(await git(["worktree", "list"], repo.root)).not.toContain("foo");
   });
 
   test("deleting an unmerged branch without force warns instead of failing", async () => {

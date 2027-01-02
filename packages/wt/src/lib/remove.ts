@@ -10,6 +10,7 @@ import {
   pruneEmptyParents,
   removeWorktree,
   resolveRemoteDefault,
+  verifyCheckout,
 } from "../git/index.ts";
 import { HOOK_CLEAN, runHook, type HookContext } from "../hooks/run.ts";
 import { silentProgress, type ProgressHandler } from "../progress.ts";
@@ -101,7 +102,8 @@ export function forceReason(name: string, dirty: boolean): string | null {
 /**
  * Run the clean hook, then remove the worktree and optionally its branch.
  *
- * Throws when the worktree is dirty and `force` is not set, when it is the main worktree, or when it is locked.
+ * Throws when the worktree is dirty and `force` is not set, when it is the main worktree, when it is locked,
+ * or when its folder is not a checkout of this repository.
  * Every refusal happens before the clean hook runs, so a removal git would
  * reject never tears down the environment; only a change made while the hook
  * runs can fail afterwards.
@@ -127,6 +129,9 @@ export async function executeRemove(
   if (worktree.locked) {
     throw new Error(lockedMessage(name, worktree.path));
   }
+  // detachWorktree checks again right before it moves the folder; this one
+  // refuses before the clean hook runs.
+  await verifyCheckout(root, worktree.path);
   if (!force) {
     const reason = forceReason(name, await isWorktreeDirty(worktree.path));
     if (reason) throw new Error(`${reason}. Use force to remove it anyway.`);

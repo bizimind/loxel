@@ -43,6 +43,7 @@ export {
   resolveRepoRoot,
   TRASH_DIR,
   upstreamDivergence,
+  verifyCheckout,
   worktreeStatus,
   type GitProbe,
   type WorktreeStatus,
