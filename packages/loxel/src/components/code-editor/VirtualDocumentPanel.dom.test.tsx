@@ -49,6 +49,7 @@ mock.module("@/components/code-editor/caret-row", () => ({
 }));
 
 const { VirtualDocumentPanel } = await import("./VirtualDocumentPanel");
+const { requestPanelFocus, resetPanelFocusRequest } = await import("@/lib/panel-focus");
 const { registerVirtualDocumentScheme, virtualDocumentConnection } =
   await import("@/lib/virtual-documents");
 
@@ -92,14 +93,17 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPanelFocusRequest();
   endConnection();
   endConnection = () => {};
 });
 
 describe("VirtualDocumentPanel", () => {
-  test("shows the server's text read-only, focused, and disposes it with the tab", async () => {
+  test("shows the server's text read-only, focused when asked, and disposes it with the tab", async () => {
     const { id, end } = connect(async () => "class List {}");
     endConnection = end;
+    // Asked for as it opens, before its editor exists
+    requestPanelFocus(panelApi.id, null);
     const { unmount } = render(panel(id));
 
     await waitFor(() => expect(created).toEqual(["class List {}"]));

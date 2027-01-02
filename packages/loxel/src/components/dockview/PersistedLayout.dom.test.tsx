@@ -45,9 +45,11 @@ afterEach(() => {
 });
 
 describe("PersistedLayoutComponent", () => {
-  test("swaps to another server's layout of the same path, and gives its panels that server", async () => {
+  test("a layout of the same path on another server, mounted in its place, gives its panels that server", async () => {
+    // Keyed by its layout, as the editor area is: another key mounts another layout.
     const view = render(
       <PersistedLayoutComponent
+        key={layoutKeyOf(HERE)}
         storagePrefix="test"
         layoutKey={layoutKeyOf(HERE)}
         layoutVersion={1}
@@ -60,6 +62,7 @@ describe("PersistedLayoutComponent", () => {
     act(() =>
       view.rerender(
         <PersistedLayoutComponent
+          key={layoutKeyOf(THERE)}
           storagePrefix="test"
           layoutKey={layoutKeyOf(THERE)}
           layoutVersion={1}

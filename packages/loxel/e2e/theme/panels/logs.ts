@@ -1,4 +1,5 @@
 import type { PanelShot } from "../lib";
+import { resizeZone } from "./_dock";
 
 type Level = "debug" | "info" | "warn" | "error";
 
@@ -47,14 +48,7 @@ const shot: PanelShot = {
     await page.locator('[title="Logs"]').first().click();
     const last = page.getByText("Layout restored").first();
     await last.waitFor({ state: "visible" });
-    const group = page.locator(".dv-groupview", { has: last }).first();
-    const box = await group.boundingBox();
-    if (box) {
-      await page.mouse.move(box.x + box.width / 2, box.y - 1);
-      await page.mouse.down();
-      await page.mouse.move(box.x + box.width / 2, 420, { steps: 5 });
-      await page.mouse.up();
-    }
+    await resizeZone(page, "bottom", 420);
     // Open the filter sidebar (a persisted UI preference) only if it is closed.
     if (!(await page.getByText("Category", { exact: true }).first().isVisible())) {
       await page.locator('[title="Toggle filters"]').first().click();

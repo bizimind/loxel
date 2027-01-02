@@ -2,30 +2,39 @@ import { RotateCwIcon, UnplugIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { wsClient } from "@/api/client";
+import { cn } from "@/lib/utils";
 
-const isElectron = navigator.userAgent.includes("Electron");
-const buttonClassName =
-  "text-warning hover:text-warning/80 mr-1 flex items-center gap-1 rounded p-1 text-[10px] font-medium";
-const buttonStyle = isElectron ? { WebkitAppRegion: "no-drag" as const } : undefined;
+const RECONNECTING_TITLE =
+  "Reconnecting… Lost the connection to the Loxel server. Loxel reconnects by itself and catches up; click to try now.";
+const EXPIRED_TITLE =
+  "Loxel's server restarted and no longer accepts this window. Click to reload it and reconnect.";
 
 /**
- * Shown in the top bar while the connection to the Loxel server is down. It comes back by itself
- * and the window then catches up; clicking tries again now instead of waiting. When the server no
- * longer accepts the window, only a reload reconnects it, which clicking does.
+ * Shown while the connection to the Loxel server is down: in the status bar, with its state in
+ * words (`labeled`), or in the right tools bar where there is no status bar (Home). It comes back
+ * by itself and the window then catches up; clicking tries again now instead of waiting. When the
+ * server no longer accepts the window, only a reload reconnects it, which clicking does.
  */
-export function ConnectionIndicator() {
+export function ConnectionIndicator({
+  className,
+  labeled = false,
+}: {
+  className?: string;
+  labeled?: boolean;
+}) {
+  const iconClass = labeled ? "size-3.5" : "size-[18px]";
   const state = useSyncExternalStore(wsClient.onConnectionStateChange, wsClient.getConnectionState);
   if (state === "expired") {
     return (
       <button
         type="button"
-        className={buttonClassName}
+        className={cn("text-warning hover:bg-muted", className)}
         onClick={() => window.location.reload()}
-        style={buttonStyle}
-        title="Loxel's server restarted and no longer accepts this window. Click to reload it and reconnect."
+        title={EXPIRED_TITLE}
+        aria-label="Server restarted, reload to reconnect"
       >
-        <RotateCwIcon className="size-3" aria-hidden />
-        Server restarted, reload to reconnect
+        <RotateCwIcon className={iconClass} aria-hidden />
+        {labeled && "Server restarted, reload"}
       </button>
     );
   }
@@ -34,13 +43,13 @@ export function ConnectionIndicator() {
   return (
     <button
       type="button"
-      className={buttonClassName}
+      className={cn("text-warning hover:bg-muted animate-pulse", className)}
       onClick={() => wsClient.retryNow()}
-      style={buttonStyle}
-      title="Lost the connection to the Loxel server. Loxel reconnects by itself and catches up; click to try now."
+      title={RECONNECTING_TITLE}
+      aria-label="Reconnecting…"
     >
-      <UnplugIcon className="size-3" aria-hidden />
-      Reconnecting…
+      <UnplugIcon className={iconClass} aria-hidden />
+      {labeled && "Reconnecting…"}
     </button>
   );
 }

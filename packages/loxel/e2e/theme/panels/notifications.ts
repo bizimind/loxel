@@ -23,7 +23,7 @@ async function openBell(page: Page, bell: Locator): Promise<Locator> {
  */
 const shot: PanelShot = {
   description:
-    "Notification bell popover (top-right) listing three terminal notifications with urgency bars (blue normal, orange high), titles, bodies and source/time lines, over a terminal panel",
+    "Notification bell popover (top-right, beside the right tools bar) listing three terminal notifications with urgency bars (blue normal, orange high), titles, bodies and source/time lines, over a terminal panel",
   run: async ({ page, openTerminal, settle }) => {
     const bell = page.locator("button:has(svg.lucide-bell)").first();
     const menu = page.getByRole("menu");

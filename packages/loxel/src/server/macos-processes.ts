@@ -26,6 +26,7 @@ const NAME_BYTES = 17;
 const PARENT_OFFSET = 560;
 const GROUP_OFFSET = 564;
 const TTY_OFFSET = 572;
+const FOREGROUND_GROUP_OFFSET = 576;
 
 /** Values of the state and of the flags. See `sys/proc.h`. */
 const STATE_STOPPED = 4;
@@ -44,6 +45,8 @@ export interface MacProcess {
   pid: number;
   parent: number;
   group: number;
+  /** The process group in the foreground of its terminal. Not positive if it has none. */
+  foregroundGroup: number;
   /** In whole seconds since the epoch, as `ps` prints it. */
   started: number;
   tty: string | null;
@@ -122,6 +125,7 @@ export function parseMacProcesses(
       pid,
       parent: entry.getInt32(PARENT_OFFSET, true),
       group: entry.getInt32(GROUP_OFFSET, true),
+      foregroundGroup: entry.getInt32(FOREGROUND_GROUP_OFFSET, true),
       started: Number(entry.getBigInt64(START_SECONDS_OFFSET, true)),
       tty: ttyOf(entry.getInt32(TTY_OFFSET, true)),
       stopped: state === STATE_STOPPED,

@@ -11,6 +11,7 @@ import {
   type BrowserPageProcesses,
 } from "./browser-page-protocol";
 import { isIncognitoSession } from "./browser-partition";
+import { holdsDebugger } from "./guest-debugger";
 import { hostedWebview } from "./hosted-webview";
 import { BROWSER_PAGE_PLACE, BROWSER_PAGE_PROCESSES } from "./ipc-channels";
 
@@ -33,16 +34,24 @@ function listBrowserPages(): BrowserPageProcesses[] {
   return webContents.getAllWebContents().flatMap((page): BrowserPageProcesses[] => {
     const place = places.get(page);
     if (!place || page.isDestroyed()) return [];
-    const { worktreePath, windowId, panelId } = place;
+    const { worktreePath, windowId, panelId, faviconUrl } = place;
+    const url = page.getURL();
     return [
       {
         webContentsId: page.id,
         worktreePath,
         pids: processesOf(page),
+        isFrozen: holdsDebugger(page, "freeze"),
         // Nothing that identifies an incognito page leaves this process.
         tab: isIncognitoSession(page.session)
           ? null
-          : { windowId, id: panelId, title: page.getTitle() || page.getURL() },
+          : {
+              windowId,
+              id: panelId,
+              title: page.getTitle() || url,
+              url,
+              ...(faviconUrl === undefined ? {} : { faviconUrl }),
+            },
       },
     ];
   });

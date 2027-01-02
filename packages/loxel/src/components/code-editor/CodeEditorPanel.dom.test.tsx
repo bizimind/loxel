@@ -141,6 +141,7 @@ mock.module("@/components/code-editor/caret-row", () => ({
 const { CodeEditorPanel } = await import("./CodeEditorPanel");
 const { LayoutServerContext, PanelContext } = await import("@/components/dockview/panel-context");
 const { holdPanelFocus, releasePanelFocus } = await import("@/lib/focus-hold");
+const { requestPanelFocus, resetPanelFocusRequest } = await import("@/lib/panel-focus");
 const { outboxEntriesForTests, resetSaveOutboxForTests } = await import("@/lib/save-outbox");
 const { fileEditorKey, useEditorStateStore } = await import("@/store/editor-state");
 
@@ -209,6 +210,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPanelFocusRequest();
   resetSaveOutboxForTests();
   globalThis.fetch = realFetch;
   onlineManager.setOnline(true);
@@ -217,13 +219,16 @@ afterEach(() => {
 describe("CodeEditorPanel focus", () => {
   test("a tab shown without focus jumps to its line without taking the keyboard", async () => {
     try {
+      // Brought up by an agent's command: activation asks for focus, which the hold drops
       holdPanelFocus();
+      requestPanelFocus(panelApi.id, null);
       renderPanel(null, 7);
       await waitFor(() => expect(mountedEditor().position?.lineNumber).toBe(7));
       expect(focusCalls).toBe(0);
 
       releasePanelFocus();
       cleanup();
+      requestPanelFocus(panelApi.id, null);
       renderPanel(null, 7);
       await waitFor(() => expect(focusCalls).toBeGreaterThan(0));
     } finally {
@@ -261,13 +266,14 @@ describe("CodeEditorPanel model URI", () => {
 });
 
 describe("CodeEditorPanel content load", () => {
-  test("the model waits for the file's content, then the editor takes focus", async () => {
+  test("the model waits for the file's content, then the editor takes the focus asked for", async () => {
     const { promise: response, resolve: respond } = Promise.withResolvers<Response>();
     let requested = false;
     fileResponse = () => {
       requested = true;
       return response;
     };
+    requestPanelFocus(panelApi.id, null);
     renderPanel();
 
     await waitFor(() => expect(requested).toBe(true));
