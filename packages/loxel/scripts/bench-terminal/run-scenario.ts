@@ -317,8 +317,9 @@ const many: Scenario = async (start, path) => {
   const isXterm = path === "xterm";
   let tabs: Awaited<ReturnType<typeof manyTabs>> | undefined;
   await withRig(await start(), async (rig) => {
-    const count = isXterm ? 200 : 1000;
-    tabs = await manyTabs(rig, { count, busy: 100, settleMs: LONG_HIDDEN_MS + 5000 });
+    // With 100 busy ones it stands still, and takes in nothing that could be counted.
+    const load = isXterm ? { count: 40, busy: 20 } : { count: 1000, busy: 100 };
+    tabs = await manyTabs(rig, { ...load, settleMs: LONG_HIDDEN_MS + 5000 });
     return { rows: {}, detail: {} };
   });
   let spread: Awaited<ReturnType<typeof manyWorktrees>> | undefined;
