@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath, rename, rmdir, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rename, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { git, gitFailure, runGit } from "./run.ts";
@@ -254,6 +254,62 @@ const SUBMODULE_REFUSAL = /working trees containing submodules cannot be moved o
 export const TRASH_DIR = ".wt-trash";
 
 /**
+ * Check that the folder at a listed worktree path is a checkout of this
+ * repository, and return the path to move or delete.
+ *
+ * Worktree entries come with the repository, so they can name any folder. A
+ * real checkout has a `.git` file that points back to an entry in this
+ * repository's `worktrees` directory.
+ *
+ * The returned path has the symlinks in its parent resolved, so what was
+ * checked is what gets moved. A last segment that is a link stays a link:
+ * moving it leaves the linked folder alone.
+ *
+ * A folder that is already gone passes, since there is nothing to delete.
+ */
+export async function verifyCheckout(root: string, path: string): Promise<string> {
+  const commonDir = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root);
+  const entriesDir = join(await realpath(commonDir.trim()), "worktrees");
+  // Git deletes the entry too, and would follow a link into another repository.
+  // It always creates these as real directories.
+  const entries = await readdir(entriesDir, { withFileTypes: true });
+  if (
+    (await lstat(entriesDir)).isSymbolicLink() ||
+    entries.some((candidate) => candidate.isSymbolicLink())
+  ) {
+    throw new Error(`Refusing to remove ${path}: ${entriesDir} contains links`);
+  }
+
+  let checkout: string;
+  try {
+    checkout = `${await realpath(dirname(path))}/${basename(path)}`;
+    await stat(checkout);
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code === "ENOENT" || code === "ENOTDIR") return path;
+    throw new Error(`Refusing to remove ${path}: its path cannot be resolved`, { cause: error });
+  }
+
+  const entry = await linkedEntry(checkout);
+  if (!entry || dirname(entry) !== entriesDir) {
+    throw new Error(`Refusing to remove ${path}: it is not a worktree of this repository`);
+  }
+  return checkout;
+}
+
+/** The real path of the worktree entry that a checkout's `.git` file points to, if any. */
+async function linkedEntry(checkout: string): Promise<string | null> {
+  const gitFile = `${checkout}/.git`;
+  try {
+    if (!(await lstat(gitFile)).isFile()) return null;
+    const target = (await Bun.file(gitFile).text()).match(/^gitdir: (.+)$/m)?.[1]?.trim();
+    return target ? await realpath(resolve(await realpath(checkout), target)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Unregister a worktree without waiting for its files to be deleted.
  *
  * Deleting the checkout is nearly all of a removal's time (seconds for a tree
@@ -271,7 +327,8 @@ export const TRASH_DIR = ".wt-trash";
  *
  * `--force` skips git's clean check, so the caller must have verified the
  * worktree is clean (or that force is meant). It does not skip a lock: when
- * git refuses, the checkout is moved back and the refusal is thrown.
+ * git refuses, the checkout is moved back and the refusal is thrown. Throws
+ * without touching anything when `verifyCheckout` refuses the folder.
  *
  * @returns where the checkout was parked, or null when it could not be moved
  *   (missing, or on another filesystem); the worktree is then untouched, and
@@ -283,9 +340,10 @@ export async function detachWorktree(
   worktreesDirPath: string,
 ): Promise<string | null> {
   const parked = join(worktreesDirPath, TRASH_DIR, `${basename(path)}-${randomUUID()}`);
+  const checkout = await verifyCheckout(root, path);
   try {
     await mkdir(dirname(parked), { recursive: true });
-    await rename(path, parked);
+    await rename(checkout, parked);
   } catch {
     return null;
   }
@@ -294,7 +352,7 @@ export async function detachWorktree(
   if (result.exitCode !== 0) {
     const reason = gitFailure(result);
     try {
-      await rename(parked, path);
+      await rename(parked, checkout);
     } catch (error) {
       throw new Error(
         `Failed to remove worktree at ${path}: ${reason}. Its files could not be moved back from ${parked}`,
@@ -321,11 +379,14 @@ export function deleteInBackground(path: string): void {
 /**
  * Remove empty directories left between `from` and `stopAt` after a nested
  * worktree is removed or moved away, so its name can be reused. `git worktree`
- * never prunes the intermediate directories `feat/foo` needed.
+ * never prunes the intermediate directories `feat/foo` needed. Does
+ * nothing when a symlink leads to `from`.
  */
 export async function pruneEmptyParents(from: string, stopAt: string): Promise<void> {
   let cursor = resolve(from);
   const stop = resolve(stopAt);
+  const real = await canonicalizePotentialPath(cursor).catch(() => null);
+  if (real !== cursor) return;
   while (cursor !== stop && cursor.startsWith(`${stop}/`)) {
     try {
       await rmdir(cursor);

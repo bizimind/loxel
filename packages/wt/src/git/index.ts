@@ -26,7 +26,6 @@ export {
 export { git, gitFailure, gitSucceeds, runGit, type GitResult } from "./run.ts";
 export {
   addWorktree,
-  canonicalizePotentialPath,
   canonicalWorktreesDir,
   DETACHED,
   deleteInBackground,
@@ -44,6 +43,7 @@ export {
   resolveRepoRoot,
   TRASH_DIR,
   upstreamDivergence,
+  verifyCheckout,
   worktreeStatus,
   type GitProbe,
   type WorktreeStatus,
