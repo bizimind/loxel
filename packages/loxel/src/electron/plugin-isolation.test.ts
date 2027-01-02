@@ -31,6 +31,7 @@ describe.skipIf(process.platform !== "darwin")("a hostile plugin in Electron", (
     expect(results).toMatchObject({
       "module script": "module ran",
       "own file": "own-file",
+      "data image": "loaded",
       "theme variable": "#101010",
       context: {
         worktree: { name: "fix-login", branch: "fix/login", project: "shop" },
@@ -62,6 +63,7 @@ describe.skipIf(process.platform !== "darwin")("a hostile plugin in Electron", (
   test("it has no Node, no Loxel API and no script but its files", () => {
     expect(results["node"]).toBe("undefined,undefined,undefined");
     expect(results["inline script"]).toBe("undefined");
+    expect(results["eval"]).toStartWith("error:");
     expect(results["service worker"]).toStartWith("error:");
     expect(results["clipboard"]).toStartWith("error:");
   });

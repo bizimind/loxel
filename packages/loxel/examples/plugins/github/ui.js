@@ -80,6 +80,7 @@ const MARKS = { passed: "✓", failed: "✕", running: "●", skipped: "–" };
 export const checkMark = (state) =>
   el("span", { class: `check ${state}`, title: `Checks ${state}` }, MARKS[state]);
 
+/** @type {Record<"APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED", [text: string, className: string]>} */
 const REVIEWS = {
   APPROVED: ["Approved", "passed"],
   CHANGES_REQUESTED: ["Changes requested", "failed"],

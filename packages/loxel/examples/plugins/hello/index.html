@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hello</title>
+    <script type="module" src="./index.js"></script>
+    <style>
+      body {
+        padding: 24px;
+      }
+      button {
+        padding: 4px 12px;
+        border: 0;
+        border-radius: 6px;
+        background: var(--loxel-primary);
+        color: var(--loxel-primary-foreground);
+        font: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="greeting"></h1>
+    <p>Clicks: <b id="count">0</b>. Loxel remembers them, also after a restart.</p>
+    <button id="click">Click me</button>
+  </body>
+</html>

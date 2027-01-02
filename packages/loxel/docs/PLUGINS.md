@@ -1,6 +1,6 @@
 # Plugins
 
-How Loxel runs panels from folders on the user's computer without trusting them. Plugins are off by default and only run in the desktop app. What a plugin author writes against is the SDK, [loxel-plugin.d.ts](../src/plugins/loxel-plugin.d.ts), and [examples/plugins/github](../examples/plugins/github/README.md) is a complete one.
+How Loxel runs panels from folders on the user's computer without trusting them. Plugins are off by default and only run in the desktop app. How to write one, with the full manifest and SDK reference and samples, is in the [plugin guide](../examples/plugins/README.md). [plugin-guide.test.ts](../src/plugins/plugin-guide.test.ts) fails when the guide misses an SDK call or a manifest in it is invalid.
 
 ## The parts
 

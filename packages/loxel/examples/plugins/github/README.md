@@ -25,4 +25,4 @@ After you change its files, use the reload button next to it in Settings > Plugi
 
 It gets GitHub's data by running `gh`, which is already signed in as you, so it needs no token of its own. It asks for permission to run `gh`, not for each command, and all the commands it runs are in `github.js`. They only read. A program runs outside the plugin's sandbox, so allow a plugin like this only if you trust it.
 
-The SDK it uses is described in [`loxel-plugin.d.ts`](../../../src/plugins/loxel-plugin.d.ts).
+How plugins work and everything the SDK offers is in the [plugin guide](../README.md).

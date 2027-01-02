@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GitHub Status</title>
+    <script type="module" src="./index.js"></script>
+    <style>
+      body {
+        padding: 12px 16px;
+      }
+      ul {
+        margin: 12px 0;
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        padding: 4px 0;
+        border-top: 1px solid var(--loxel-border);
+      }
+      .operational::before {
+        content: "✓ ";
+        color: var(--loxel-success);
+      }
+      .problem::before {
+        content: "! ";
+        color: var(--loxel-danger);
+      }
+      button {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--loxel-link);
+        font: inherit;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="summary">Loading…</div>
+    <ul id="parts"></ul>
+    <button id="open">Open the status page</button>
+  </body>
+</html>

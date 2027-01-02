@@ -81,7 +81,10 @@ declare namespace Loxel {
     /** Calls `callback` now and each time the context changes. Returns a function that stops. */
     onContext(callback: (context: Context) => void): () => void;
 
-    /** Opens another of this plugin's panels. Works only right after the user clicked or typed. */
+    /**
+     * Opens another of this plugin's panels. Works only right after the user clicked or typed. A tab
+     * gets `input` in its context, and keeps it.
+     */
     openPanel(panelId: string, input?: unknown): Promise<void>;
 
     /** Needs `read: ["worktrees"]`. */

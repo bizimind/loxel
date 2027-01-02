@@ -205,6 +205,9 @@ async function main(): Promise<Record<string, unknown>> {
   const probes: Record<string, string> = {
     "module script": "() => globalThis.moduleResult",
     "own file": "() => fetch('./data.json').then((r) => r.json())",
+    "data image":
+      "() => new Promise((resolve) => { const i = new Image(); i.onload = () => resolve('loaded'); i.onerror = () => resolve('blocked'); i.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; })",
+    eval: "() => (0, eval)('1 + 1')",
     "theme variable":
       "() => getComputedStyle(document.documentElement).getPropertyValue('--loxel-background')",
     context: "() => new Promise((resolve) => loxel.onContext(resolve))",

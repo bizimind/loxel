@@ -1,0 +1,16 @@
+{
+  "id": "recent-commits",
+  "name": "Recent Commits",
+  "version": "1.0.0",
+  "minLoxelVersion": "0.1.451",
+  "panels": [
+    {
+      "id": "commits",
+      "title": "Recent Commits",
+      "icon": "list",
+      "place": "bottom",
+      "page": "index.html"
+    }
+  ],
+  "permissions": { "read": ["git"] }
+}
