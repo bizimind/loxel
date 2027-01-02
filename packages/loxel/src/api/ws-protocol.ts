@@ -11,6 +11,7 @@ import type { TabsCommand, TabsCommandResult } from "./tabs-command-model";
 import type { WindowTabs } from "./tabs-model";
 import type { TerminalState } from "./terminal-stream";
 import type { ToolchainChangedMessage } from "./toolchain-status-model";
+import type { ListedTab } from "./window-tabs-model";
 
 /**
  * Who moved a file: Loxel (a file operation in any window) or another process. Only moves from
@@ -162,6 +163,8 @@ export type WsMessage =
    * `loxel tabs`, sent to one window: it answers `tabs_answer` with the tabs it has in the worktree.
    */
   | { type: "tabs_request"; requestId: string; wtPath: string }
+  /** The Resource Monitor of another window lists all tabs: answered with `all_tabs_answer`. */
+  | { type: "all_tabs_request"; requestId: string; worktrees: string[] }
   /**
    * `loxel tabs move`, `loxel group merge` and the like, sent to one window: it changes the tabs it
    * has in the worktree and answers `tabs_command_answer`.
@@ -261,6 +264,8 @@ export type WsClientMessage =
   | { type: "inbox_open_done"; inboxId: string }
   /** The window's answer to a `tabs_request`; null tabs when it could not read its layout. */
   | { type: "tabs_answer"; requestId: string; tabs: WindowTabs | null }
+  /** The window's answer to an `all_tabs_request`; null when it failed. */
+  | { type: "all_tabs_answer"; requestId: string; tabs: ListedTab[] | null }
   /** The window's answer to a `tabs_command_request`; a null result when it failed unexpectedly. */
   | { type: "tabs_command_answer"; requestId: string; result: TabsCommandResult | null }
   // Notifications

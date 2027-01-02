@@ -7,6 +7,7 @@
 
 import { useEffect } from "react";
 
+import { isInCenterArea } from "@/lib/focus-navigation";
 import { onFocusTargetsChange } from "@/lib/focus-target-registry";
 import { onWebviewFocus } from "@/lib/webview-focus";
 import type { KeyCombo } from "@/store/keybindings/key-combo";
@@ -62,6 +63,33 @@ function syncWebviewInterception(): void {
   setInterception(interception);
 }
 
+/**
+ * Outside the center, a bound Enter with modifiers its action ignores there (⌃⇧↩ maximizes a center
+ * group, only from the center) acts as a plain Enter, as the modifiers are often still held from
+ * ⌃⇧+arrow navigation into a side panel: the key is sent again without them, and a button or link
+ * left to the browser's default is activated. Text fields keep the key as typed. Returns whether
+ * the key was sent again.
+ */
+function resendAsPlainEnter(e: KeyboardEvent, combo: KeyCombo): boolean {
+  const target = e.target;
+  const hasModifiers = e.metaKey || e.ctrlKey || e.altKey || e.shiftKey;
+  if (e.key !== "Enter" || !hasModifiers) return false;
+  if (!(target instanceof HTMLElement) || isTextInput(target)) return false;
+  if (isInCenterArea() || !useKeybindingStore.getState().lookup.has(combo)) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  const plain = new KeyboardEvent("keydown", {
+    key: "Enter",
+    code: e.code,
+    bubbles: true,
+    cancelable: true,
+  });
+  const isDefaultLeft = target.dispatchEvent(plain);
+  const isActivatable = target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement;
+  if (isDefaultLeft && isActivatable) target.click();
+  return true;
+}
+
 export function useKeybindings(): void {
   const dispatch = useActionHandler();
 
@@ -76,8 +104,10 @@ export function useKeybindings(): void {
     }
 
     function handleKeyDown(e: KeyboardEvent) {
-      // Skip when settings modal is open — allows KeyRecorder to capture bound combos
-      if (useSettingsStore.getState().isOpen) {
+      // Skip while the Settings dialog is open or a key recorder has focus (in the Settings app
+      // panel), so the recorder captures bound combos
+      const recording = e.target instanceof Element && e.target.closest("[data-key-recorder]");
+      if (useSettingsStore.getState().isOpen || recording) {
         cancelPendingChord();
         return;
       }
@@ -89,6 +119,7 @@ export function useKeybindings(): void {
 
       const combo = eventToKeyCombo(e);
       if (!handleKeystroke(combo, e.repeat)) {
+        if (resendAsPlainEnter(e, combo)) return;
         // Keep macOS window tiling keys from widgets that would consume them (the editor, the
         // terminal), without preventDefault, so the unhandled key reaches the Window menu.
         if (isMacWindowTilingKeystroke(combo, window.electronAPI?.macOSVersion)) {

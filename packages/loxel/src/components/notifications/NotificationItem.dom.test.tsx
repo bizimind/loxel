@@ -45,5 +45,12 @@ describe("NotificationItem icons", () => {
   test("a terminal notification has no site icon", () => {
     const item = renderItem({ kind: "terminal", panelId: "term-1", worktreePath: null });
     expect(item.querySelector("img, svg.lucide-globe")).toBeNull();
+    expect(item.querySelector("svg.lucide-square-terminal")).not.toBeNull();
+  });
+
+  test("a terminal notification shows the program that ran when it was raised", () => {
+    const source = { kind: "terminal", panelId: "term-1", worktreePath: null } as const;
+    const item = renderItem({ ...source, program: "claude" });
+    expect(item.querySelector("img")?.getAttribute("src")).toBe("./terminal-icons/claude.svg");
   });
 });

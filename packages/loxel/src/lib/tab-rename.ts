@@ -5,7 +5,7 @@
  * active center tab into inline rename from the keyboard or the command palette.
  */
 
-import { isFocusInCenter } from "@/lib/focus-targets";
+import { panelHoldingFocus } from "@/lib/focus-targets";
 import { getCenterApi } from "@/store/tools-bar";
 
 const handlers = new Map<string, () => void>();
@@ -24,15 +24,11 @@ export function registerTabRename(panelId: string, startRename: () => void): () 
  * focus without activating its group, and the key is that page's hard refresh.
  */
 export function canRenameActiveTab(): boolean {
-  const panel = getCenterApi()?.activePanel;
-  if (!panel || !handlers.has(panel.id)) return false;
-  const focused = document.activeElement;
-  const isFocusInOtherGroup =
-    focused instanceof HTMLElement &&
-    focused !== document.body &&
-    isFocusInCenter() &&
-    !panel.group.element.contains(focused);
-  return !isFocusInOtherGroup;
+  const api = getCenterApi();
+  const panel = api?.activePanel;
+  if (!api || !panel || !handlers.has(panel.id)) return false;
+  const focused = panelHoldingFocus(api);
+  return !focused || focused.group === panel.group;
 }
 
 /** Put the center's active tab into inline rename, when it is renameable. */

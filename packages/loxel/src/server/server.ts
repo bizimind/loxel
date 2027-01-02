@@ -16,6 +16,7 @@ import {
 } from "@/api/tabs-command-model";
 import { type WindowTabs, WindowTabsSchema } from "@/api/tabs-model";
 import { BIN_HEADER_SIZE, BIN_MSG_INPUT, parseBinaryHeader } from "@/api/terminal-stream";
+import { type ListedTab, ListedTabsSchema } from "@/api/window-tabs-model";
 import {
   type FileMoveSource,
   LSP_FRESH_SERVER_PARAM,
@@ -101,6 +102,7 @@ import { stress } from "./stress-detector";
 import type { TerminalSink } from "./terminal-fanout";
 import type { TerminalSpawnOptions } from "./terminal-manager";
 import { TerminalManager } from "./terminal-manager";
+import { TerminalProgramWatcher } from "./terminal-program-watcher";
 import {
   agentTerminalPolicy,
   isNotificationSequenceEnabled,
@@ -515,6 +517,11 @@ function windowsShowing(wtPath: string): ServerWebSocket<WsData>[] {
 const windowTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>, WindowTabs>(
   WindowTabsSchema,
   { timeoutMs: 5_000, unreadable: "The Loxel window could not read its layout" },
+);
+/** All of a window's tabs, for the Resource Monitor of another one. */
+const allTabsRequests = new WindowTabsRequests<ServerWebSocket<WsData>, ListedTab[]>(
+  ListedTabsSchema,
+  { timeoutMs: 10_000, unreadable: "The Loxel window could not read its layouts" },
 );
 /** Longer than a window waits for a worktree's layout to mount (`settledCenter`). */
 const tabsCommandRequests = new WindowTabsRequests<ServerWebSocket<WsData>, TabsCommandResult>(
@@ -1240,8 +1247,15 @@ const terminalManager = new TerminalManager(terminalHosts, {
   isSequenceEnabled: isNotificationSequenceEnabled,
   toolchainEnvs,
   onNotification: (id, meta, payload) => {
+    // With no window open nothing looks for programs, and the last one found may have ended.
+    const program = clients.size > 0 ? programWatcher.programOf(id) : null;
     const notification = notificationStore.add({
-      source: { kind: "terminal", panelId: id, worktreePath: meta.worktreePath },
+      source: {
+        kind: "terminal",
+        panelId: id,
+        worktreePath: meta.worktreePath,
+        ...(program === null ? {} : { program }),
+      },
       title: payload.title,
       body: payload.body,
       urgency: payload.urgency ?? "normal",
@@ -1258,6 +1272,13 @@ const terminalManager = new TerminalManager(terminalHosts, {
     dropQueuedTerminal(id);
   },
 });
+/** Finds the known program each terminal runs, for the icon of its tab. */
+const programWatcher = new TerminalProgramWatcher({
+  // Only a window shows the icons.
+  terminals: () => (clients.size > 0 ? terminalManager.running() : []),
+  onChange: () => broadcastAll({ type: "terminals_changed" }),
+});
+programWatcher.start();
 const notificationStore = new NotificationStore(join(config.stateDir, "notifications.db"));
 /** What `loxel` asked to open while no window was connected, for the next window to connect. */
 const openInbox = new OpenInbox({ path: join(config.stateDir, "open-inbox.db") });
@@ -1444,6 +1465,10 @@ function handleJsonMessage(ws: ServerWebSocket<WsData>, msg: WsClientMessage) {
 
     case "tabs_answer":
       windowTabsRequests.answer(ws, msg.requestId, msg.tabs);
+      break;
+
+    case "all_tabs_answer":
+      allTabsRequests.answer(ws, msg.requestId, msg.tabs);
       break;
 
     case "tabs_command_answer":
@@ -1742,6 +1767,7 @@ const routeContext: RouteContext = {
         cwd: meta.cwd,
         otherHostBuild: terminalHosts.runsOnOtherBuild(id),
         isFrozen,
+        knownProgram: programWatcher.programOf(id),
         ...(Object.hasOwn(foreground, id) ? { program: foreground[id] } : {}),
       })),
     };
@@ -1763,7 +1789,15 @@ const routeContext: RouteContext = {
         terminalManager.running().flatMap(({ id, isFrozen }) => (isFrozen ? [id] : [])),
       );
       const terminals = usage.terminals.map((t) => ({ ...t, isFrozen: frozen.has(t.id) }));
-      return { ...usage, terminals };
+      const windows = [...clients.values()].flatMap(({ windowId }) => windowId ?? []);
+      return { ...usage, terminals, windows };
+    },
+    windowTabs: async (windowId, worktrees) => {
+      const [ws] = [...clients].find(([, client]) => client.windowId === windowId) ?? [];
+      if (!ws) return [];
+      return allTabsRequests.ask(ws, (requestId) =>
+        sendTo(ws, { type: "all_tabs_request", requestId, worktrees }),
+      );
     },
     end: (processes) => resourceMonitor.end(processes),
     restartLanguageServer: (name, worktreePath) => {
@@ -1992,6 +2026,7 @@ const server = Bun.serve<WsData>({
       clients.delete(ws);
       if (lastFocusedClient === ws) lastFocusedClient = null;
       windowTabsRequests.windowClosed(ws);
+      allTabsRequests.windowClosed(ws);
       tabsCommandRequests.windowClosed(ws);
       // What this window was asking moves to the window in use, or waits for the next one.
       const [inUse] = activeWindowSockets(null);
@@ -2140,6 +2175,7 @@ function shutdown(exitCode = 0, terminals: TerminalsOnShutdown = "end") {
 
 function tearDown(exitCode: number, terminals: TerminalsOnShutdown) {
   resourceHistory.close();
+  programWatcher.stop();
   homeDrafts.stop();
   // Teardown all worktree resources
   for (const [wtPath, resources] of wtResources) {

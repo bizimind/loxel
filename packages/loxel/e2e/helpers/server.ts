@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
  *
  * If the app shows Home (because no worktree is persisted as active), clicks the
  * first project icon in the sidebar to
- * activate it and waits for the main layout (LeftToolsBar) to appear.
+ * activate it and waits for the main layout (the status bar's panel toggles) to appear.
  *
  * After this function resolves, the center dockview is mounted and the
  * `centerApi` is ready for panel creation events.
@@ -14,8 +14,8 @@ import type { Page } from "@playwright/test";
 export async function waitForLoxel(page: Page): Promise<void> {
   await page.goto("/");
 
-  // The TopBar always renders the "Loxel" brand text — wait for it to appear.
-  await page.getByText("Loxel").first().waitFor({ state: "visible" });
+  // The right tools bar always renders the Settings button, in Home too — wait for it to appear.
+  await page.getByRole("button", { name: "Settings" }).waitFor({ state: "visible" });
 
   // Wait for React hydration to settle (no in-flight network requests).
   await page.waitForLoadState("networkidle");
@@ -27,10 +27,10 @@ export async function waitForLoxel(page: Page): Promise<void> {
   if (!isReady) {
     // Otherwise the app is showing Home, with no worktree active. The sidebar
     // shows project icons as <button> elements whose `title` attribute is
-    // `"<name>\n<path>"` (collapsed mode). The sidebar container has classes
-    // `bg-card border-border flex flex-col border-r`. Scope the click to buttons
+    // `"<name>\n<path>"` (collapsed mode). The sidebar container is the
+    // `worktrees` focus area. Scope the click to buttons
     // inside that sidebar div to avoid hitting StatusBar buttons.
-    const sidebar = page.locator(".border-border.flex.flex-col.border-r").first();
+    const sidebar = page.locator('[data-focus-area="worktrees"]').first();
     const firstProjectBtn = sidebar
       .locator(
         'button[title]:not([title="Home"]):not([title="Add project"]):not([title="Collapse sidebar"]):not([title="Expand sidebar"])',
@@ -39,7 +39,7 @@ export async function waitForLoxel(page: Page): Promise<void> {
     await firstProjectBtn.waitFor({ state: "visible", timeout: 10_000 });
     await firstProjectBtn.click();
 
-    // Wait for the LeftToolsBar (toolbar icons for Git, Comments, etc.) to appear.
+    // Wait for the panel toggles (the status bar's Git chip and the others) to appear.
     await gitButton.waitFor({ state: "visible", timeout: 15_000 });
   }
 

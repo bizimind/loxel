@@ -59,7 +59,7 @@ export function deriveKeybindingState(template: TemplateName, overrides: Binding
 
 /** Get the effective bindings for an action (template + overrides merged). */
 export function getBindingsForAction(
-  state: KeybindingState,
+  state: Pick<KeybindingState, "overrides" | "activeTemplate">,
   actionId: ActionId,
 ): readonly KeyBinding[] {
   if (actionId in state.overrides) return state.overrides[actionId] ?? [];

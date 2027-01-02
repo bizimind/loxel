@@ -34,7 +34,7 @@ import { InlineRenameInput } from "@/components/tree";
 import { NotificationDot } from "@/components/ui/notification-dot";
 import { showToast } from "@/components/ui/toast";
 import { getTreeActionForEvent } from "@/hooks/useTreeKeyboardNav";
-import { focusSidebarEntryById } from "@/lib/focus-navigation";
+import { focusSidebarEntryById, registerWorktreeMover } from "@/lib/focus-navigation";
 import { sidebarEntryProps } from "@/lib/focus-targets";
 import { idToColor } from "@/lib/hash-color";
 import { cn } from "@/lib/utils";
@@ -180,6 +180,60 @@ export function WorktreeTree({ project, expanded }: { project: ListedProject; ex
       if (collapsedSet.has(path)) toggleCollapsed(ref, path);
     },
     [collapsedSet, toggleCollapsed, ref],
+  );
+
+  // ⌃⌘ arrows on a focused worktree (`moveFocusedItem` in focus-navigation.ts): up and down among
+  // its siblings, left out to its parent's level right after that parent, right into the sibling
+  // before it (as its last nested worktree). Changing a parent needs nesting on. The cursor stays on
+  // the worktree, whose row may render anew elsewhere.
+  useEffect(
+    () =>
+      registerWorktreeMover((entryId, direction) => {
+        const rows = flattenTree(trees.listed, () => true);
+        const row = rows.find((r) => worktreeKey(ref, r.wt.path) === entryId);
+        if (!row) return false;
+        const moved = row.wt.path;
+        const siblings = rows.filter((r) => r.parent === row.parent);
+        const index = siblings.indexOf(row);
+        const order = getOrderedWorktrees(ps.worktrees, lists.order).map((wt) => wt.path);
+        const keepCursor = () =>
+          requestAnimationFrame(() => requestAnimationFrame(() => focusSidebarEntryById(entryId)));
+
+        if (direction === "up" || direction === "down") {
+          const sibling = siblings[index + (direction === "up" ? -1 : 1)];
+          if (!sibling) return true;
+          const side = direction === "up" ? "before" : "after";
+          setCustomOrder(ref, moveInOrder(order, moved, sibling.wt.path, side));
+          keepCursor();
+          return true;
+        }
+        if (!nesting) return true;
+        if (direction === "left") {
+          if (row.parent === null) return true;
+          setCustomOrder(ref, moveInOrder(order, moved, row.parent, "after"));
+          void handleSetParent(moved, parents.get(row.parent) ?? null).then(keepCursor);
+          return true;
+        }
+        const previous = siblings[index - 1];
+        if (!previous) return true;
+        // Last among the sibling's nested worktrees, so it stays where it was on screen
+        const lastChild = rows.findLast((r) => r.parent === previous.wt.path);
+        if (lastChild) setCustomOrder(ref, moveInOrder(order, moved, lastChild.wt.path, "after"));
+        expandGroup(previous.wt.path);
+        void handleSetParent(moved, previous.wt.path).then(keepCursor);
+        return true;
+      }),
+    [
+      trees.listed,
+      ref,
+      ps.worktrees,
+      lists.order,
+      nesting,
+      parents,
+      setCustomOrder,
+      handleSetParent,
+      expandGroup,
+    ],
   );
 
   /** Unfold a group the rail folds because of its depth: only the expanded sidebar has room. */
@@ -463,6 +517,7 @@ export function WorktreeTree({ project, expanded }: { project: ListedProject; ex
       <div
         key={wt.path}
         className="wt-group"
+        data-open={open || undefined}
         style={groupStyle(idToColor(worktreeName(wt)).bg, level)}
       >
         {row}
@@ -511,7 +566,11 @@ export function WorktreeTree({ project, expanded }: { project: ListedProject; ex
 
           {/* While dragging, an empty Archive shows too, so the first worktree can be dropped in. */}
           {(archivedCount > 0 || activeDragId !== null) && (
-            <div className="wt-group" style={groupStyle("var(--muted-foreground)", 0, true)}>
+            <div
+              className="wt-group"
+              data-open={(archiveOpen && archivedCount > 0) || undefined}
+              style={groupStyle("var(--muted-foreground)", 0, true)}
+            >
               <ArchiveRow
                 id={archiveEntry}
                 project={ref}
@@ -587,13 +646,14 @@ export function WorktreeTree({ project, expanded }: { project: ListedProject; ex
 }
 
 /**
- * A group's custom properties: its color, and where the line from its knob runs on the rail and
- * in the expanded list. The Archive's knob text uses the background, for contrast on gray.
+ * A group's custom properties: its color, where the line from its knob runs on the rail and in the
+ * expanded list, and where its worktrees' icons start on the rail (the line ends there). The Archive's knob text uses the background, for contrast on gray.
  */
 function groupStyle(color: string, level: number, archive = false): React.CSSProperties {
   return {
     "--wt-group-color": color,
     "--wt-line-x": `${iconLeft(level) + KNOB_INSET}px`,
+    "--wt-child-x": `${iconLeft(level + 1)}px`,
     "--wt-line-x-expanded": `${iconLeftExpanded(level) + KNOB_INSET}px`,
     ...(archive ? { "--wt-knob-text": "var(--background)" } : {}),
   } as React.CSSProperties;
@@ -738,8 +798,6 @@ function TreeRow({
         onDoubleClick={onToggleOpen}
         onContextMenu={onContextMenu}
         onKeyDown={onKeyDown}
-        onMouseEnter={tooltip.show}
-        onMouseLeave={tooltip.hide}
         {...drag.attributes}
         {...drag.listeners}
         {...(pending ? undefined : sidebarEntryProps(worktreeKey(project, wt.path)))}
@@ -748,7 +806,12 @@ function TreeRow({
           <div className="wt-drop-line" data-zone={dropZone} />
         )}
         {knob && <Knob {...knob} />}
-        <div className="wt-row-icon" data-active-inside={activeInside || undefined}>
+        <div
+          className="wt-row-icon"
+          data-active-inside={activeInside || undefined}
+          onMouseEnter={tooltip.show}
+          onMouseLeave={tooltip.hide}
+        >
           <WorktreeIcon name={worktreeName(wt)} size="sm" active={isActive && !expanded} />
           {hasNotification && !isActive && <NotificationDot />}
           {/* Also on the rail, which has no room for the "Creating..." subtitle. */}
@@ -871,13 +934,13 @@ function ArchiveRow({
         aria-expanded={open}
         onClick={onToggle}
         onKeyDown={onKeyDown}
-        onMouseEnter={tooltip.show}
-        onMouseLeave={tooltip.hide}
         {...sidebarEntryProps(id)}
       >
         <div
           className="wt-row-icon bg-muted-foreground/25 text-foreground corner-superellipse flex size-6 items-center justify-center rounded-2xl"
           data-active-inside={activeInside || undefined}
+          onMouseEnter={tooltip.show}
+          onMouseLeave={tooltip.hide}
         >
           <ArchiveIcon className="size-3.5" />
           {hasNotification && <NotificationDot />}
@@ -941,14 +1004,16 @@ function AddWorktreeRow({
   );
 }
 
-/** The name tooltip of a rail row: shown beside it on hover, only while the sidebar is collapsed. */
+/**
+ * The name tooltip of a rail row: shown beside its icon while the pointer is on the icon itself (not
+ * the whole row, which reaches the work area's edge), only while the sidebar is collapsed.
+ */
 function useRailTooltip(expanded: boolean) {
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const show = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       if (expanded) return;
-      const icon = e.currentTarget.querySelector(".wt-row-icon") ?? e.currentTarget;
-      const rect = icon.getBoundingClientRect();
+      const rect = e.currentTarget.getBoundingClientRect();
       setPosition({ top: rect.top + rect.height / 2, left: rect.right + 8 });
     },
     [expanded],

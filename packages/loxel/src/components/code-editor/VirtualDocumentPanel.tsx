@@ -8,11 +8,13 @@ import { EditorBanner } from "@/components/editor/EditorBanner";
 import { showToast } from "@/components/ui/toast";
 import { codeFontOptions, useCodeFontOptions } from "@/hooks/useCodeFontOptions";
 import { inlayHintsOption, useInlayHintsOption } from "@/hooks/useInlayHintsOption";
-import { mayTakeFocus, usePanelActivationFocus } from "@/hooks/usePanelActivationFocus";
+import { usePanelFocusHandler } from "@/hooks/usePanelFocusHandler";
 import { CODE_EDITOR_OPTIONS } from "@/lib/code-editor-options";
 import { detectIndentation } from "@/lib/detect-indentation";
+import { isPanelFocusHeld } from "@/lib/focus-hold";
 import { frontendLog } from "@/lib/frontend-logger";
 import { getMonacoThemeName } from "@/lib/monaco-theme";
+import { notifyPanelReady } from "@/lib/panel-focus";
 import {
   VIRTUAL_DOCUMENT_READ_ONLY_MESSAGE,
   virtualDocumentConnection,
@@ -56,7 +58,8 @@ function reveal(
 ): void {
   editor.revealLineInCenter(line);
   editor.setPosition({ lineNumber: line, column });
-  if (mayTakeFocus(panelApi)) editor.focus();
+  // Not while focus is held for the user (an agent's command brought the tab up)
+  if (!isPanelFocusHeld()) editor.focus();
   // A one-time jump: the same jump asked for again would change no prop and do nothing.
   panelApi.updateParameters({ line: undefined, column: undefined });
 }
@@ -85,7 +88,7 @@ export function VirtualDocumentPanel({
 
   useInlayHintsOption(editorRef);
   useCodeFontOptions(editorRef);
-  usePanelActivationFocus(
+  usePanelFocusHandler(
     panelApi,
     useCallback(() => editorRef.current?.focus(), []),
   );
@@ -137,8 +140,8 @@ export function VirtualDocumentPanel({
         });
         editorRef.current = editor;
         caretRow = trackCaretRow(editor);
-        // `usePanelActivationFocus` found no editor when the panel opened.
-        if (mayTakeFocus(panelApi)) editor.focus();
+        // A request for focus made before the editor existed waits for it.
+        notifyPanelReady(panelApi.id);
         // After `create`: the first editor flips the global `detectIndentation`, which resets models.
         model.updateOptions(
           resolveIndentation(useSettingsStore.getState().editor, virtualDocumentFileName(uri), {
@@ -191,7 +194,8 @@ export function VirtualDocumentPanel({
           actions={[{ label: "Retry", onClick: () => setAttempt((n) => n + 1) }]}
         />
       )}
-      <div ref={containerRef} className="min-h-0 min-w-0 flex-1 overflow-hidden" />
+      {/* The margin keeps the scrollbar clear of the card's rounded corners, as the editor's does */}
+      <div ref={containerRef} className="my-1 mr-1 min-h-0 min-w-0 flex-1 overflow-hidden" />
     </div>
   );
 }

@@ -5,9 +5,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { wsClient } from "@/api/client";
 import { localServerId } from "@/api/local-server";
 import type { ServerNotification } from "@/api/notification-model";
+import { useAppPanelsStore } from "@/store/app-panels";
 import { usePanelNotificationStore } from "@/store/panel-notifications";
+import { useUIStore } from "@/store/ui";
+import { useWorktreeStore } from "@/store/worktrees";
 
 import { NotificationBell } from "./NotificationBell";
+import { NotificationList } from "./NotificationList";
 
 function build(n: number): ServerNotification {
   return {
@@ -43,6 +47,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   send.mockRestore();
+  useAppPanelsStore.setState((s) => ({
+    modes: { ...s.modes, notifications: "popover" },
+    open: null,
+  }));
+  useWorktreeStore.setState({ activeWorktree: null });
   usePanelNotificationStore.getState().clearFromServer(localServerId());
 });
 
@@ -82,5 +91,34 @@ describe("the notification bell", () => {
     expect(titles()).toEqual(["Build 2", "Agent needs input"]);
     expect(screen.queryByRole("group")).toBeNull();
     expect(screen.queryByRole("button", { name: /more from/ })).toBeNull();
+  });
+});
+
+describe("popover and panel modes", () => {
+  test("the popover switches to a panel, opened in the app panel column", async () => {
+    await openBell();
+    fireEvent.click(screen.getByRole("button", { name: "Open as a panel" }));
+
+    expect(useAppPanelsStore.getState().modes.notifications).toBe("panel");
+    expect(useAppPanelsStore.getState().open).toBe("notifications");
+    // The bell now toggles the panel, pressed while it is open
+    expect(screen.getByRole("button", { name: "Notifications" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  test("the panel switches back to the popover, closing the panel and opening the popover", () => {
+    useAppPanelsStore.setState((s) => ({
+      modes: { ...s.modes, notifications: "panel" },
+      open: "notifications",
+    }));
+    const toggles = useUIStore.getState().notificationsPopoverToggles;
+    render(<NotificationList mode="panel" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open as a popover" }));
+
+    expect(useAppPanelsStore.getState().modes.notifications).toBe("popover");
+    expect(useAppPanelsStore.getState().open).toBeNull();
+    expect(useUIStore.getState().notificationsPopoverToggles).toBe(toggles + 1);
   });
 });

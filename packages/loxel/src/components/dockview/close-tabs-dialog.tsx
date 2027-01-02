@@ -1,17 +1,21 @@
-/** The question `loxel tabs close` asks before it closes anything. */
+/** The question asked before `loxel tabs close` or the Resource Monitor closes a tab. */
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { useEditorStateStore } from "@/store/editor-state";
 
 export type CloseTabsAnswer = "close" | "save" | "discard" | "cancel";
 
 export interface CloseTabsQuestion {
   /** The worktree's folder name. */
   worktree: string;
-  tabs: Array<{ title: string; isTerminal: boolean; isUnsaved: boolean }>;
+  /** What closing the tab means, in place of saying that a command asked for it. */
+  message?: (isUnsaved: boolean) => string;
+  tabs: Array<{ title: string; isTerminal: boolean; isUnsaved: () => boolean }>;
 }
 
 interface PendingQuestion extends CloseTabsQuestion {
@@ -39,7 +43,7 @@ export function CloseTabsDialogHost() {
 }
 
 function CloseTabsDialog({ question }: { question: PendingQuestion }) {
-  const { worktree, tabs } = question;
+  const { worktree, message, tabs } = question;
   const [open, setOpen] = useState(true);
   const isAnswered = useRef(false);
 
@@ -56,7 +60,9 @@ function CloseTabsDialog({ question }: { question: PendingQuestion }) {
 
   const [only] = tabs;
   const title = only && tabs.length === 1 ? `Close "${only.title}"?` : `Close ${tabs.length} tabs?`;
-  const isUnsaved = tabs.some((tab) => tab.isUnsaved);
+  // Kept current: a tab shown for the question only reports its edits once its editor is ready.
+  const unsaved = useEditorStateStore(useShallow(() => tabs.map((tab) => tab.isUnsaved())));
+  const isUnsaved = unsaved.includes(true);
   // Cancel comes first, so it has the focus: a key pressed as the dialog opens closes nothing.
   return (
     <DialogShell open={open} onCancel={() => answer("cancel")} className="w-96">
@@ -64,19 +70,20 @@ function CloseTabsDialog({ question }: { question: PendingQuestion }) {
         <h3 className="text-foreground text-sm font-medium break-words">{title}</h3>
         <div className="text-muted-foreground mt-1 space-y-2 text-xs leading-relaxed">
           <p>
-            A command asked to close {tabs.length === 1 ? "this tab" : "these tabs"} in {worktree}.
+            {message?.(isUnsaved) ??
+              `A command asked to close ${tabs.length === 1 ? "this tab" : "these tabs"} in ${worktree}.`}
           </p>
-          {(tabs.length > 1 || isUnsaved) && (
+          {!message && (tabs.length > 1 || isUnsaved) && (
             <ul className="max-h-48 list-disc overflow-y-auto pl-4 break-words">
               {tabs.map((tab, index) => (
                 <li key={index}>
                   {tab.title}
-                  {tab.isUnsaved && " (unsaved changes)"}
+                  {unsaved[index] && " (unsaved changes)"}
                 </li>
               ))}
             </ul>
           )}
-          {tabs.some((tab) => tab.isTerminal) && (
+          {!message && tabs.some((tab) => tab.isTerminal) && (
             <p>Closing a terminal ends anything running in it.</p>
           )}
         </div>

@@ -18,6 +18,7 @@ const TREE_ACTION_IDS = new Set<TreeActionId>([
   "tree.toggleExpanded",
   "tree.open",
   "tree.rename",
+  "tree.openMenu",
 ]);
 
 export function getTreeActionForEvent(e: ReactKeyboardEvent): TreeActionId | null {
@@ -42,6 +43,7 @@ function isTreeActionId(actionId: ActionId | undefined): actionId is TreeActionI
  * tree.expandOrFocusChild: expand collapsed dir, or focus first child of expanded dir
  * tree.collapseOrFocusParent: collapse expanded dir, or focus parent
  * tree.toggleExpanded: toggle dir expand/collapse
+ * tree.openMenu: open the focused row's context menu, as a right-click does
  *
  * Typing a character (no Cmd/Ctrl/Alt) moves focus to the next visible row whose name starts
  * with it; characters typed within TYPEAHEAD_RESET_MS of each other build up one prefix, which
@@ -54,10 +56,10 @@ export function useTreeKeyboardNav(
   containerRef: RefObject<HTMLElement | null>,
   toggleDir: (path: string) => void,
 ) {
-  const getVisibleButtons = useCallback(() => {
+  const getVisibleRows = useCallback(() => {
     const container = containerRef.current;
     if (!container) return [];
-    return Array.from(container.querySelectorAll<HTMLButtonElement>(`button[${TREE_PATH_ATTR}]`));
+    return Array.from(container.querySelectorAll<HTMLElement>(`[${TREE_PATH_ATTR}]`));
   }, [containerRef]);
 
   const typeaheadRef = useRef({ query: "", lastKeyAt: 0 });
@@ -77,19 +79,18 @@ export function useTreeKeyboardNav(
       typeahead.lastKeyAt = now;
 
       e.preventDefault();
-      const buttons = getVisibleButtons();
-      const focused =
-        document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-      const names = buttons.map((b) => (b.getAttribute(TREE_NAME_ATTR) ?? "").toLowerCase());
+      const rows = getVisibleRows();
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const names = rows.map((b) => (b.getAttribute(TREE_NAME_ATTR) ?? "").toLowerCase());
       const match = findTypeaheadMatch(
         names,
-        focused ? buttons.indexOf(focused) : -1,
+        focused ? rows.indexOf(focused) : -1,
         typeahead.query,
       );
-      if (match !== -1) buttons[match]!.focus();
+      if (match !== -1) rows[match]!.focus();
       return true;
     },
-    [getVisibleButtons],
+    [getVisibleRows],
   );
 
   const handleTreeKeyDown = useCallback(
@@ -102,24 +103,23 @@ export function useTreeKeyboardNav(
       if (actionId === "tree.open" || actionId === "tree.rename") return false;
 
       e.preventDefault();
-      const buttons = getVisibleButtons();
-      if (buttons.length === 0) return true;
-      const focused =
-        document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
-      const idx = focused ? buttons.indexOf(focused) : -1;
+      const rows = getVisibleRows();
+      if (rows.length === 0) return true;
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const idx = focused ? rows.indexOf(focused) : -1;
 
       switch (actionId) {
         case "tree.focusNext":
-          buttons[idx + 1]?.focus();
+          rows[idx + 1]?.focus();
           break;
         case "tree.focusPrevious":
-          buttons[idx - 1]?.focus();
+          rows[idx - 1]?.focus();
           break;
         case "tree.focusFirstSibling":
         case "tree.focusLastSibling": {
           if (idx === -1) break;
-          const [first, last] = siblingRange(buttons, idx);
-          buttons[actionId === "tree.focusFirstSibling" ? first : last]!.focus();
+          const [first, last] = siblingRange(rows, idx);
+          rows[actionId === "tree.focusFirstSibling" ? first : last]!.focus();
           break;
         }
         case "tree.expandOrFocusChild": {
@@ -131,7 +131,7 @@ export function useTreeKeyboardNav(
             const path = focused.getAttribute(TREE_PATH_ATTR);
             if (path !== null) toggleDir(path);
           } else {
-            buttons[idx + 1]?.focus();
+            rows[idx + 1]?.focus();
           }
           break;
         }
@@ -145,8 +145,8 @@ export function useTreeKeyboardNav(
           } else {
             const depth = rowDepth(focused);
             for (let i = idx - 1; i >= 0; i--) {
-              if (rowDepth(buttons[i]!) < depth) {
-                buttons[i]!.focus();
+              if (rowDepth(rows[i]!) < depth) {
+                rows[i]!.focus();
                 break;
               }
             }
@@ -162,18 +162,36 @@ export function useTreeKeyboardNav(
           }
           break;
         }
+        case "tree.openMenu":
+          if (focused && idx !== -1) openRowMenu(focused);
+          break;
         default:
           break;
       }
       return true;
     },
-    [getVisibleButtons, toggleDir, handleTypeahead],
+    [getVisibleRows, toggleDir, handleTypeahead],
   );
 
   return handleTreeKeyDown;
 }
 
 const TYPEAHEAD_RESET_MS = 500;
+
+/** How far from the row's left edge its menu opens. */
+const MENU_INSET_PX = 24;
+
+function openRowMenu(row: HTMLElement): void {
+  const { left, bottom } = row.getBoundingClientRect();
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: left + MENU_INSET_PX,
+      clientY: bottom,
+    }),
+  );
+}
 
 const rowDepth = (row: HTMLElement) => Number(row.getAttribute("data-tree-depth") ?? 0);
 

@@ -7,6 +7,7 @@ import type { MonitorTab, ResourceGroup, ResourceNames, ResourceNode } from "./r
 
 const TASK = "/repo/task";
 const names: ResourceNames = {
+  worktrees: [],
   worktree: (path) => ({
     projectId: "p",
     project: "Repo",
@@ -62,7 +63,8 @@ describe("buildHistoryTree", () => {
       "    Terminal 1/5 ended (claude, zsh)",
       "      zsh 1/5 ended",
       "      claude 3/5 ended",
-      "    TypeScript 1/5",
+      "    Loxel internals 1/-",
+      "      TypeScript 1/5",
       "Detached 1/6",
       "  node 1/5 (from Task)",
       "Loxel itself 1/9",
@@ -74,7 +76,7 @@ describe("buildHistoryTree", () => {
     expect(outline(build(["terminals"])).slice(0, 3)).toEqual([
       "Repo 1/-",
       "  Task 1/-",
-      "    TypeScript 1/5",
+      "    Loxel internals 1/-",
     ]);
   });
 });

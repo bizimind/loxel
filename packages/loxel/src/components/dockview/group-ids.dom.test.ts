@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { DockviewComponent, type SerializedDockview } from "dockview-react";
 
-import { detachedGroups, gridGroups, newGroupId, withGroupIds } from "./group-ids";
+import { gridGroups, newGroupId, withGroupIds } from "./group-ids";
 
 const GROUP_ID = /^g[0-9a-f]{4}$/;
 
@@ -15,7 +15,7 @@ function createDockview(groupIdGenerator?: () => string): DockviewComponent {
   return dockview;
 }
 
-/** Two groups side by side, the right one stacked over a third, and a fourth floating. */
+/** Two groups side by side, the right one stacked over a third. */
 function addGroups(dockview: DockviewComponent): void {
   dockview.addPanel({ id: "a", component: "p" });
   dockview.addPanel({ id: "b", component: "p", position: { direction: "right" } });
@@ -24,12 +24,10 @@ function addGroups(dockview: DockviewComponent): void {
     component: "p",
     position: { referencePanel: "b", direction: "below" },
   });
-  dockview.addPanel({ id: "d", component: "p", floating: true });
   dockview.addPanel({ id: "a2", component: "p", position: { referencePanel: "a" } });
 }
 
-const groupIds = (layout: SerializedDockview) =>
-  [...gridGroups(layout.grid.root), ...detachedGroups(layout)].map(({ id }) => id);
+const groupIds = (layout: SerializedDockview) => gridGroups(layout.grid.root).map(({ id }) => id);
 
 /** The layout with its groups named by their place, to compare all but their ids. */
 function withoutIds(layout: SerializedDockview): unknown {
@@ -46,14 +44,14 @@ describe("newGroupId", () => {
     const dockview = createDockview(newGroupId);
     addGroups(dockview);
     const ids = dockview.groups.map(({ id }) => id);
-    expect(ids).toHaveLength(4);
-    expect(new Set(ids).size).toBe(4);
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
     expect(ids.every((id) => GROUP_ID.test(id))).toBe(true);
 
     // Dragged to an edge, one of two tabs gets a group of its own.
     const [a, b] = [dockview.getGroupPanel("a")!, dockview.getGroupPanel("b")!];
     a.api.moveTo({ group: b.group, position: "right" });
-    expect(dockview.groups).toHaveLength(5);
+    expect(dockview.groups).toHaveLength(4);
     expect(dockview.groups.every(({ id }) => GROUP_ID.test(id))).toBe(true);
     expect(dockview.groups.map(({ id }) => id)).toEqual(expect.arrayContaining(ids));
 
@@ -81,11 +79,11 @@ describe("withGroupIds", () => {
     addGroups(old);
     const saved = old.toJSON();
     old.dispose();
-    expect(groupIds(saved).toSorted()).toEqual(["1", "2", "3", "4"]);
+    expect(groupIds(saved).toSorted()).toEqual(["1", "2", "3"]);
 
     const converted = withGroupIds(saved, "/repo");
     const ids = groupIds(converted);
-    expect(new Set(ids).size).toBe(4);
+    expect(new Set(ids).size).toBe(3);
     expect(ids.every((id) => GROUP_ID.test(id))).toBe(true);
     expect(withoutIds(converted)).toEqual(withoutIds(saved));
 
@@ -120,20 +118,5 @@ describe("withGroupIds", () => {
     expect(moved).not.toBe(first);
     const converted = layout([first]);
     expect(withGroupIds(converted, "/repo")).toBe(converted);
-  });
-
-  test("renames the groups of floating and popout windows, and the one a popout came from", () => {
-    const saved = layout(["1"], {
-      activeGroup: "3",
-      floatingGroups: [{ grid: { root: { type: "branch", data: [leaf("2"), leaf("3")] } } }],
-      popoutGroups: [{ data: { id: "4", views: [] }, gridReferenceGroup: "1", position: null }],
-    });
-    const converted = withGroupIds(saved, "/repo");
-    const [grid, , active] = groupIds(converted);
-    expect(groupIds(converted)).toHaveLength(4);
-    expect(groupIds(converted).every((id) => GROUP_ID.test(id))).toBe(true);
-    expect(converted.activeGroup).toBe(active!);
-    expect(converted.popoutGroups?.[0]?.gridReferenceGroup).toBe(grid!);
-    expect(groupIds(saved)).toEqual(["1", "2", "3", "4"]);
   });
 });

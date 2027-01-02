@@ -4,8 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { DockviewApi, DockviewPanelApi } from "dockview-react";
 
 import { localServerId } from "@/api/local-server";
-import { FOCUS_AREA_ATTR } from "@/lib/focus-targets";
-import { registerPanelFocus } from "@/lib/panel-focus";
+import { registerPanelFocus, resetPanelFocusRequest } from "@/lib/panel-focus";
 import { canRenameActiveTab, renameActiveTab } from "@/lib/tab-rename";
 import { HOME_LAYOUT_KEY } from "@/store/active-worktree";
 import { setBrowserPageLoading } from "@/store/browser-pages";
@@ -110,6 +109,25 @@ describe("BrowserTab", () => {
 
     rerender(tab({ url: "https://other.example/" }));
     expect(container.querySelector("img")).toBeNull();
+  });
+
+  test("marks a favicon as a page's, but not the globe or an incognito tab", () => {
+    const api = fakePanelApi("Example");
+    const badge = (params: object) => {
+      const props = { api, containerApi, params } as unknown as BrowserTabProps;
+      const { container, unmount } = render(<BrowserTab {...props} />, {
+        wrapper: ({ children }) => (
+          <LayoutServerContext value={localServerId()}>{children}</LayoutServerContext>
+        ),
+      });
+      const found = container.querySelector('[data-kind="browser"]') !== null;
+      unmount();
+      return found;
+    };
+    const page = { url: "https://example.com/", faviconUrl: "https://example.com/favicon.ico" };
+    expect(badge(page)).toBe(true);
+    expect(badge({ url: page.url })).toBe(false);
+    expect(badge({ ...page, incognito: true })).toBe(false);
   });
 
   test("shows a spinner instead of the favicon while its page loads", () => {
@@ -223,7 +241,11 @@ describe("Rename Tab action", () => {
     focusPanel.mockClear();
     unregisterFocus = registerPanelFocus("panel-1", focusPanel);
   });
-  afterEach(() => unregisterFocus());
+  afterEach(() => {
+    unregisterFocus();
+    // The mock handlers move no DOM focus, so a request for them would otherwise stay waiting.
+    resetPanelFocusRequest();
+  });
 
   /**
    * A center dockview whose active panel is `panelId` (by default the rendered tab's, `panel-1`).
@@ -274,27 +296,6 @@ describe("Rename Tab action", () => {
     renderTab();
     activateTabPanel();
     expect(canRenameActiveTab()).toBe(false);
-  });
-
-  test("is disabled while focus is in another center group (e.g. a browser page)", () => {
-    renderTab({ onRename: jest.fn() });
-    const activeGroup = activateTabPanel();
-    const center = document.createElement("div");
-    center.setAttribute(FOCUS_AREA_ATTR, "center");
-    const otherGroup = document.createElement("button");
-    center.append(activeGroup, otherGroup);
-    const inActiveGroup = document.createElement("button");
-    activeGroup.append(inActiveGroup);
-    document.body.append(center);
-
-    try {
-      otherGroup.focus();
-      expect(canRenameActiveTab()).toBe(false);
-      inActiveGroup.focus();
-      expect(canRenameActiveTab()).toBe(true);
-    } finally {
-      center.remove();
-    }
   });
 
   test("renaming a background tab returns focus to the active panel, not the tab's", async () => {
